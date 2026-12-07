@@ -12,6 +12,10 @@ Every group and event has its own books. Every number in the app comes from entr
 
 Design. No code yet.
 
+## Stack
+
+One backend serves every client (D19): a TypeScript modular monolith on Hono and Node 24, with PostgreSQL through Drizzle, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The ledger core is a pure TypeScript package that the server and the clients share. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
+
 ## Documents
 
 | Document | What it covers |
@@ -20,7 +24,7 @@ Design. No code yet.
 | [docs/accounting.md](docs/accounting.md) | The ledger model, entry kinds, funding models, rounding, Ledger export |
 | [docs/authz.md](docs/authz.md) | Roles, permissions and visibility, with OpenFGA |
 | [docs/bank-import.md](docs/bank-import.md) | Importing bank statements and categorizing them with Jev |
-| [docs/decisions.md](docs/decisions.md) | Decisions made so far, and open questions |
+| [docs/decisions.md](docs/decisions.md) | Every important decision: context, alternatives, trade-offs and the choice. Open questions |
 | [authz/model.fga](authz/model.fga) | The OpenFGA model, tested by [authz/model.fga.yaml](authz/model.fga.yaml) |
 
 Test the authorization model with the [OpenFGA CLI](https://github.com/openfga/cli):

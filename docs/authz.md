@@ -39,9 +39,9 @@ Defaults:
 
 | | Summary | Expenses | Member detail |
 |---|---|---|---|
-| Event participant | Yes | Yes (P3) | Own only (D6) |
-| Group member | Yes | Yes | Yes (P2) |
-| Organizer | Yes | Yes | Own only, unless the owner allows it (P5) |
+| Event participant | Yes | Yes (D16) | Own only (D6) |
+| Group member | Yes | Yes | Yes (D15) |
+| Organizer | Yes | Yes | Own only, unless the owner allows it (D18) |
 | Treasurer, owner, auditor, org finance | Yes | Yes | Yes |
 | Anyone with the link | Only if the owner makes the summary public | No | No |
 
@@ -53,7 +53,7 @@ Defaults:
 | Let organizers see member detail | `ledger:x#organizer` as `member_detail_viewer` of `ledger:x` |
 | Make the summary public | `user:*` as `summary_viewer` of `ledger:x` |
 
-**Small groups are hidden in aggregates (P4).** A total over fewer than 3 people would reveal amounts, so the summary merges or masks it. The threshold is a setting on the ledger.
+**Small groups are hidden in aggregates (D17).** A total over fewer than 3 people would reveal amounts, so the summary merges or masks it. The threshold is a setting on the ledger.
 
 ## Permissions
 
