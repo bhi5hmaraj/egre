@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D48), First release (D49), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Open questions.
 
 ---
 
@@ -711,13 +711,13 @@ Accepted · 2026-12-07
 
 **Chosen.** A member of an event is a record of its own: a display name, and optionally an email or phone. Its user is empty until someone claims it with an invite (D48). Entries name members, not users. When a member is claimed, everything recorded for that member becomes the person's history at once.
 
-**Permission model change.** Add a `member` type with a `user` relation. Entries name `member#user` as a party. A claim writes one tuple and rewrites nothing.
+**Permission model.** A `member` type with a `user` relation. Entries, receipts and the participant role name `member#user`. A claim writes one tuple and rewrites nothing. The model and its tests are in [../authz/model.fga](../authz/model.fga).
 
 **Cost.** Two records for the same person can appear by mistake. A `member.merge` command fixes that, and the audit trail records the merge.
 
 ### D48. Invite links
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · The sign-in method is narrowed by D52
 
 | Link | For | Rules |
 |---|---|---|
@@ -734,6 +734,56 @@ Accepted · 2026-12-07
 
 **Revisit if** sign-in keeps participants from looking at their statements.
 
+### D50. Roles depend on context
+
+Accepted · 2026-12-07
+
+**Context.** The same person plays different parts in different places. Asha keeps the books of one retreat and only attends another. In one event, an organizer can also be a participant.
+
+**Chosen.**
+- **A user has no global role.** A user is an identity only: a name and a way to sign in. There is no `role` column on users.
+- **A role is a relation between a user and one ledger or org**, stored in OpenFGA (D7). An org role reaches into the org's ledgers.
+- **A user can hold several roles in one ledger.** An admin who attended is also a participant. The app shows the two separately: as a participant, Asha sees her own contributions and balance like anyone else; as an admin, she sees the books.
+- **Every request happens in one context.** Each command names its ledger or org, and its permission check asks whether this user may do this action there.
+- **Membership is per ledger.** A user has one member record in each ledger they belong to (D47). Org membership is separate.
+- **The command log records the roles held at the time.** Each row stores the actor's roles in that ledger when the command ran. If Meera reversed an entry as admin and was later removed, the history still says "Meera (admin) reversed it".
+- **Agents act in the same context.** An agent acting for Asha in one event has her roles in that event, limited by D39. In another event it has her roles there.
+
+**Alternative.** One role for each user across the app (admin or user). It is simpler, but it cannot express "treasurer of one retreat, participant of another", which is the normal case.
+
+**Cost.** The UI has to make the context visible: each event in the list shows the person's role there, and switching events switches what they can do.
+
+### D51. Self-approval is allowed and flagged
+
+Accepted · 2026-12-07
+
+**Context.** An admin who paid for something is owed money by the event. The same admin can record or approve that entry. In a small team there is often no second admin.
+
+| Option | For | Against |
+|---|---|---|
+| Allow it, with no record | No friction | Nothing shows that someone approved their own claim |
+| **Allow it and flag it** | No friction, and the flag is visible to everyone who can see the entry | Relies on people looking at the flags |
+| Require a second admin | Real separation of duties | Blocks events with one admin, and slows small teams |
+
+**Chosen.** When an admin posts or approves an entry in which their own member has a posting, the entry and its command log row are flagged as **self-approved**. The flag shows on the entry and in the history, and admins can filter by it. Participants see it on the expense lines they can see (D16).
+
+**Revisit when** an org asks for real separation of duties. The rule can become a setting for each ledger that requires a second admin.
+
+### D52. First release signs in with a password
+
+Accepted · 2026-12-07 · Narrows the sign-in part of D48
+
+**Context.** The first release serves one retreat of about 20 people. Email codes and Google sign-in need an email provider, domain setup and OAuth apps. That setup can wait.
+
+**Chosen.**
+- Email and password only, using Better Auth (D30) with only that method turned on. Better Auth stores password hashes and runs sessions, so Egre writes no password code of its own. Google and email codes are configuration changes later.
+- **Claiming an invite sets the password.** A member link (D48) asks for an email and a new password, creates the account and claims the member in one step. An admin invite does the same, with its email fixed.
+- **No email is sent.** To reset a password, an admin makes a reset link for that member and shares it the same way as an invite. Making it and using it are commands, so they are audited (D40).
+- Passwords have at least 10 characters. Sign-in attempts are rate-limited.
+- **Agents use personal tokens.** For the MCP server (D44), a person makes a token in the app. It is stored only as a hash, it can be revoked, and calls made with it run as an agent acting for that person (D38). OAuth for MCP comes later.
+
+**Cost.** Password reset needs an admin. That is acceptable at this size and goes away when email sign-in arrives.
+
 ---
 
 ## First release
@@ -747,7 +797,8 @@ Accepted · 2026-12-07
 **In the first release:**
 - An event's books (D2), in one default org (D4).
 - Members, including members who have not signed up (D47).
-- Roles and invite links (D46, D48).
+- Roles that depend on the event (D50), invite links (D48) and password sign-in (D52).
+- Self-approved entries are flagged (D51).
 - Recording income (tickets, deposits, donations) and expenses, with who paid and which participants each expense covers.
 - Reversals with a reason.
 - Balances: custody, income, spending, and each member's balance.

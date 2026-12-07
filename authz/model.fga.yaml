@@ -47,6 +47,24 @@ tuples:
   - { user: ledger:flat, relation: ledger, object: entry:flat-1 }
   - { user: user:bob, relation: party, object: entry:flat-1 }
 
+  # Members who exist before they sign up (D47). Priya has not claimed her
+  # member yet. Lena has, so her member's user is set.
+  - { user: ledger:coorg, relation: ledger, object: member:coorg-priya }
+  - { user: 'member:coorg-priya#user', relation: participant, object: ledger:coorg }
+  - { user: ledger:coorg, relation: ledger, object: entry:coorg-7 }
+  - { user: 'member:coorg-priya#user', relation: party, object: entry:coorg-7 }
+  - { user: ledger:coorg, relation: ledger, object: member:coorg-lena }
+  - { user: user:lena, relation: user, object: member:coorg-lena }
+  - { user: 'member:coorg-lena#user', relation: participant, object: ledger:coorg }
+  - { user: ledger:coorg, relation: ledger, object: entry:coorg-8 }
+  - { user: 'member:coorg-lena#user', relation: party, object: entry:coorg-8 }
+
+  # Event: Hampi Retreat, outside the org. Meera runs it; Asha only attends (D50).
+  - { user: user:meera, relation: owner, object: ledger:hampi }
+  - { user: user:meera, relation: treasurer, object: ledger:hampi }
+  - { user: user:asha, relation: participant, object: ledger:hampi }
+  - { user: 'ledger:hampi#participant', relation: expense_viewer, object: ledger:hampi }
+
 tests:
   - name: org roles reach the org's ledgers
     check:
@@ -136,3 +154,27 @@ tests:
       - { user: user:alice, object: ledger:flat, assertions: { can_view_member_detail: true, can_export_full: true, can_record_money: false } }
       - { user: user:alice, object: entry:flat-1, assertions: { can_view: true, can_view_all_parties: true } }
       - { user: user:tara, object: ledger:flat, assertions: { can_view_summary: false } }
+
+  - name: roles depend on the ledger, and one person can hold several in one ledger
+    check:
+      - user: user:asha
+        object: ledger:coorg
+        assertions: { treasurer: true, participant: true, can_record_money: true, can_view_member_detail: true }
+      - user: user:asha
+        object: ledger:hampi
+        assertions: { treasurer: false, participant: true, can_record_money: false, can_view_expenses: true, can_view_member_detail: false }
+      - user: user:meera
+        object: ledger:hampi
+        assertions: { owner: true, can_record_money: true, can_manage_roles: true }
+      - user: user:meera
+        object: ledger:coorg
+        assertions: { participant: true, can_record_money: false, can_view_member_detail: false }
+
+  - name: a member's entries become the person's once the member is claimed
+    check:
+      - { user: user:lena, object: ledger:coorg, assertions: { participant: true, can_view_expenses: true, can_view_member_detail: false } }
+      - { user: user:lena, object: entry:coorg-8, assertions: { can_view: true, can_view_all_parties: false } }
+      - { user: user:lena, object: entry:coorg-7, assertions: { can_view: false } }
+      - { user: user:priya, object: ledger:coorg, assertions: { participant: false, can_view_summary: false } }
+      - { user: user:priya, object: entry:coorg-7, assertions: { can_view: false } }
+      - { user: user:asha, object: entry:coorg-7, assertions: { can_view: true, can_view_all_parties: true } }

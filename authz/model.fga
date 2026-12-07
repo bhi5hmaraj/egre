@@ -13,7 +13,17 @@ type org
     define finance: [user] or owner
     define member: [user] or admin or finance
 
-# A group or an event: one set of books.
+# A person's place in one ledger. It exists before the person signs up
+# (D47). Its user is set when an invite is claimed, so every tuple that names
+# member:x#user starts to apply to that user with no rewrite.
+type member
+  relations
+    define ledger: [ledger]
+    define user: [user]
+
+# A group or an event: one set of books. Every role is a relation between a
+# user and one ledger, so the same user can hold different roles in
+# different ledgers, and several roles in one (D50).
 type ledger
   relations
     define org: [org]
@@ -23,7 +33,7 @@ type ledger
     define organizer: [user] or owner
     define treasurer: [user] or owner
     define auditor: [user, user with before_expiry] or finance from org
-    define participant: [user]
+    define participant: [user, member#user]
 
     # Visibility. The owner sets the policy by writing or deleting tuples on
     # these relations. A userset such as ledger:x#participant grants a whole
@@ -57,7 +67,7 @@ type entry
     define ledger: [ledger]
     define spending_of: [ledger]
     # People with a member posting on this entry.
-    define party: [user]
+    define party: [user, member#user]
     define submitter: [user]
     define can_view: party or submitter or expense_viewer from spending_of or member_detail_viewer from ledger
     # Whether the viewer sees other people's postings or only their sum.
@@ -69,7 +79,7 @@ type entry
 type receipt
   relations
     define ledger: [ledger]
-    define recipient: [user]
+    define recipient: [user, member#user]
     define can_view: recipient or member_detail_viewer from ledger
     define can_void: can_issue_receipt from ledger
 

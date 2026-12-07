@@ -4,6 +4,10 @@ Egre decides who may do and see what with [OpenFGA](https://openfga.dev) (D7). T
 
 ## Roles
 
+**Roles depend on context (D50).** A user has no global role. Every role is a relation between a user and one ledger or org, so Asha can keep the books of one retreat and only attend another. Every permission check asks about one ledger.
+
+**Members before accounts (D47).** Each ledger has its own member records, which exist before people sign up. Entries, receipts and the participant role name `member:x#user`. Claiming an invite writes one tuple, `user:ravi user member:x`, and everything already recorded for that member becomes visible to Ravi.
+
 **Org roles** reach into every ledger of the org:
 
 | Role | In the org's ledgers |
