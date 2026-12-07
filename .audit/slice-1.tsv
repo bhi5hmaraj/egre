@@ -1,0 +1,9 @@
+ts	phase	decision	why	evidence	result
+2026-12-07T00:00:00Z	start	run begins on branch slice-1; rows before this point did not exist	user asked for an overnight build with three workers	session_01Pis7LPCDw5rfGPn4iCCDVj	open
+2026-12-07T00:05:00Z	frame	exit condition: pnpm typecheck and pnpm test pass on slice-1, Coorg scenario passes over HTTP against a started server, slice-1 pushed	a checkable end before starting (D68)	this row	open
+2026-12-07T00:10:00Z	scaffold	pnpm workspace with domain, ledger, db, authz, api and spec; shared contracts in packages/domain	workers need one set of shapes before they start (D70)	commit af3c1ac	typecheck clean
+2026-12-07T00:12:00Z	tooling	emulated meld with git worktrees and background workers	the meld plugin cannot load into a session that is already running	git worktree list	3 workers started
+2026-12-07T00:30:00Z	authz	merged slice-1-authz: Authz service over plain HTTP, OpenFGA harness, 19 permission tests	worker C finished green	commit 24c9ba9; pnpm vitest run spec/authz	19/19 pass, fga 14/14
+2026-12-07T00:40:00Z	db	merged slice-1-db: schema, guards in Postgres, services, per-test database harness, 59 guard tests	worker B finished green	commits 6ccfe92 573c55b; pnpm vitest run spec/guards	59/59 pass (worker report)
+2026-12-07T00:50:00Z	design	adopted pstack practices as D68 to D71: exit condition and log, lessons as structure, lead fixes the shape, proof on the real surface	user asked to use pstack to improve the design	docs/decisions.md D68-D71	accepted
+2026-12-07T00:51:00Z	docs	corrected CLAUDE.md: sql-pg returns bigint as a JS bigint, not a string	worker B found the note wrong in 4.2.1	CLAUDE.md:127	fixed

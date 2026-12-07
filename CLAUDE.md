@@ -10,6 +10,7 @@ Egre keeps the books of groups and events with double-entry accounting. Read [RE
 - **Writing.** Docs use plain, short sentences. One idea per sentence, active voice, no jargon that a careful reader would have to look up.
 - **The permission model.** After any change to [authz/model.fga](authz/model.fga), run `fga model test --tests authz/model.fga.yaml`. Every test must pass.
 - **Ask first** before you add a dependency, change `tsconfig.json`, or change a decision.
+- **Agent runs (D68 to D71).** An unattended run states its exit condition as a command that can check it, and logs each decision in `.audit/<run>.tsv`. Prefer a check in the design, types, lint, CI or a test over a new line in this file. The lead writes the shared shapes before workers start. Done means the checks pass against the real Postgres, OpenFGA and a running server.
 - **The specification in `spec/`** (model, properties, scenarios, guards, golden files, regressions) may be added to. Do not remove or weaken anything there without a person's approval (D66). When a test fails, fix the code, not the test.
 
 ## Invariants that no change may break (D45)
@@ -124,7 +125,7 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 - Records are `Schema.Class`. Variants are `Schema.TaggedClass` members of a `Schema.Union`, or `Schema.Literals` for plain strings. Examples are the entry kinds, the actor kinds (`user`, `agent`, `system`) and the invite kinds. Match on them with `Match.exhaustive`.
 - Database tables use `Model.Class` from `effect/schema`. One declaration gives the variants for `select`, `insert`, `update` and JSON. To keep a column out of JSON, use `Model.FieldOnly(["select", "insert"])`, for example for an invite's `token_hash`.
 - **Entries and postings are insert-only.** Never derive an update for them. Use a hand-written insert with `SqlSchema`, not `SqlModel.makeRepository`'s update. Tables that can change, such as members, invites and drafts, may use the repository.
-- Postgres `bigint` arrives as a string. Decode it to `Paise` with a schema, never with `Number(...)` by hand.
+- `@effect/sql-pg` returns Postgres `bigint` as a JS `bigint`. Decode it to `Paise` with `PaiseFromBigInt` from `@egre/db`, never with `Number(...)` by hand.
 - Store command input in the command log with the command's own schema. `Schema.fromJsonString` handles JSON text.
 
 ### Config

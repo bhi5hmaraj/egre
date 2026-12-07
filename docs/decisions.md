@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -1190,6 +1190,72 @@ The reference model (D63) is the first draft of a formal specification. When the
 3. **Alloy**, maybe, for permission properties across every visibility policy. For example: no participant sees another participant's contributions unless the owner allowed it. `fga model test` checks only the cases that someone wrote down.
 
 **Revisit** after the first release, or earlier if a concurrency bug shows that the model tests miss a class of errors.
+
+## How agents build Egre
+
+These decisions adopt the working practices of [pstack](https://github.com/cursor/plugins/tree/main/pstack), a set of agent skills from the Cursor plugins repository, where they fit Egre. pstack's own principles are named in brackets.
+
+### D68. An unattended run states its exit condition and keeps a decision log
+
+Accepted · 2026-12-07
+
+**Context.** Agents build parts of Egre overnight, several at a time, while nobody watches. In the morning a person must be able to tell what was done, why, and whether it works, without reading every transcript. A run without a stated end either stops too early or drifts.
+
+**Chosen.**
+
+- Before the first step, the run writes its exit condition as something a command can check, such as "`pnpm typecheck` and `pnpm test` pass on the branch, and the Coorg scenario passes over HTTP". The run stops only when that holds, or at a real dead end, which it reports. It never weakens the condition to finish (pstack: autonomous run).
+- The run keeps one decision log, `.audit/<run>.tsv`: one row per decision or checkpoint, with the columns `ts`, `phase`, `decision`, `why`, `evidence` and `result`. Evidence is a pointer: a commit, a `file:line`, a test command. The log is append-only, and a wrong row is corrected by a later row (pstack: show me your work). This is the same rule as the books (D11).
+- The log of an unattended run is committed with the work, because the person reviewing needs it to trust the result.
+- Work is cut into small units, each ending in a check, and the next unit starts only when the check passes (pstack: sequence work into verifiable units).
+
+**Cost.** Writing the log takes a little time in each step.
+
+### D69. A lesson becomes structure, not more text
+
+Accepted · 2026-12-07
+
+**Context.** The same mistake, made twice by agents, usually leads to another line in `CLAUDE.md`. Agents skim long instructions, so the line does not stop the third mistake.
+
+**Chosen.** When a rule can be enforced, it is enforced, in this order of preference (pstack: encode lessons in structure):
+
+1. **The design makes the mistake impossible.** Examples: Postgres refuses unbalanced and changed entries (D41); commands only get the services their effect tags allow (D37).
+2. **Types, lint or CI catch it.** Examples: branded ids, the Effect language service, and a CI job that runs the type check, the tests and `fga model test` on every push.
+3. **A test catches it.** Example: a test fails when a command in the catalog has no model command (D64).
+4. **Only then a line in `CLAUDE.md`,** with an example of the mistake.
+
+When the fix is structural, the instruction it replaces is removed.
+
+**Cost.** Structural checks take longer to write than a sentence.
+
+### D70. The lead fixes the shape; workers build to it
+
+Accepted · 2026-12-07
+
+**Context.** Several agents building at once is faster only if they do not collide. Two agents that each invent a shape for the same thing produce work that does not fit together.
+
+**Chosen.**
+
+- Before workers start, the lead agent writes the shared shapes: types, service signatures and module boundaries. It considers two shapes and picks the one where each piece of state has one owner and callers need to know least (pstack: architect, foundational thinking).
+- Work is split along files and layers that do not overlap. Work that is tightly coupled goes to one worker. Where two workers would write the same thing, the target is split first.
+- Shapes that a worker had to invent are moved to `packages/domain` by the lead, and their callers are moved in the same step. No old copy stays behind (pstack: migrate callers then delete legacy APIs).
+- A fix round goes to a fresh worker, with the original brief, the earlier report and the branch.
+- The lead reviews every diff and writes its own summary. A worker's report is a claim, not evidence.
+
+**Cost.** Workers wait while the lead writes the shapes.
+
+### D71. Done means proven on the real surface
+
+Accepted · 2026-12-07
+
+**Context.** "It compiles" and "the worker said the tests pass" are proxies. Egre's promises are about the running system: the books balance, people see only what they may, and a real story works.
+
+**Chosen.**
+
+- A slice is done when its checks pass against the real thing: the real Postgres and OpenFGA in tests (D65), and at least one scenario run over HTTP against a started server (pstack: prove it works).
+- Before a slice is handed to a person, adversarial reviewers try to break it. A finding counts only if it comes with a command that shows the failure. Findings without a run are dropped (pstack: interrogate).
+- A test is kept only if it would fail when the behaviour breaks and would pass when only the internals change. Tests check error tags, not messages (pstack: test behaviour, not implementation; see D62).
+
+**Cost.** Each slice ends with a review round that can take as long as a worker.
 
 ---
 
