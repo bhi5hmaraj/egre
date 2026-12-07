@@ -10,8 +10,21 @@ Egre keeps the books of groups and events with double-entry accounting. Read [RE
 - **Writing.** Docs use plain, short sentences. One idea per sentence, active voice, no jargon that a careful reader would have to look up.
 - **The permission model.** After any change to [authz/model.fga](authz/model.fga), run `fga model test --tests authz/model.fga.yaml`. Every test must pass.
 - **Ask first** before you add a dependency, change `tsconfig.json`, or change a decision.
-- **Agent runs (D68 to D71).** An unattended run states its exit condition as a command that can check it, and logs each decision in `.audit/<run>.tsv`. Prefer a check in the design, types, lint, CI or a test over a new line in this file. The lead writes the shared shapes before workers start. Done means the checks pass against the real Postgres, OpenFGA and a running server.
 - **The specification in `spec/`** (model, properties, scenarios, guards, golden files, regressions) may be added to. Do not remove or weaken anything there without a person's approval (D66). When a test fails, fix the code, not the test.
+
+## Working style: follow pstack
+
+Agents working on Egre follow [pstack](docs/agents/pstack/README.md). The files are vendored in `docs/agents/pstack/`. Read [poteto-mode.md](docs/agents/pstack/poteto-mode.md) once per session, and read a principle's file in full before you apply it. Decisions D68 to D71 encode the parts that matter most here.
+
+- **Start.** Restate the goal and the smallest change that meets it, then proceed. Do not ask about work that can be undone (never block on the human). Stop only for a deploy, deleted data, a force-push to a shared branch, or a message to someone outside the run.
+- **Before code.** Name the data shape first (foundational thinking, model the domain). For a change across a function boundary, sketch two shapes and pick the one where each piece of state has one owner ([architect](docs/agents/pstack/architect.md)). Shared shapes live in `packages/domain`.
+- **While coding.** Make the smallest change (laziness protocol). Remove dead weight before adding (subtract before you add). Brand primitives and parse external data at the boundary, then trust the types inside (type system discipline, boundary discipline). Commands converge however often they run (make operations idempotent). When you replace an internal API, move every caller and delete the old one in the same change.
+- **Tests.** A test checks what a caller can observe, with the expected value taken from the requirement, not from the code (test behaviour, not implementation; D62).
+- **Done.** Prove it on the real thing: the real Postgres, the real OpenFGA, a started server (prove it works; D71). Work in small units that each end in a check (sequence verifiable units).
+- **Lessons.** A mistake made twice becomes a check in the design, types, lint, CI or a test, not another line here (encode lessons in structure; D69).
+- **Workers.** The first line of a worker's brief is `Read docs/agents/pstack/worker.md and CLAUDE.md before anything else.` A fix round goes to a fresh worker with the original brief and the earlier report. The lead reviews every diff (D70).
+- **Unattended runs.** State the exit condition as a command, and keep `.audit/<run>.tsv` (D68; [autonomous run](docs/agents/pstack/playbooks/autonomous-run.md), [show me your work](docs/agents/pstack/show-me-your-work.md)).
+- **Pull requests.** Title `type(scope): subject`. Body at most 40 lines, with `## Why`, `## What changed`, `## Scope`, `## Tradeoffs`, `## Blast Radius` and `## Verification`, empty ones dropped.
 
 ## Invariants that no change may break (D45)
 
