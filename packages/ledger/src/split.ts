@@ -1,4 +1,4 @@
-import { Paise, Weight } from "@egre/domain"
+import { type Paise, Weight } from "@egre/domain"
 import { Schema } from "effect"
 
 /**
