@@ -1,0 +1,63 @@
+; Egre export: Coorg Retreat (ledger lgr_coorg)
+; View: full books (treasurer)
+; Exported 2027-01-21. Amounts in INR.
+
+commodity INR
+    format INR 1,000.00
+
+account Assets:Custody:asha
+account Assets:Members:asha
+account Assets:Members:dev
+account Assets:Members:meera
+account Assets:Members:ravi
+account Income:Tickets
+account Income:Contributions
+account Income:CostRecovery
+account Expenses:Accommodation
+account Expenses:Activities
+
+2027-01-05 * Coorg Retreat | Tickets, 4 people
+    ; egre-entry: 1
+    ; egre-kind: charge
+    Assets:Members:asha                  INR 8,000.00
+    Assets:Members:dev                   INR 8,000.00
+    Assets:Members:meera                 INR 8,000.00
+    Assets:Members:ravi                  INR 8,000.00
+    Income:Tickets                     INR -32,000.00
+
+2027-01-06 * Ravi | Ticket payment
+    ; egre-entry: 2
+    ; egre-kind: payment
+    Assets:Custody:asha                  INR 8,000.00
+    Assets:Members:ravi                 INR -8,000.00
+
+2027-01-07 * Dev | Ticket payment
+    ; egre-entry: 3
+    ; egre-kind: payment
+    Assets:Custody:asha                  INR 8,000.00
+    Assets:Members:dev                  INR -8,000.00
+
+2027-01-10 * Coorg Homestay | Accommodation, 2 nights
+    ; egre-entry: 4
+    ; egre-kind: spend
+    ; egre-bill: att_homestay_invoice
+    Expenses:Accommodation              INR 20,000.00
+    Assets:Custody:asha                INR -20,000.00
+
+2027-01-11 * Kaveri Rafting | Boat trip, paid by Dev, for 3 people
+    ; egre-entry: 5
+    ; egre-kind: spend+split
+    Expenses:Activities                  INR 4,500.00
+    Assets:Members:dev                  INR -4,500.00
+    Assets:Members:dev                   INR 1,500.00
+    Assets:Members:meera                 INR 1,500.00
+    Assets:Members:ravi                  INR 1,500.00
+    Income:CostRecovery                 INR -4,500.00
+
+2027-01-20 * Meera | Sliding-scale contribution
+    ; egre-entry: 6
+    ; egre-kind: contribution
+    Assets:Members:meera                 INR 6,000.00
+    Income:Contributions                INR -6,000.00
+    Assets:Custody:asha                  INR 6,000.00
+    Assets:Members:meera                INR -6,000.00

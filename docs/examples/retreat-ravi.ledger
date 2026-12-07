@@ -1,0 +1,46 @@
+; Egre export: Coorg Retreat (ledger lgr_coorg)
+; View: participant ravi. Other people's amounts are summed into
+; Assets:Members:others, so every other account still has its true balance.
+; Exported 2027-01-21. Amounts in INR.
+
+commodity INR
+    format INR 1,000.00
+
+account Assets:Custody:asha
+account Assets:Members:ravi
+account Assets:Members:others
+account Income:Tickets
+account Income:Contributions
+account Income:CostRecovery
+account Expenses:Accommodation
+account Expenses:Activities
+
+2027-01-05 * Coorg Retreat | Tickets, 4 people
+    ; egre-entry: 1
+    Assets:Members:ravi                  INR 8,000.00
+    Assets:Members:others               INR 24,000.00
+    Income:Tickets                     INR -32,000.00
+
+2027-01-06 * Ravi | Ticket payment
+    ; egre-entry: 2
+    Assets:Custody:asha                  INR 8,000.00
+    Assets:Members:ravi                 INR -8,000.00
+
+2027-01-10 * Coorg Homestay | Accommodation, 2 nights
+    ; egre-entry: 4
+    Expenses:Accommodation              INR 20,000.00
+    Assets:Custody:asha                INR -20,000.00
+
+2027-01-11 * Kaveri Rafting | Boat trip, for 3 people
+    ; egre-entry: 5
+    Expenses:Activities                  INR 4,500.00
+    Assets:Members:ravi                  INR 1,500.00
+    Assets:Members:others               INR -1,500.00
+    Income:CostRecovery                 INR -4,500.00
+
+2027-01-21 * Egre | Other people's activity, summed
+    ; egre-kind: aggregate
+    ; egre-covers: 3, 6
+    Assets:Custody:asha                 INR 14,000.00
+    Assets:Members:others               INR -8,000.00
+    Income:Contributions                INR -6,000.00

@@ -1,0 +1,57 @@
+# Bank statement import
+
+A treasurer uploads a bank statement. Egre reads its rows, matches them to entries it already has, and proposes an entry for each new row: which account, which member, and which split. A person reviews every proposal, and only an approved row is posted (D9).
+
+## Steps
+
+```mermaid
+flowchart LR
+  upload["Upload"] --> extract["Extract rows"] --> check["Check balances"] --> dedupe["Skip rows<br/>already imported"]
+  dedupe --> match["Match existing<br/>entries"] --> categorize["Categorize"] --> review["Review"] --> post["Post entries"]
+```
+
+1. **Upload.** The treasurer picks the ledger account the statement belongs to (`Assets:Bank:<name>` or `Assets:Custody:<person>`) and uploads CSV, XLS, XLSX or PDF. For a password-protected PDF, Egre asks for the password, uses it once and keeps it nowhere.
+
+2. **Extract rows.** Each row gets a date, a narration, an amount, a direction, a reference and the running balance.
+   - A known bank format is read by a parser written for it, with no LLM.
+   - Any other file is read by an LLM with structured output: one JSON object per row, against a fixed schema.
+
+3. **Check balances.** The opening balance plus every row must equal the closing balance, and each row's running balance must follow from the one before. Most extraction errors break this check, so an extraction that fails it is shown to the treasurer and never posted silently.
+
+4. **Skip rows already imported.** Each row has a fingerprint made from its account, date, amount and reference, or its normalized narration if it has no reference. Statements that overlap import each row once.
+
+5. **Match existing entries.** A treasurer may already have recorded "Homestay ₹20,000" by hand. A row with the same amount, a date within a few days and a matching payee is linked to that entry instead of being added twice. Incoming UPI credits are matched to members by their UPI ID or name, from a map that grows as treasurers confirm matches.
+
+6. **Categorize.** Categorizers run in order, and the first confident answer wins:
+   1. **Rules** that the treasurer wrote: "narration contains SWIGGY → `Expenses:Food`".
+   2. **Memory** of past decisions in this org: the same payee was categorized the same way three times.
+   3. **An LLM**, given the chart of accounts, the members, the event's dates and the nearest past decisions. It proposes an entry kind, the accounts, a member if there is one, a confidence and a one-line reason.
+   4. **An outside decision service**, if the org uses one (open question Q5).
+
+   Each categorizer implements one interface: it takes a row and the ledger's context, and returns a proposal or nothing. A new service is a new implementation.
+
+7. **Review.** A table of rows with their proposals, sorted by confidence, lowest first. The treasurer can accept many rows at once and correct any of them. When a correction looks like a pattern, Egre offers a rule: "Always categorize KAVERI RAFTING as `Expenses:Activities`?"
+
+8. **Post.** Each approved row becomes an entry with `source = bank_import` and a reference to its row. A row can also be marked "not ledger money", for a personal payment in a custody account.
+
+## LLM use
+
+- **Model.** Claude through the Anthropic TypeScript SDK, `claude-opus-5-5` by default, with adaptive thinking. The model is a setting, so a cheaper one can be measured against it on the eval set below.
+- **Structured outputs** (`output_config.format` with a JSON schema) for both extraction and categorization, so every reply parses. Egre still validates every reply before using it.
+- **PDFs** go in as document blocks. Large statements are split by page, and each part has to pass the balance check.
+- **Prompt caching** for the part of the prompt that stays the same: instructions, the chart of accounts and the members.
+- **The Batches API** for backfills of many statements, at half the price, when nobody is waiting.
+- **What is sent.** Account numbers, card numbers and phone numbers are masked before anything leaves Egre. An org can turn the LLM off and use rules and memory only.
+
+## Measuring it
+
+An eval set of real statements with known correct rows and categories, collected with consent and anonymized, measures:
+
+- **extraction**: the balance check pass rate, and row accuracy against the known rows
+- **categorization**: the accuracy of the top proposal, and how often a confident proposal is wrong
+
+A change of model or prompt ships only if it does not make these worse.
+
+## Access
+
+Only treasurers import and review statements. Auditors can read imports. Uploaded files are stored encrypted, and the raw file is deleted after a retention period that the org sets, while the posted entries remain. See `bank_import` in [../authz/model.fga](../authz/model.fga).
