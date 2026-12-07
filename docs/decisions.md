@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67), Open questions.
 
 ---
 
@@ -479,7 +479,7 @@ Proposed · 2026-12-07
 
 ### D34. Tests
 
-Accepted · 2026-12-07
+Superseded by D62 · 2026-12-07
 
 - **Vitest** for everything.
 - **Property tests** (fast-check) on the ledger package:
@@ -1013,7 +1013,7 @@ The same schemas are used:
 
 ### D60. How Effect code is written in Egre
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · The last rule is superseded by D64
 
 **Context.** D45 depends on agents changing the code correctly. LLMs have seen far more Effect 3 than Effect 4, and many names changed. The house style must be strict, and wrong code should fail to compile or lint.
 
@@ -1079,6 +1079,117 @@ The question is whether an existing library or service should do some of this.
 **Revisit if:**
 - Egre gets several currencies with conversion, where scales and rates make Dinero worthwhile.
 - Egre starts to move money, where a ledger service such as TigerBeetle or Formance fits.
+
+---
+
+## Testing
+
+### D62. Test behaviour and invariants, not units
+
+Accepted · 2026-12-07 · Supersedes D34
+
+**Context.** Agents write much of Egre's code. A unit test written alongside the code it tests usually restates that code, and an agent can rewrite both together so that they agree. Such tests are expensive to keep and say little about whether Egre is correct. What matters is that the books stay right, that people see only what they may see, and that real stories work from start to finish.
+
+| Option | For | Against |
+|---|---|---|
+| Many unit tests, fewer integration tests (the usual pyramid) | Fast, and failures point at one function | Tests restate the implementation. They break on every refactor and miss what happens between parts. Easy for an agent to game |
+| End-to-end tests only | Test what users do | Slow, and they cover only the cases someone thought of |
+| **Invariants, generated inputs and a few readable stories, all through the real entry points** | Each test states something that must be true for every input and every order of actions. Generated inputs find cases nobody wrote down. The real database and OpenFGA take part, so the guarantees are real | A reference model to maintain. Runs take longer than unit tests |
+| Formal proofs only | The strongest guarantees | Too slow to start with. Proofs do not check the running code |
+
+**Chosen.** Five layers, described in [testing.md](testing.md):
+
+1. **Properties of the ledger core**: balance, splitting, reversal, balances and projections, plus a differential test against `hledger` as an independent implementation.
+2. **Model-based tests of the whole system** (D63): random sequences of commands against the real system, compared with a small reference model after every step.
+3. **Scenarios**: a few readable stories from start to finish, through the typed HTTP client and a real MCP client, with golden outputs checked by `hledger`.
+4. **Faults, concurrency and time**: the model tests again, with failing services, parallel writers and a test clock.
+5. **Database guards**: as the app's database role, try to break the invariants with raw SQL. Postgres must refuse.
+
+Unit tests are written only where they are the cheapest way to pin something down, such as a parser edge case. They are not required.
+
+**Still in place from D34.** `ledger` and `hledger` check the Ledger export, and `fga model test` checks the permission model.
+
+### D63. A reference model is the executable specification
+
+Accepted · 2026-12-07
+
+**Context.** Hand-written examples cover the cases that someone thought of. Egre's hard bugs will come from orders of actions that nobody thought of: an invite claimed after a role change, a reversal of a reversal, two admins approving at once.
+
+**Chosen.**
+- **The model.** `spec/model` holds a small, pure, in-memory model of Egre: events, members, roles, invites, entries, drafts and shared statements. It uses the ledger core (D61) but no database, no OpenFGA and no Effect services. It must stay small enough to read in one sitting. It is the specification that the formal work of D67 starts from.
+- **Commands.** Each Egre command has a model command with three parts: a generator for its input, a precondition on the model state (for example, only reverse an entry that exists), and a transition that updates the model and states the expected result, including the expected error.
+- **The run.** fast-check's model-based testing (`fc.commands` with `fc.asyncModelRun`) generates sequences of commands. It runs each one against the model and against the real system, through `dispatch` with a real Postgres and a real OpenFGA.
+- **After every step**, the test checks:
+  - the system's result and state match the model;
+  - every entry balances, and entry numbers have no gaps;
+  - each write has one command log row, with its actor and the roles held at the time (D50);
+  - self-approved entries are flagged (D51);
+  - **permissions:** for a sample of actors, what each one can see and do through OpenFGA matches what the model says.
+- **Failures shrink.** fast-check reduces a failing run to the shortest sequence that still fails, and prints it with its seed.
+- **Failing seeds are kept.** Each one is saved in `spec/regressions` and replayed on every run from then on.
+- **Coverage.** A check fails if the runs never reach a command, an expected error tag or a permission outcome.
+
+**Why fast-check here.** Effect 4's own generators (`effect/Arbitrary`, `it.effect.prop`) work well for single values, and Egre uses them for the properties of layer 1. They have no model-based runner with preconditions and shrinking of command sequences, so the model tests use fast-check. Its async runner is called from inside `it.effect`, so the tests stay in Effect.
+
+**Cost.** The model is a second, simpler implementation of Egre that must be kept in step. That is deliberate: two implementations that must agree catch bugs that one implementation and its own tests do not.
+
+### D64. Every command arrives with its model command
+
+Accepted · 2026-12-07 · Supersedes the last rule of D60
+
+A change that adds or changes a command must also add or change:
+- its model command: generator, precondition and transition (D63);
+- the coverage list, so that the new command and each error tag it declares must be reached;
+- a scenario, if the command changes a story that people follow.
+
+The coverage check fails if any of these are missing. This replaces "every command has a unit test for its success case and each expected error" (D60): the model reaches every error under generated conditions instead of one hand-picked example.
+
+### D65. How the tests run
+
+Accepted · 2026-12-07
+
+- **Runner.** `@effect/vitest`. Effect code is tested with `it.effect`. Properties over single values use `it.effect.prop` with generators from the D59 schemas, so test inputs always match the real types.
+- **Real services.** Postgres and OpenFGA run in containers through Testcontainers, started once for a test file with `it.layer`.
+- **Isolation.** Each test gets its own database, created from a migrated template database (`CREATE DATABASE ... TEMPLATE ...`), and its own OpenFGA store with the model written to it. Tests do not share state and can run in parallel.
+- **Determinism.** Test layers replace `Ids` and `Clock` (`TestClock`). Every random run prints its seed and can be replayed.
+- **Fault injection.** Test layers wrap `Authz`, `Outbox` and `Db`, and fail on purpose: OpenFGA unavailable, serialization conflicts, timeouts. The model tests run again under these layers and must reach the same final state (D56, D57).
+- **Concurrency.** Many fibers post to one ledger at once, some with repeated idempotency keys. Entry numbers must have no gaps, and nothing may be posted twice.
+- **Readable failures.** During tests, spans go to an in-memory exporter. A failing test prints the trace of the failing command: which command, which step and which error.
+- **The public edges.** Scenarios call the API through the typed `HttpApiClient` and the MCP server through Effect's MCP client, the same way that clients and agents do.
+- **CI.**
+  - **Every pull request:** properties, a few hundred model runs, scenarios, golden files, database guards, `fga model test`, and the export checks with `ledger` and `hledger`.
+  - **Nightly:** long model runs with new seeds, plus the fault and concurrency runs. A failing seed becomes a regression (D63).
+
+### D66. Agents may add to the specification but not weaken it
+
+Accepted · 2026-12-07
+
+**Context.** D45 lets agents change Egre's code. If an agent can also change the tests that judge the code, a wrong change can make its own tests pass.
+
+**Chosen.**
+- The specification lives in `spec/`: the model, the properties, the scenarios, the database guards, the golden files and the regressions.
+- An agent may add to `spec/`. A change that removes or weakens anything there needs a person's approval: a property, a check, a scenario step, a golden file or a regression seed. CODEOWNERS on `spec/` enforces this, and `CLAUDE.md` says it.
+- A golden file changes only when a person accepts the new output.
+
+**Cost.** Some changes wait for a review. That is the point: the specification is the contract that an agent cannot change quietly.
+
+### D67. Formal methods come later, in order of payoff
+
+Proposed · 2026-12-07
+
+The reference model (D63) is the first draft of a formal specification. When the core is stable, formalize in this order:
+
+1. **Quint**, with TLA+ semantics and a TypeScript-like syntax, for the concurrent protocols:
+   - posting and entry numbering across several server instances;
+   - the outbox to OpenFGA;
+   - invite claim races;
+   - idempotency.
+
+   Quint can generate traces, and the model tests can replay them, which links the specification to the running code.
+2. **Lean 4** for the accounting maths. Prove that largest-remainder splitting sums exactly and gives each share within one paisa of its exact value, that a reversal cancels its entry, and that projections keep the true balance of every account that is not a member account.
+3. **Alloy**, maybe, for permission properties across every visibility policy. For example: no participant sees another participant's contributions unless the owner allowed it. `fga model test` checks only the cases that someone wrote down.
+
+**Revisit** after the first release, or earlier if a concurrency bug shows that the model tests miss a class of errors.
 
 ---
 

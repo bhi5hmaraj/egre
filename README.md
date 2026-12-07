@@ -25,6 +25,7 @@ One backend serves every client (D19): a TypeScript modular monolith written wit
 | [docs/accounting.md](docs/accounting.md) | The ledger model, entry kinds, funding models, rounding, Ledger export |
 | [docs/authz.md](docs/authz.md) | Roles, permissions and visibility, with OpenFGA |
 | [docs/bank-import.md](docs/bank-import.md) | Importing bank statements and categorizing them with Jev |
+| [docs/testing.md](docs/testing.md) | How Egre is tested: properties, model-based tests, scenarios, faults and database guards |
 | [docs/decisions.md](docs/decisions.md) | Every important decision: context, alternatives, trade-offs and the choice. Open questions |
 | [authz/model.fga](authz/model.fga) | The OpenFGA model, tested by [authz/model.fga.yaml](authz/model.fga.yaml) |
 

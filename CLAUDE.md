@@ -10,6 +10,7 @@ Egre keeps the books of groups and events with double-entry accounting. Read [RE
 - **Writing.** Docs use plain, short sentences. One idea per sentence, active voice, no jargon that a careful reader would have to look up.
 - **The permission model.** After any change to [authz/model.fga](authz/model.fga), run `fga model test --tests authz/model.fga.yaml`. Every test must pass.
 - **Ask first** before you add a dependency, change `tsconfig.json`, or change a decision.
+- **The specification in `spec/`** (model, properties, scenarios, guards, golden files, regressions) may be added to. Do not remove or weaken anything there without a person's approval (D66). When a test fails, fix the code, not the test.
 
 ## Invariants that no change may break (D45)
 
@@ -133,14 +134,17 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 - Secrets use `Config.Redacted`. Their values never appear in logs.
 - Tests do not set environment variables. They provide the config service directly with `Layer.succeed(DbConfig, { ... })`.
 
-### Testing (D34)
+### Testing (D62 to D66)
 
-- Use `@effect/vitest` with `it.effect`, which also gives `TestClock`.
-- Provide a fresh layer inside each test, so state cannot leak. Use `it.layer` only to share an expensive resource across a suite, such as the Postgres pool in integration tests.
-- Use `TestClock` for invite expiry, closing dates and entry dates.
-- Test HTTP handlers in memory with `HttpApiTest` and its typed client, with no server.
-- Generate property-test data from the same schemas with `effect/Arbitrary`.
-- Every command has a test for its success case and for each expected error it declares (D60).
+Read [docs/testing.md](docs/testing.md). In short:
+
+- Test behaviour and invariants through `dispatch`, the HTTP API and the MCP server, against a real Postgres and a real OpenFGA. Unit tests are optional.
+- **A new or changed command needs its model command** (generator, precondition, transition) and an entry in the coverage list (D64). A unit test does not replace it.
+- Use `@effect/vitest`: `it.effect` for Effect code, and `it.effect.prop` with generators from the D59 schemas for properties over single values.
+- Command sequences use fast-check's model-based testing (`fc.commands`, `fc.asyncModelRun`), called inside `it.effect` (D63).
+- Start Postgres and OpenFGA once for a test file with `it.layer`. Give each test its own database, cloned from the template, and its own OpenFGA store.
+- Use `TestClock` and the `Ids` test layer for fixed time and ids. Every random run prints its seed.
+- Inject faults with test layers that wrap `Authz`, `Outbox` and `Db`.
 
 ### TypeScript and the Effect Language Service
 
