@@ -1,0 +1,14 @@
+{
+  "name": "@egre/authz",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "@openfga/syntax-transformer": "0.2.3",
+    "@egre/domain": "workspace:*"
+  }
+}
