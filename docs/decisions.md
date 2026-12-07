@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Open questions.
 
 ---
 
@@ -255,7 +255,7 @@ It also has to suit a small team that will write the web and mobile clients too.
 
 ### D21. Hono as the web framework
 
-Accepted · 2026-12-07
+Superseded by D53 · 2026-12-07
 
 **Context.** A TypeScript monolith. The framework should give typed handlers, validation and an OpenAPI document from one definition, and it should be easy to test.
 
@@ -305,6 +305,7 @@ packages/ledger       the ledger core: entries, splits, rounding, balances, proj
                       Ledger export. Pure functions with no I/O, shared with the clients (D20)
 packages/authz        the OpenFGA model, its tests and a typed client
 packages/api-client   the typed client generated from the OpenAPI document
+                      (with D53, HttpApiClient derives it from the shared API definition)
 apps/web, apps/mobile later (Q1)
 ```
 
@@ -327,7 +328,7 @@ Accepted · 2026-12-07
 
 ### D25. Drizzle for data access
 
-Accepted · 2026-12-07
+Superseded by D53 · 2026-12-07
 
 | Option | For | Against |
 |---|---|---|
@@ -451,7 +452,7 @@ A database change that affects permissions also writes its tuples to an outbox t
 
 ### D32. API conventions
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · The zod line is superseded by D59
 
 - **IDs.** UUIDv7 for every row: ordered by time and friendly to indexes. Entries also carry their sequence number within the ledger (D3).
 - **Idempotency.** Every write takes an `Idempotency-Key`. A client coming back online can retry, and a retried write returns the first result.
@@ -492,7 +493,7 @@ Accepted · 2026-12-07
 
 ### D35. Observability
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · The logging line is superseded by D58
 
 - Structured JSON logs (pino), with no names, contact details or individual amounts.
 - OpenTelemetry traces.
@@ -521,7 +522,7 @@ Accepted · 2026-12-07
 defineCommand({
   name: "entry.record",
   doc: "Record an expense or income in an event's books.",
-  input: RecordEntryInput,        // zod schema
+  input: RecordEntryInput,        // an Effect Schema (D59)
   effects: ["post"],              // D37
   run: async (input, ctx) => { ... },
 });
@@ -818,6 +819,225 @@ Accepted · 2026-12-07
 - Sandboxed agent scripts (D45).
 
 **Why this order.** The core (D36 to D45) has to be right from the start, because changing it later touches every write. The features that use it can wait until someone needs them.
+
+---
+
+## Effect
+
+These decisions use Effect 4 names, checked against the type definitions of `effect@4.2.1` and the Effect repository's `MIGRATION.md`, `migration/services.md`, `migration/error-handling.md`, `migration/schema.md` and `LLMS.md`.
+
+### D53. The backend uses Effect 4, as an experiment
+
+Accepted as an experiment · 2026-12-07 · Supersedes D21 and D25, and the zod part of D32
+
+**Context.** Egre's backend is mostly a chain of steps that can fail: validate, check permission, lock, number the entry, write, record the audit trail, send tuples to OpenFGA. Plain TypeScript hides how each step can fail, passes dependencies by hand, and leaves retries, cancellation and tracing to each author. Effect makes failures, dependencies and resources part of the type of each function.
+
+| Option | For | Against |
+|---|---|---|
+| Plain TypeScript with Hono, zod and Drizzle (D21, D25, D32) | Familiar to people and to LLMs. A large ecosystem | Errors are invisible in types. Retries, timeouts, cancellation and tracing are written by hand, differently each time |
+| Effect only behind the posting service | Effect where it helps most | Every command that posts calls `runPromise` in its middle, which turns typed errors back into exceptions. Two styles meet in the wrong place |
+| Effect from `dispatch` inward, Hono at the edge | Hono stays | Two schema libraries, or zod replaced anyway. Little gained from keeping Hono |
+| **Effect throughout** | One model for errors, dependencies, resources, retries, tracing and schemas, from the HTTP edge to the database. HttpApi writes OpenAPI and a typed client from the same definitions. Effect also has an MCP server and an OTLP exporter | A steep learning curve. LLMs know Effect 3 better than Effect 4 (D60). Some modules are marked unstable |
+
+**Chosen.** Effect throughout, with Effect 4.2:
+
+| Concern | Module |
+|---|---|
+| Effects, services, layers, schedules | `effect` (`Effect`, `Context`, `Layer`, `Schedule`, `Config`): marked stable |
+| Schemas | `effect/Schema`: mostly stable |
+| HTTP API, OpenAPI 3.1, typed client | `effect/http-api` (`HttpApi`, `HttpApiBuilder`, `OpenApi`, `HttpApiClient`, `HttpApiScalar`) |
+| HTTP server on Node, entry point | `@effect/platform-node` (`NodeRuntime.runMain`) |
+| Postgres | `effect/sql` (`SqlClient`, `SqlSchema`, `Migrator`) with `@effect/sql-pg`. Plain SQL with typed results. Drizzle is not used |
+| MCP server (D44) | `effect/ai` (`McpServer.layerHttp`, `McpServer.toolkit`) |
+| Traces, logs and metrics export | `effect/observability` (`Otlp`) |
+| Tests | `@effect/vitest` (`it.effect`), `effect/testing` (`TestClock`) |
+| Sign-in (D30, D52) | Better Auth, mounted with `HttpEffect.fromWebHandler` |
+| Durable jobs (D27) | pg-boss, wrapped in a service |
+
+**Unstable modules.** `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observability` are marked `@stability unstable`: a minor release may break them. So:
+- `effect` and every `@effect/*` package are pinned to one exact version, as Effect versions them in lockstep;
+- upgrades are a deliberate change of their own, with the full test suite;
+- code that touches these modules stays in a few files: the HTTP edge, the database service, the MCP edge and the telemetry layer.
+
+**The experiment.** The first piece of work is one thin slice through every layer:
+1. Create an event.
+2. Add a member who has not signed up.
+3. Sign in with a password.
+4. Record an expense.
+5. Read the balances.
+6. Read the history (command log and row changes).
+7. Call one MCP tool.
+8. Read the OpenAPI document.
+
+Then review it against three questions:
+- Is the code clear to a person who did not write it?
+- Can Claude add a new command correctly from the template, without help?
+- Did the unstable modules or the Better Auth adapter get in the way?
+
+If the answer to any is a clear no, the backend goes back to D21, D25 and D32.
+
+**What a retreat back costs.** The commands and the HTTP edge are rewritten. The ledger core (pure functions, D59), the SQL schema, triggers and grants (D40, D41), and the OpenFGA model do not depend on the Effect runtime.
+
+### D54. Expected failures are typed; bugs are defects
+
+Accepted · 2026-12-07
+
+**Context.** With `try`/`catch`, nothing says how a function can fail, so callers forget cases or catch too much.
+
+**Chosen.** Effect separates two kinds of failure, and Egre uses them like this:
+
+**Expected failures** are part of normal use: someone can act on them. Each is a `Schema.TaggedError` class and appears in the error type of every function that can produce it:
+
+| Error | When |
+|---|---|
+| `Unbalanced` | An entry's postings do not sum to zero |
+| `PeriodClosed` | The entry's date is in a closed period, or the event is closed |
+| `StaleVersion` | Someone changed the record since the client read it |
+| `Forbidden` | The permission check said no |
+| `NotFound` | The record does not exist, or the actor may not know it exists |
+| `InviteExpired`, `InviteRevoked`, `InviteClaimed` | The invite link cannot be used |
+| `IdempotencyConflict` | An idempotency key was reused with different input (D32) |
+| `InvalidInput` | The input failed its schema |
+
+**Defects** are bugs or broken invariants: a projection that does not balance after a posting, an unexpected database state. They are not in any type. They stop the request, are logged with their full cause, and go to Sentry.
+
+**Rules:**
+- Raise an expected failure with `return yield* new Unbalanced({ ... })`.
+- Recover with `Effect.catchTag` or `Effect.catchTags`, naming the cases. `Effect.catch` (catch everything) is allowed only at the edges.
+- Database errors: `SqlError` carries a reason. `SerializationError` and `DeadlockError` are retried (D57). `UniqueViolation` on an idempotency key becomes `IdempotencyConflict`. Every other database error becomes a defect with `Effect.orDie`, because no caller can act on it.
+- **Stop at the first failure** when posting. **Collect all failures** when validating input, so the person sees every problem at once, and in batch actions such as approving drafts, where each draft gets its own result and the others go ahead.
+- **At the edge**, each expected failure maps to one HTTP status and one problem `type` (RFC 9457, D32). The error classes are schemas, so HttpApi writes them into the OpenAPI document. A test checks that every error tag has a mapping. A defect becomes a 500 with no internal detail.
+
+**Cost.** Every new failure needs a class and a mapping. That cost is the point: every way a command can fail is visible and handled.
+
+### D55. Dependencies are services, provided by layers
+
+Accepted · 2026-12-07
+
+**Context.** Commands need the database, the clock, id generation, OpenFGA, the command log and the outbox. Passing these by hand is noisy. Importing them as module singletons makes tests hard and hides what each command touches.
+
+**Chosen.**
+- Each dependency is a `Context.Service` class with an id of the form `"egre/<module>/<Name>"`. The services are `Db`, `Books` (posts entries), `BooksReader`, `Authz` (OpenFGA), `CommandLog`, `Outbox`, `Ids` (UUIDv7), `Session` (the signed-in actor) and `Jobs` (pg-boss). The clock is Effect's built-in `Clock`.
+- Each service has a primary layer named `layer`, and test layers named `layerTest` or similar. The Effect 3 names `Default` and `Live` are not used.
+- Dependencies between layers are wired with `Layer.provide`. One application layer is composed in `main`.
+- Code gets a service with `yield* Service`, not with `Service.use`, so the dependency shows in the type.
+- Configuration is read with `Config`; secrets with `Config.redacted`, so they never appear in logs.
+
+**Services are also capabilities (D37).** A command's effect tags decide which services `dispatch` gives it. Only a `post` command gets `Books`. A `read` command that tries to `yield* Books` does not compile, because `defineCommand` limits the services a command may require according to its tags. That makes "a read command cannot write" a type error, not only a test.
+
+**Tests.** Unit tests replace services with test layers: an in-memory `Authz`, fixed `Ids`, and `TestClock` for dates and expiry. Integration tests use the real `Db` layer against Postgres (D34).
+
+### D56. Concurrency is structured, and every resource is released
+
+Accepted · 2026-12-07
+
+**Context.** `Promise.all` stops waiting at the first failure but leaves the other promises running. Unclosed transactions and connections leak. A redeploy must not cut a write in half.
+
+**Chosen.**
+- No `Promise.all`. Parallel work uses `Effect.all` or `Effect.forEach` with an explicit `concurrency` number. When one fails, Effect interrupts the others.
+- Work that calls another service (OpenFGA, later Jev and Claude) has a concurrency limit and a timeout (`Effect.timeout`).
+- Resources are acquired in layers or with `Effect.acquireRelease`: the connection pool, transactions, the OpenFGA client and pg-boss. Their release always runs: on success, on failure and on interruption.
+- Each HTTP request runs in its own fiber with a timeout. If the client disconnects, the fiber is interrupted and its transaction rolls back.
+- The process starts with `NodeRuntime.runMain`. On `SIGTERM`, which Railway sends on each deploy, it interrupts the running fibers, runs every finalizer and then exits. A write either commits or rolls back.
+- Workers inside the process, such as the outbox sender, run as fibers in the application scope. They stop when the application stops.
+- **Entry numbers are put in order by Postgres, not by fibers.** There can be more than one server instance, so the transaction that posts an entry locks the ledger's row while it takes the next number.
+
+### D57. Retries follow named policies
+
+Accepted · 2026-12-07
+
+**Context.** "Network failed, try again" needs answers to when, how many times, and for which errors. Ad-hoc loops answer them differently each time, and retrying the wrong error repeats a write or hides a bug.
+
+**Chosen.** Every retry policy is defined once, by name, in one module, and built from `Schedule`:
+
+| Policy | For | Schedule |
+|---|---|---|
+| `transientDb` | `SerializationError` and `DeadlockError` | `Schedule.exponential` from 20 ms, `Schedule.jittered`, at most 5 retries (`Schedule.recurs`). The whole transaction runs again, never one statement |
+| `openFga` | The outbox sending tuples (D31) | Exponential from 200 ms, jittered, for up to about a minute. Then the job fails and pg-boss tries it again later |
+| `externalApi` | Jev and Claude, later | Exponential with jitter, a few retries, each attempt with its own timeout |
+
+**Rules:**
+- Retry only errors that can succeed on a second try. `Effect.retry` takes a `while` predicate on the error tag. `Forbidden`, `Unbalanced`, `InvalidInput` and the other domain errors are never retried.
+- A write that a client retries is safe because of its idempotency key (D32).
+- **Durable schedules belong to pg-boss**: daily balance checks, invite expiry, anything that must survive a restart or run on one instance only. **In-process loops and retries belong to `Schedule`**, including `Schedule.cron` and `Schedule.spaced`.
+
+### D58. Every command is traced, logged and measured
+
+Accepted · 2026-12-07 · Supersedes the logging part of D35
+
+**Context.** When something goes wrong in production, the trace of the failing request should show which command ran, which step failed and why, without adding logging by hand.
+
+**Chosen.**
+- **Spans.** Each command, and each service method that does I/O, is defined with `Effect.fn("<name>")`, which opens a span with that name. Commands are named after the command (`entry.record`), and service methods `Books.post`, `Authz.check`. Internal helpers use `Effect.fnUntraced`.
+- **Span attributes** are the ledger id, the command name, the command id, the actor's kind and the outcome. Names, contact details and amounts are never attributes or log fields (D35).
+- **Logs** use `Effect.log`, `Effect.logInfo` and `Effect.logError`. `dispatch` adds the command id and request id to every log line inside a command with `Effect.annotateLogs`. Production logs are JSON.
+- **Metrics** from `Metric`:
+  - a counter of commands, by name and outcome (success, error tag, or defect);
+  - a histogram of command duration;
+  - a gauge of outbox lag;
+  - a counter of retries, by policy.
+- **Export.** Traces, logs and metrics go out by OTLP from `effect/observability`. Sentry still receives defects. The vendor is chosen at deploy time.
+- **The command log row stores its trace id** (D40), so an audit entry leads straight to the trace of the request that made it.
+
+### D59. One schema defines each shape
+
+Accepted · 2026-12-07 · Supersedes the zod part of D32
+
+**Context.** The same shape (an entry, a command's input, an error) is checked at the HTTP edge, the MCP edge, the database and in tests. With separate validators at each layer, they drift apart.
+
+**Chosen.** Effect Schema is the only schema library. A shared package defines each shape once:
+- **Branded types:**
+  - `Paise`: an integer number of minor units, kept apart from rupees (D26);
+  - `LedgerId`, `MemberId`, `EntryId` and `CommandId`: UUIDv7 strings;
+  - `AccountPath`.
+- **Records**, such as entries, postings, members and invites, are `Schema.Class` classes.
+- **Command inputs and outputs** are schemas. **Errors** are `Schema.TaggedError` classes (D54).
+
+The same schemas are used:
+
+| Where | How |
+|---|---|
+| HTTP requests and responses | HttpApi endpoints declare them. OpenAPI 3.1 and the typed client (`HttpApiClient`) come from them |
+| MCP tools | Each tool's input schema comes from its command (D44) |
+| Database rows | `SqlSchema` decodes each result. Postgres `bigint` arrives as a string and is decoded to `Paise` |
+| The command log | Inputs are encoded with the command's schema before they are stored |
+| Canonical serialization of an entry | The schema's encoded form, with a fixed key order (D3). A hash chain would hash it (D10) |
+| Property tests | `effect/Arbitrary` generates valid entries and inputs from the same schemas (D34) |
+| Clients | The web and mobile apps import the shared package (D20) |
+
+**Data is decoded at every edge**: requests, database rows, job payloads, configuration. Inside those edges, types are trusted, and no layer checks a value again.
+
+**The ledger core stays plain functions.** Splitting, rounding, balances, projections and the Ledger export are pure functions over these types, with no `Effect` in them. They have nothing to wait for and nothing that fails partway. Effect is for effects.
+
+**Catalog and routes.** MCP tools are generated from the command catalog. HTTP endpoints are still declared by resource (D19, D36), but they reuse the command's schemas, so the two cannot drift.
+
+### D60. How Effect code is written in Egre
+
+Accepted · 2026-12-07
+
+**Context.** D45 depends on agents changing the code correctly. LLMs have seen far more Effect 3 than Effect 4, and many names changed. The house style must be strict, and wrong code should fail to compile or lint.
+
+**Rules:**
+- **Generators.** Inline code uses `Effect.gen` with `yield*`. Reusable functions use `Effect.fn("name")` (D58). Combinators are passed to `Effect.fn` as extra arguments, not with `.pipe`. A function that only wraps an `Effect.gen` is not written.
+- **No promises in domain code.** No `async`, `await`, `try`, `catch` or `Promise.all` outside the few adapter files that wrap promise libraries (Better Auth, pg-boss, the OpenFGA SDK). Those files wrap each call with `Effect.tryPromise` and turn the failure into a typed error (D54). Lint rules enforce this.
+- **Run effects only at the edge.** `NodeRuntime.runMain` starts the process. Adapters that a library calls with a promise use one `ManagedRuntime` built from the application layer. Tests use `it.effect`. No other code calls `Effect.runPromise` or `Effect.runSync`.
+- **Effect 4 names only.**
+
+  | Not allowed (Effect 3) | Use (Effect 4) |
+  |---|---|
+  | `Context.Tag`, `Effect.Tag`, `Effect.Service` | `Context.Service` |
+  | `Effect.catchAll` | `Effect.catch` |
+  | `Effect.catchAllCause` | `Effect.catchCause` |
+  | `Effect.catchAllDefect` | `Effect.catchDefect` |
+  | `@effect/schema` | `effect/Schema` |
+  | `@effect/platform`'s HttpApi | `effect/http-api` |
+  | `Default` and `Live` layers | `layer` and `layerTest` |
+
+  A lint rule rejects the old names, so an agent that writes Effect 3 gets told at once.
+- **References in the repository.** The repository keeps a copy of Effect's `LLMS.md` for the pinned version, and the migration notes. `CLAUDE.md` links them and shows one complete command as the template: its schema, errors, effects, service use and test.
+- **Every command has a test** with `it.effect` that covers its success case and each expected error it declares.
+
+**Cost.** Strict rules slow the first few commands down. After that, every command looks like the template, which is what makes the code easy for people and agents to change.
 
 ---
 
