@@ -122,13 +122,25 @@ The examples in [examples/](examples/) are the same retreat exported twice: [the
 A sketch, not a final schema:
 
 ```
-ledgers   (id, org_id, kind: group|event, slug, name, currency, status, settings)
-accounts  (id, ledger_id, path, type, person_id null)
-entries   (id, ledger_id, seq, date, kind, payee, memo, created_by, created_at,
-           reverses_id null, source: app|bank_import|close, source_ref null)
-postings  (id, entry_id, account_id, amount_minor bigint, currency, dims jsonb)
-drafts    (id, ledger_id, submitted_by, payload jsonb, status, decided_by, decided_at)
-balances  (ledger_id, account_id, currency, amount_minor)   -- materialized
+ledgers      (id, org_id, kind: group|event, slug, name, currency, status, settings)
+members      (id, ledger_id, display_name, email null, phone null, user_id null)   -- D47
+invites      (id, ledger_id, kind: member|admin|open, member_id null, email null,
+              token_hash, expires_at, revoked_at null, claimed_by null)         -- D48
+accounts     (id, ledger_id, path, type, member_id null)
+entries      (id, ledger_id, seq, date, kind, payee, memo, command_id, created_at,
+              reverses_id null, reason null,
+              source: manual|spreadsheet|bank_import|close|agent_draft, source_ref null)  -- D40, D42
+postings     (id, entry_id, account_id, amount_minor bigint, currency, dims jsonb)
+drafts       (id, ledger_id, submitted_by, payload jsonb, status, decided_by, decided_at)
+balances     (ledger_id, account_id, currency, amount_minor)   -- materialized
+snapshots    (id, ledger_id, viewer, last_seq, data jsonb, shared_at)          -- D43
+
+command_log  (id, ledger_id null, name, input jsonb, actor, on_behalf_of null,
+              request_id, idempotency_key, result jsonb, effects, at)           -- D36, D40
+row_changes  (id, table_name, row_id, op, old jsonb, new jsonb,
+              command_id null, txid, db_user, at)                              -- D40
 ```
+
+The app's database role may only insert into `entries`, `postings`, `command_log` and `row_changes` (D41). A generic trigger fills `row_changes` for every table that can change.
 
 `unique (ledger_id, seq)` keeps the sequence free of gaps and repeats. A hash chain (D10) would later add `entries.hash` computed from the canonical serialization of the entry and the previous hash.

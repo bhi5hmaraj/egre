@@ -10,11 +10,11 @@ Every group and event has its own books. Every number in the app comes from entr
 
 ## Status
 
-Design. No code yet.
+Design. No code yet. The first release reconciles one past retreat (D49).
 
 ## Stack
 
-One backend serves every client (D19): a TypeScript modular monolith on Hono and Node 24, with PostgreSQL through Drizzle, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The ledger core is a pure TypeScript package that the server and the clients share. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
+One backend serves every client (D19): a TypeScript modular monolith on Hono and Node 24, with PostgreSQL through Drizzle, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The ledger core is a pure TypeScript package that the server and the clients share. Every write is a command run through one `dispatch` function, which checks permissions, records the actor and writes the audit trail (D36 to D41). People, jobs and agents (through MCP, D44) all use the same commands. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
 
 ## Documents
 

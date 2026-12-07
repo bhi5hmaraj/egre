@@ -91,6 +91,8 @@ For people who are hidden from the viewer, the views use aggregate nodes such as
 
 ## Phases
 
+The first release (D49) comes before these phases. It takes the parts of phases 0 and 2 needed to reconcile one past retreat: the core, event books, roles and invites, the participant view, the Ledger export, the audit trail and the MCP server.
+
 | Phase | Delivers |
 |---|---|
 | 0. Foundations | The repo and stack; the ledger core as a library (entries, validation, splits and rounding, balances, Ledger export) with tests against `ledger` and `hledger`; the OpenFGA model and its tests |

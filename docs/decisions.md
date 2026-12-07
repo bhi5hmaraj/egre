@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D48), First release (D49), Open questions.
 
 ---
 
@@ -497,6 +497,276 @@ Accepted · 2026-12-07
 - Structured JSON logs (pino), with no names, contact details or individual amounts.
 - OpenTelemetry traces.
 - Sentry for errors.
+
+---
+
+## Commands, audit and agents
+
+### D36. Every write is a command
+
+Accepted · 2026-12-07
+
+**Context.** People, organizers, background jobs and agents will all change the books and the data around them. Every separate path that writes data is a place where a permission check or the audit trail can be forgotten. Egre also has to stay easy for an agent to use, and later to change (D45).
+
+| Option | For | Against |
+|---|---|---|
+| Service functions called from the routes | Familiar and direct | Nothing makes a caller give an actor or write the audit trail. A second write path is easy to add by mistake |
+| **A catalog of named commands, run by one `dispatch` function** | Validation, the permission check, the actor, the audit trail and idempotency happen in one place. HTTP routes, the MCP server (D44), jobs and tests all call the same commands. An agent can list the catalog and find what Egre can do | A small framework to maintain. A command is less direct than calling a function |
+| Event sourcing for all state | A full history by construction | Projections, replays and versioned event schemas for every table. Too much for a small team, and the books are already an event log (D3) |
+| A CQRS framework (NestJS CQRS and similar) | Structure | Brings in the kind of framework D21 rejected |
+
+**Chosen.** Each write is a command:
+
+```ts
+defineCommand({
+  name: "entry.record",
+  doc: "Record an expense or income in an event's books.",
+  input: RecordEntryInput,        // zod schema
+  effects: ["post"],              // D37
+  run: async (input, ctx) => { ... },
+});
+```
+
+`dispatch(name, input, actor)` does these steps, in this order:
+1. Find the command and validate the input.
+2. Check the permission in OpenFGA (D7).
+3. Open a transaction and set the command context for the audit trigger (D40).
+4. Run the command.
+5. Write the command log row (D40).
+6. Commit. Permission tuples go out through the outbox (D31).
+
+**Rules:**
+- No code writes to the database outside a command. Migrations and a manual fix are the only exceptions, and the audit trigger still records them (D40).
+- Reads that clients and agents need are also commands, tagged `read`. They do not write the command log.
+- HTTP routes stay shaped by resource and documented with OpenAPI (D19), and each route calls one command. In the first release, the catalog does not generate the routes.
+
+**Cost.** Each new feature is written as commands. That is a small amount of extra structure per feature, and it buys the audit trail, the permission check and agent access with no further work.
+
+### D37. Each command declares its effects
+
+Accepted · 2026-12-07
+
+Each command has one or more effect tags:
+
+| Tag | Meaning |
+|---|---|
+| `read` | Writes nothing |
+| `draft` | Changes data that is not the books: drafts, members, settings |
+| `post` | Adds entries to the books |
+| `admin` | Changes roles, invites or visibility |
+| `external` | Talks to another service, such as email or an LLM |
+| `spend` | Costs money, such as an LLM call |
+
+**Used for:**
+- Default rules for agents (D39).
+- Searching the catalog.
+- Later, approving safe agent calls without a prompt, and running `read` calls in parallel.
+
+**Checks.** Tests run every `read` command in a read-only transaction. Only commands tagged `post` may insert entries.
+
+**Cost.** A wrong tag misleads everything that reads it. The checks above catch the most dangerous mistakes.
+
+### D38. Every write records its actor
+
+Accepted · 2026-12-07
+
+An actor is one of:
+- **a user**, acting in the app;
+- **an agent**, always together with the user it acts for;
+- **the system**, with the name of the job.
+
+The command log stores the actor, and each entry stores the command that created it.
+
+**Alternative.** `created_by` and `updated_by` columns on each table. They lose the history of changes, and they cannot tell a person from an agent acting for that person.
+
+### D39. Agents draft, people post
+
+Accepted · 2026-12-07
+
+An agent that acts for a person gets at most that person's permissions. It may run `read` and `draft` commands, but not `post` or `admin` commands. It records money by creating drafts, and a person approves them, the same way as bank rows (D9).
+
+**Why.** In a money app, people trust the numbers that they or another person approved. Review also keeps an agent's mistakes out of the books.
+
+**Cost.** More review work. Drafts can be approved in a batch. A later decision can relax this for each command, through the effect tags.
+
+### D40. The audit trail has three layers and needs no code for each feature
+
+Accepted · 2026-12-07
+
+**Context.** People change things after the fact: amounts, who paid, who shared, who is a member. Egre must be able to show who changed what, when and why. No feature should have to write its own audit code, because a feature that forgets would leave a gap.
+
+| Option | For | Against |
+|---|---|---|
+| `created_by` and `updated_by` columns only | Trivial | No history |
+| **The books stay append-only, plus a command log and a row-change trigger** | Automatic for every command and every table. Links the intent (the command) to the exact change (the rows). Also records migrations and manual SQL | Two audit tables that grow. Row diffs need a readable view |
+| Event sourcing for all state | Full history | As in D36: too much machinery |
+| Temporal tables (history kept for each table) | Queries "as of" a time | Postgres has no built-in support, and the extension is not available on every host. Does not record who or why |
+| The pgaudit extension | Logs every statement | Logs go to the server log, which the app cannot query, and carry no actor. A tool for database administrators, not for users |
+| Hosted change capture (Bemi, Debezium) | Rich history | Another service, and logical replication to set up. Too much at this size |
+
+**Chosen.** Three layers:
+
+1. **The books.** Entries never change (D3). A change to a posted entry is a reversal plus a new entry, and the reversal must carry a reason.
+2. **The command log.** One row for each write command, in the same transaction: command name, input, actor, the user an agent acts for, request id, idempotency key, the ids it touched, effects and time. This answers *who did what, and why*.
+3. **Row changes.** One generic trigger function, attached to every table that can change (members, roles, invites, drafts, settings). It writes the table, the row id, the operation, the old and new row as JSON, the command id and the transaction id. `dispatch` runs `SET LOCAL egre.command_id = ...`, so the trigger knows the command. This answers *what exactly changed*. A change made outside a command has no command id and shows the database user, so it stands out.
+
+**Exclusions.** Secret columns, such as invite token hashes, are left out of the row JSON by a column list for each table.
+
+**Cost.** Storage, which is small at Egre's size. The app has to turn row diffs into sentences, such as "Meera changed the boat hire from ₹4,500 to ₹5,000 on 3 Jan: extra trip".
+
+### D41. The audit tables can only grow
+
+Accepted · 2026-12-07
+
+The app's database role has `INSERT` and `SELECT` on the command log, row changes, entries and postings, and no `UPDATE` or `DELETE`. Migrations run as a separate owner role.
+
+**Why.** A bug or a compromised app server cannot rewrite history.
+
+**Later.** The hash chain (D10) adds one hash column to the command log and one to entries, with no other change.
+
+**Cost.** A mistake in the audit trail is corrected by adding a row, never by editing one.
+
+### D42. Every entry records its source
+
+Accepted · 2026-12-07
+
+Each entry has a `source` (`manual`, `spreadsheet`, `bank_import`, `close`, `agent_draft`) and a `source_ref`, such as a file and row number or a bank row fingerprint. It also records the command that created it (D38).
+
+**Why.** Reconciling is tracing each number to its evidence. With a source on each entry, any balance leads back to the bank line, the spreadsheet cell or the person who typed it.
+
+### D43. Shared statements are frozen
+
+Accepted · 2026-12-07
+
+When organizers share a statement or a reconciliation, Egre stores a snapshot of it: the data each viewer saw, and the last entry number it included. A later change shows as "changed since you saw it on 12 Jan", with the entries added since.
+
+**Why.** Numbers that change silently after they were shared cause arguments. A snapshot lets anyone compare.
+
+**Cost.** One snapshot row for each share, and a way to show the difference.
+
+### D44. Agents reach Egre through MCP
+
+Accepted · 2026-12-07
+
+**Context.** An organizer should be able to ask Claude to do the work, such as "enter these 40 rows from the spreadsheet", before the UI covers it, and later from any MCP client.
+
+| Option | For | Against |
+|---|---|---|
+| No agent access | Nothing to build | The organizer does every entry by hand |
+| Agents call the REST API | Nothing new on the server | The agent must learn the API first, and nothing stops it from posting |
+| **An MCP server over the command catalog** | The agent searches the catalog, reads each command's description, and calls commands as tools. It goes through `dispatch`, so permissions, D39 and the audit trail all apply | One more surface to sign in to and test |
+| Agents write scripts that run in a sandbox (code mode) | Fewer round trips for large jobs | A sandbox (QuickJS) to build and secure. Not needed at this size |
+
+**Chosen.** An MCP server with three kinds of tools: search the catalog, describe a command, and run a command. It signs in with OAuth as the person, and acts as an agent for them (D38). Sandboxed scripts come later, when a real job needs them.
+
+### D45. How Egre changes itself
+
+Accepted · 2026-12-07
+
+**Context.** Agents should be able to change Egre later: its rules, its workflows and its code. Egre holds other people's money records, so a change that goes wrong affects everyone's books.
+
+**Chosen.** Changes come in three tiers:
+
+1. **Data.** Rules, templates and visibility settings are data, changed by commands. They take effect at once and are audited like any other write.
+2. **Saved scripts (later).** A script built only from existing commands can be saved as a new command. It inherits the effects of the commands it calls. Scripts are versioned and need an admin's approval.
+3. **Code.** An agent changes the code through the repository: a branch, tests, review, then a deploy. Code is never loaded into the running server.
+
+**The core is never changed while the server runs:**
+- postings sum to zero;
+- entries never change;
+- entry numbers have no gaps;
+- every write is a command with an actor;
+- every command checks permission;
+- the audit tables only grow.
+
+**Making the code easy for agents to change:**
+- a `CLAUDE.md`;
+- the command catalog as the map of what Egre does;
+- property tests on the ledger;
+- one way to do each thing.
+
+**Alternative.** A runtime that changes its own code while it runs, as a live Lisp system such as compos does. That suits a local editor with one user. It is the wrong risk for a multi-user money app, where a bad change would reach every ledger at once.
+
+---
+
+## Roles and invites
+
+### D46. Two roles in the first release: admin and participant
+
+Accepted · 2026-12-07
+
+| Role in the app | In the permission model (D7) | Can |
+|---|---|---|
+| **Owner** | `owner` | Everything an admin can. Change roles and visibility, and close the event. The creator of the event. Other admins cannot remove the owner |
+| **Admin** | `organizer` and `treasurer` | Record money, approve drafts, reverse entries, manage members, send invites, see every member's detail |
+| **Participant** | `participant` | See the summary and every expense (D16), and their own contributions and balance (D6) |
+
+The permission model keeps its finer roles (auditor, and org roles), but the first release has no screens for them.
+
+### D47. People exist before they sign up
+
+Accepted · 2026-12-07
+
+**Context.** When the books of an event that has already happened are entered, most participants have no account yet. Their payments and shares must still be recorded under their names.
+
+**Chosen.** A member of an event is a record of its own: a display name, and optionally an email or phone. Its user is empty until someone claims it with an invite (D48). Entries name members, not users. When a member is claimed, everything recorded for that member becomes the person's history at once.
+
+**Permission model change.** Add a `member` type with a `user` relation. Entries name `member#user` as a party. A claim writes one tuple and rewrites nothing.
+
+**Cost.** Two records for the same person can appear by mistake. A `member.merge` command fixes that, and the audit trail records the merge.
+
+### D48. Invite links
+
+Accepted · 2026-12-07
+
+| Link | For | Rules |
+|---|---|---|
+| **Member link** | One person, made from their member record | Opens sign-in, then claims that member. Can be claimed once. Expires after 30 days. Admins share it any way they like, such as on WhatsApp |
+| **Admin invite** | A new admin | Bound to one email address. Single use. Expires after 7 days |
+| **Open join link** | New participants of a future event | Anyone with the link joins as a new member. Off by default, and not used for a past retreat |
+
+**For every link:**
+- the token is 128 random bits, stored only as a SHA-256 hash, and shown once;
+- an admin can revoke it;
+- creating, revoking and claiming it are commands, so they are audited (D40).
+
+**Sign-in is required to claim.** A link that shows a person's statement without sign-in is simpler, but anyone the link is forwarded to sees that person's contributions, and revoking it after it has been copied comes too late. Sign-in uses Better Auth (D30) with an email code or Google.
+
+**Revisit if** sign-in keeps participants from looking at their statements.
+
+---
+
+## First release
+
+### D49. The first release reconciles one past retreat
+
+Accepted · 2026-12-07
+
+**Context.** A real retreat of about 20 people has already happened. Its money is in bank statements and a spreadsheet. The first release must let its organizers reconcile it and show each participant their part.
+
+**In the first release:**
+- An event's books (D2), in one default org (D4).
+- Members, including members who have not signed up (D47).
+- Roles and invite links (D46, D48).
+- Recording income (tickets, deposits, donations) and expenses, with who paid and which participants each expense covers.
+- Reversals with a reason.
+- Balances: custody, income, spending, and each member's balance.
+- A participant view: the summary, the expenses and their own detail (D6).
+- Frozen shared statements (D43).
+- The Ledger export (D8).
+- The audit trail and a history view (D40).
+- The MCP server (D44).
+- A plain organizer UI, and a read-only page for participants. The visual design comes later.
+
+**Later:**
+- Group features (splitting among friends, settling up, simplifying debts).
+- Bank and spreadsheet import (D9, D14). Until then, admins enter the spreadsheet by hand, or Claude enters it through MCP as drafts that an admin approves (D39).
+- The sliding-scale giving page (D5).
+- PDF receipts (D33).
+- The graph views and the Sankey view.
+- Sandboxed agent scripts (D45).
+
+**Why this order.** The core (D36 to D45) has to be right from the start, because changing it later touches every write. The features that use it can wait until someone needs them.
 
 ---
 
