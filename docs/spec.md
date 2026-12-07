@@ -26,6 +26,8 @@ Two people can also share expenses without a group; Egre keeps a hidden two-pers
 - People without an account, invited by phone or email
 - Search, CSV export, and works offline
 
+Egre records payments; it does not make them (D12). Settling up records a payment made elsewhere.
+
 ### What double-entry adds
 
 - **"Why do I owe ₹430?"** Every balance opens to the entries that make it.
@@ -95,6 +97,6 @@ For people who are hidden from the viewer, the views use aggregate nodes such as
 | 1. Groups | Sign-in, groups, expenses and every split, balances, settling up, simplifying debts, activity, export |
 | 2. Events and orgs | Orgs, roles and visibility; custody, funding models and approvals; summaries and the Sankey view; receipts and statements; closing |
 | 3. Bank import | Upload, extraction, matching, rules, memory, LLM categorization, review |
-| 4. More views and polish | The bipartite graph, hypergraph and debt graph; itemized bills from photos; recurring expenses; several currencies; payments if Q2 says so; the hash chain (D10) |
+| 4. More views and polish | The bipartite graph, hypergraph and debt graph; itemized bills from photos; recurring expenses; several currencies; the hash chain (D10) |
 
 Open questions are in [decisions.md](decisions.md).

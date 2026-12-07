@@ -91,7 +91,7 @@ Closing writes the closing entries (income and expenses into `Equity:Surplus`), 
 
 ## Currencies
 
-Every posting carries a currency. The first version may allow one currency per ledger (open question Q3). Several currencies would add conversion entries through `Equity:Conversion:<pair>`, each with the rate it used.
+Every posting carries a currency. The first version allows one currency per ledger (D13). Several currencies would later add conversion entries through `Equity:Conversion:<pair>`, each with the rate it used.
 
 ## Ledger export
 

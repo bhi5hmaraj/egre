@@ -20,11 +20,17 @@ Each decision has a number so that other documents can refer to it. A decision c
 
 **D8. Ledger export, no import.** Egre exports GNU Ledger journals that `ledger` and `hledger` read. An export holds only what the person exporting may see. See [accounting.md § Ledger export](accounting.md#ledger-export).
 
-**D9. Bank statements can be imported** and categorized by rules, then by an LLM, with a person reviewing every row before it is posted. See [bank-import.md](bank-import.md).
+**D9. Bank statements can be imported** and categorized by rules, then by models (D14), with a person reviewing every row before it is posted. See [bank-import.md](bank-import.md).
 
 **D10. No hash chain in the first version.** D3 keeps it cheap to add.
 
 **D11. Customised receipts and statements**: contribution receipts, per-participant statements, vendor vouchers and an event's closing report, with org or event branding and receipt numbers in sequence per ledger.
+
+**D12. Egre records money; it does not move it.** Payments happen outside Egre and are recorded as entries, by hand or from a bank statement.
+
+**D13. One currency per ledger** in the first version. Postings still carry a currency, so several currencies can come later.
+
+**D14. Bank rows are categorized with Jev**, TypeSafe AI's model for typed decisions, behind the same interface as the other categorizers. See [bank-import.md](bank-import.md).
 
 ## Proposed, not yet agreed
 
@@ -41,8 +47,5 @@ Each decision has a number so that other documents can refer to it. A decision c
 ## Open questions
 
 - **Q1. Platform.** A mobile-first PWA, a native app with Expo, or web first?
-- **Q2. Payments.** Does Egre move money (UPI payment links or collect requests), or only record it?
-- **Q3. Currencies.** One currency per ledger in the first version, or several? The model carries a currency on every posting either way.
 - **Q4. Scale.** How many participants and entries does a large event have?
-- **Q5. "jev".** What is the "jev" decision API for categorizing bank rows? [bank-import.md](bank-import.md) puts categorizers behind one interface, so any service can be one of them.
 - **Q6. Legal receipts.** Do any receipts need to be legal documents, such as 80G donation receipts or GST invoices?

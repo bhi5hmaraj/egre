@@ -14,7 +14,7 @@ flowchart LR
 
 2. **Extract rows.** Each row gets a date, a narration, an amount, a direction, a reference and the running balance.
    - A known bank format is read by a parser written for it, with no LLM.
-   - Any other file is read by an LLM with structured output: one JSON object per row, against a fixed schema.
+   - Any other file is read by Claude with structured output: one JSON object per row, against a fixed schema.
 
 3. **Check balances.** The opening balance plus every row must equal the closing balance, and each row's running balance must follow from the one before. Most extraction errors break this check, so an extraction that fails it is shown to the treasurer and never posted silently.
 
@@ -25,8 +25,8 @@ flowchart LR
 6. **Categorize.** Categorizers run in order, and the first confident answer wins:
    1. **Rules** that the treasurer wrote: "narration contains SWIGGY → `Expenses:Food`".
    2. **Memory** of past decisions in this org: the same payee was categorized the same way three times.
-   3. **An LLM**, given the chart of accounts, the members, the event's dates and the nearest past decisions. It proposes an entry kind, the accounts, a member if there is one, a confidence and a one-line reason.
-   4. **An outside decision service**, if the org uses one (open question Q5).
+   3. **Jev** (D14), TypeSafe AI's model for typed decisions. Egre asks it typed questions about the row: which entry kind, which account from the ledger's chart, which member if any. The possible answers are the ledger's own accounts and members, so every answer is a valid choice. Its confidence decides whether the row needs a closer look.
+   4. **An LLM** (Claude) as a fallback for rows that Jev is not confident about, given the chart of accounts, the members, the event's dates and the nearest past decisions. It proposes the same fields with a one-line reason.
 
    Each categorizer implements one interface: it takes a row and the ledger's context, and returns a proposal or nothing. A new service is a new implementation.
 
@@ -34,14 +34,19 @@ flowchart LR
 
 8. **Post.** Each approved row becomes an entry with `source = bank_import` and a reference to its row. A row can also be marked "not ledger money", for a personal payment in a custody account.
 
-## LLM use
+## Models
+
+**Categorizing** uses Jev through TypeSafe's TypeScript SDK (`@typesafe-ai/sdk`). Its published accuracy figures are mostly the company's own, so the eval set below measures it against the Claude fallback before Jev becomes the default.
+
+**Reading statements** that no parser knows, and the fallback categorizer, use Claude:
+
 
 - **Model.** Claude through the Anthropic TypeScript SDK, `claude-opus-5-5` by default, with adaptive thinking. The model is a setting, so a cheaper one can be measured against it on the eval set below.
 - **Structured outputs** (`output_config.format` with a JSON schema) for both extraction and categorization, so every reply parses. Egre still validates every reply before using it.
 - **PDFs** go in as document blocks. Large statements are split by page, and each part has to pass the balance check.
 - **Prompt caching** for the part of the prompt that stays the same: instructions, the chart of accounts and the members.
 - **The Batches API** for backfills of many statements, at half the price, when nobody is waiting.
-- **What is sent.** Account numbers, card numbers and phone numbers are masked before anything leaves Egre. An org can turn the LLM off and use rules and memory only.
+- **What is sent.** Account numbers, card numbers and phone numbers are masked before anything leaves Egre, whether to Jev or to Claude. An org can turn the models off and use rules and memory only.
 
 ## Measuring it
 

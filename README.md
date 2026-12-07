@@ -19,7 +19,7 @@ Design. No code yet.
 | [docs/spec.md](docs/spec.md) | The product: modes, features, screens, views, phases |
 | [docs/accounting.md](docs/accounting.md) | The ledger model, entry kinds, funding models, rounding, Ledger export |
 | [docs/authz.md](docs/authz.md) | Roles, permissions and visibility, with OpenFGA |
-| [docs/bank-import.md](docs/bank-import.md) | Importing bank statements and categorizing them with an LLM |
+| [docs/bank-import.md](docs/bank-import.md) | Importing bank statements and categorizing them with Jev |
 | [docs/decisions.md](docs/decisions.md) | Decisions made so far, and open questions |
 | [authz/model.fga](authz/model.fga) | The OpenFGA model, tested by [authz/model.fga.yaml](authz/model.fga.yaml) |
 
