@@ -1,0 +1,122 @@
+// Shared fixtures for the database guard tests (D62, layer 5).
+import { Books, Ledgers, Members } from "@egre/db"
+import { asCommand } from "@egre/db/testing"
+import {
+  AccountPath,
+  CalendarDate,
+  type EntryId,
+  type EntryKind,
+  type LedgerId,
+  type MemberId,
+  NewEntry,
+  OrgId,
+  Paise,
+  Posting,
+  Slug,
+} from "@egre/domain"
+import { Effect } from "effect"
+import { SqlClient } from "effect/sql"
+import { SqlError } from "effect/sql/SqlError"
+
+export const orgId = OrgId.make("00000000-0000-7000-8000-00000000000a")
+
+export const makeLedger = (slug = "retreat") =>
+  asCommand(
+    Effect.gen(function* () {
+      const ledgers = yield* Ledgers
+      return yield* ledgers.create({ orgId, kind: "event", slug: Slug.make(slug), name: "Retreat" })
+    }),
+    { name: "ledger.create" },
+  ).pipe(Effect.orDie)
+
+export const makeMember = (ledgerId: LedgerId, handle: string) =>
+  asCommand(
+    Effect.gen(function* () {
+      const members = yield* Members
+      return yield* members.create({ ledgerId, handle: Slug.make(handle), displayName: handle, email: null })
+    }),
+    { name: "member.add", ledgerId },
+  ).pipe(Effect.orDie)
+
+export const posting = (account: string, amount: number, memberId: MemberId | null = null) =>
+  new Posting({ account: AccountPath.make(account), amount: Paise.make(amount), memberId })
+
+export const newEntry = (
+  postings: ReadonlyArray<Posting>,
+  overrides: { readonly kind?: EntryKind; readonly reversesId?: EntryId | null; readonly reason?: string | null } = {},
+) =>
+  new NewEntry({
+    date: CalendarDate.make("2026-01-10"),
+    kind: overrides.kind ?? "spend",
+    payee: "Homestay",
+    memo: "",
+    postings,
+    reversesId: overrides.reversesId ?? null,
+    reason: overrides.reason ?? null,
+    source: "manual",
+    sourceRef: null,
+  })
+
+// A spend of `amount` paise from Asha's custody into Expenses:Accommodation.
+export const spend = (amount: number) =>
+  newEntry([posting("Expenses:Accommodation", amount), posting("Assets:Custody:asha", -amount)])
+
+export const append = (ledgerId: LedgerId, entry: NewEntry) =>
+  asCommand(
+    Effect.gen(function* () {
+      const books = yield* Books
+      return yield* books.append(ledgerId, entry)
+    }),
+    { name: "entry.record", ledgerId },
+  )
+
+// Inserts one entry and its postings with raw SQL as egre_app, bypassing
+// every check in Books. Runs inside the caller's transaction.
+export const rawEntry = (input: {
+  readonly id: string
+  readonly ledgerId: LedgerId
+  readonly seq: number
+  readonly amounts: ReadonlyArray<number>
+  readonly kind?: string
+  readonly reversesId?: string | null
+  readonly reason?: string | null
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`
+      INSERT INTO entries (id, ledger_id, seq, date, kind, payee, source, reverses_id, reason)
+      VALUES (${input.id}, ${input.ledgerId}, ${input.seq}, '2026-01-10', ${input.kind ?? "spend"}, 'Raw',
+              'manual', ${input.reversesId ?? null}, ${input.reason ?? null})`
+    let position = 0
+    for (const amount of input.amounts) {
+      yield* sql`
+        INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+        VALUES (${input.id}, ${input.ledgerId}, ${position}, 'Expenses:Food', ${amount})`
+      position += 1
+    }
+  })
+
+// Inserts a command log row and sets egre.command_id, with raw SQL, inside
+// the caller's transaction, so that raw entries have a command.
+export const rawCommand = (id: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`SELECT set_config('egre.command_id', ${id}, true)`
+    yield* sql`
+      INSERT INTO command_log (id, name, actor, input, effects, status, started_at, finished_at)
+      VALUES (${id}, 'test.raw', '{"_tag":"system","job":"test"}'::jsonb, '{}'::jsonb, '{post}', 'succeeded', now(), now())`
+  })
+
+// The SQLSTATE and constraint of a failed statement.
+export const pgError = (error: unknown) => {
+  if (!(error instanceof SqlError)) throw new Error(`Expected a SqlError, got ${String(error)}`)
+  const cause = error.reason.cause as { readonly code?: string; readonly constraint?: string; readonly message?: string }
+  return { reason: error.reason._tag, code: cause.code, constraint: cause.constraint, message: cause.message }
+}
+
+let counter = 0
+// A fresh UUIDv7-shaped id for raw inserts.
+export const rawId = () => {
+  counter += 1
+  return `00000000-0000-7000-8000-${(0xf00000000000 + counter).toString(16)}`
+}
