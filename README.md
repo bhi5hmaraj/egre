@@ -20,6 +20,7 @@ One backend serves every client (D19): a TypeScript modular monolith written wit
 
 | Document | What it covers |
 |---|---|
+| [CLAUDE.md](CLAUDE.md) (also [AGENTS.md](AGENTS.md)) | Guide for agents: invariants, how the backend fits together, and Effect 4 practices checked against the pinned version |
 | [docs/spec.md](docs/spec.md) | The product: modes, features, screens, views, phases |
 | [docs/accounting.md](docs/accounting.md) | The ledger model, entry kinds, funding models, rounding, Ledger export |
 | [docs/authz.md](docs/authz.md) | Roles, permissions and visibility, with OpenFGA |
