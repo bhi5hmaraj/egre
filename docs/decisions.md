@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Open questions.
 
 ---
 
@@ -1038,6 +1038,47 @@ Accepted · 2026-12-07
 - **Every command has a test** with `it.effect` that covers its success case and each expected error it declares.
 
 **Cost.** Strict rules slow the first few commands down. After that, every command looks like the template, which is what makes the code easy for people and agents to change.
+
+---
+
+## Ledger core
+
+### D61. The ledger core is written in-house
+
+Accepted · 2026-12-07
+
+**Context.** The ledger core holds the ledger maths:
+- checking that an entry balances;
+- splitting an amount with rounding;
+- balances;
+- the per-viewer projections (D6);
+- the Ledger export.
+
+The question is whether an existing library or service should do some of this.
+
+| Option | For | Against |
+|---|---|---|
+| [Dinero.js](https://github.com/dinerojs/dinero.js) v2 for money and `allocate` | Stable since March 2026. A bigint mode. A tested `allocate` | With one currency (D13) and integer paise (D26), arithmetic is plain integer addition. Dinero wraps money in its own object (amount, currency, scale), which duplicates the `Paise` schema type (D59). Its `allocate` gives the remainder to the largest ratio first, which is not exactly our rounding rule |
+| [medici](https://github.com/flash-oss/medici) | A double-entry library for Node | Works only with MongoDB |
+| Open-source TypeScript and Postgres ledgers on GitHub | Good references for database checks, such as a deferred trigger that rejects unbalanced entries | Applications and demos, not libraries |
+| A ledger service: TigerBeetle, Formance, Blnk | Built for high-volume money movement | Egre records money and does not move it (D12), at a small scale. A separate service splits one write across two systems, so the entry, the command log and the permission outbox could no longer commit in one Postgres transaction (D23, D31, D40) |
+| A Ledger-format writer from npm | — | None exists. There are only parsers ([hledger-parser](https://www.npmjs.com/package/hledger-parser)) and a Beancount writer (ledger-ts) |
+| **Write it in-house** | A few hundred lines of pure functions. We own the exact rounding rule, and the server and the clients run the same code. Every line is covered by property tests | We write and test the core ourselves |
+
+**Chosen.** `packages/ledger` is written in-house as pure TypeScript functions over the schema types (D59), with no `Effect` in them:
+- **Balance check.** Postings sum to zero. Postgres checks this as well, with a deferred constraint trigger, so a bug in the app cannot store an unbalanced entry.
+- **Splitting.** Largest remainder, with a fixed tie-break by member order, so every client rounds the same way.
+- **Balances and projections.** From postings, for the viewer's tier (D6).
+- **Ledger export.** A small serializer, checked with the real `ledger` and `hledger` in CI (D34). `hledger-parser` adds a round-trip test.
+
+**Built-ins and borrowed tests:**
+- Amounts are shown with `Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" })`, which groups digits the Indian way (₹1,00,000). No library is needed.
+- Dinero's `allocate` tests and the reference ledgers on GitHub are used as extra test cases where they match our rules.
+- A Beancount export comes free later: `hledger` can print Beancount from our journal.
+
+**Revisit if:**
+- Egre gets several currencies with conversion, where scales and rates make Dinero worthwhile.
+- Egre starts to move money, where a ledger service such as TigerBeetle or Formance fits.
 
 ---
 
