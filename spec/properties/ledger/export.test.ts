@@ -10,6 +10,8 @@ import {
   exportParticipantJournal,
   formatAmount,
   isMemberAccount,
+  journalPayee,
+  journalText,
 } from "@egre/ledger"
 import { Arbitrary, Schema } from "effect"
 import { ledger, runs } from "./generators.ts"
@@ -79,6 +81,35 @@ const hledgerCheck = (journal: string) => run("hledger", ["-f", "-", "check", "-
 const egreBalances = (balances: ReadonlyMap<string, number>, prefix = "") =>
   nonZero([...balances].map(([a, v]) => [prefix + a, v] as const))
 
+/** Rows of RFC 4180 CSV, as hledger writes it. */
+const parseCsv = (text: string): Array<Array<string>> => {
+  const rows: Array<Array<string>> = []
+  let row: Array<string> = []
+  let field = ""
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"'
+        i++
+      } else if (c === '"') quoted = false
+      else field += c
+    } else if (c === '"') quoted = true
+    else if (c === ",") {
+      row.push(field)
+      field = ""
+    } else if (c === "\n") {
+      row.push(field)
+      rows.push(row)
+      row = []
+      field = ""
+    } else field += c
+  }
+  if (field !== "" || row.length > 0) rows.push([...row, field])
+  return rows
+}
+
 const pick = Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 })))
 const prefix = Arbitrary.schema(Schema.Literals(["", "coorg", "lgr-2027"]))
 
@@ -147,5 +178,47 @@ describe("the Ledger export", () => {
       expect(ledgerBalances(journal)).toEqual(expected)
     },
     { ...options, arbitrary: { runs: runs(20) } },
+  )
+
+  it.prop(
+    "both tools read back each payee and memo as written, with no transaction code and the entry number",
+    [ledger(30)],
+    ([l]) => {
+      const journal = exportJournal(l.entries)
+      const expected = l.entries.map((e) => {
+        const memo = journalText(e.memo)
+        return `${journalPayee(e.payee)}${memo === "" ? "" : ` | ${memo}`}`
+      })
+      // hledger: one row per posting, sorted by date. Key each transaction by
+      // its egre-entry tag.
+      const rows = parseCsv(run("hledger", ["-f", "-", "print", "-O", "csv"], journal)).slice(1)
+      const fromHledger = new Map<number, readonly [code: string, description: string]>()
+      for (const r of rows) {
+        const seq = /egre-entry: (\d+)/.exec(r[6]!)
+        if (seq === null) throw new Error(`No entry number in ${JSON.stringify(r)}`)
+        fromHledger.set(Number(seq[1]), [r[4]!, r[5]!])
+      }
+      expect(l.entries.map((e) => fromHledger.get(e.seq))).toEqual(expected.map((d) => ["", d]))
+      // Ledger: payee, code and the egre-entry tag of each transaction.
+      const out = run("ledger", [
+        "-f",
+        "-",
+        "--strict",
+        "--pedantic",
+        "reg",
+        "--format",
+        "%(xact.beg_line)\t%(payee)\t%(code)\t%(tag(\"egre-entry\"))\n",
+      ], journal)
+      const byLine = new Map<string, Array<string>>()
+      for (const line of out.split("\n").filter((x) => x !== "")) {
+        const [at, ...rest] = line.split("\t")
+        if (!byLine.has(at!)) byLine.set(at!, rest)
+      }
+      const fromLedger = [...byLine.values()]
+      expect(fromLedger.map((r) => r[0])).toEqual(expected)
+      expect(fromLedger.map((r) => r[1])).toEqual(expected.map(() => ""))
+      expect(fromLedger.map((r) => r[2])).toEqual(l.entries.map((e) => String(e.seq)))
+    },
+    options,
   )
 })

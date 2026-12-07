@@ -75,12 +75,14 @@ export const formatAmount = (amount: Paise): string => {
 }
 
 /**
- * Text that is safe on one journal line. Control characters and line breaks
- * become spaces, `;` (which starts a comment) becomes `,`, and runs of
+ * Text that is safe on one journal line. A lone UTF-16 surrogate, which has
+ * no UTF-8 form, becomes U+FFFD. Control characters and line breaks become
+ * spaces, `;` (which starts a comment in hledger) becomes `,`, and runs of
  * whitespace (two spaces end a field in Ledger) become one space.
  */
 export const journalText = (text: string): string =>
   text
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD")
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")
     .replace(/;/g, ",")
     .replace(/\s+/g, " ")
