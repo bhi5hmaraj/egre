@@ -14,12 +14,14 @@
 //       const { ledger } = yield* asha.api.events.create({ ... })
 //     }))
 //   })
+import type { Paise } from "@egre/accounting"
+import { modules } from "@egre/api"
 import { Authz, FgaConfig, OpenFga } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { Dispatcher } from "@egre/commands"
 import { userDirectoryTest } from "@egre/commands/testing"
 import { PgTestServer, TestDatabase } from "@egre/db/testing"
-import { type Member, type Paise, UserId } from "@egre/domain"
+import { type Member, UserId } from "@egre/domain"
 import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
 import { McpClient, McpProtocol } from "effect/ai"
 import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
@@ -120,7 +122,7 @@ const appLayer = Layer.effect(App, startApp).pipe(
 // A Dispatcher in this process over the app's database and store. It runs
 // only commands no edge offers to an agent, none of which reads emails, so
 // the test UserDirectory does; the app reads Better Auth's.
-const dispatcherLayer = Dispatcher.layer.pipe(
+const dispatcherLayer = Dispatcher.layer(modules).pipe(
   Layer.provide(userDirectoryTest),
   Layer.provide(Authz.layerNoDeps),
   Layer.provide(

@@ -1,29 +1,27 @@
 // Entries: builders, validation, reversals and the canonical serialization
 // (docs/testing.md, "Entries").
 
-import { describe, expect, it } from "@effect/vitest"
 import {
+  accountBalances,
   AccountPath,
+  buildEntry,
+  canonicalEntry,
+  decodeCanonicalEntry,
   type EntryForm,
   type Holder,
   InvalidEntry,
   type MemberRef,
+  membersOf,
   NewEntry,
   type PaidBy,
   type Paise,
   Posting,
-  Unbalanced,
-} from "@egre/domain"
-import {
-  accountBalances,
-  buildEntry,
-  canonicalEntry,
-  decodeCanonicalEntry,
-  membersOf,
   reverse,
   splitByWeights,
+  Unbalanced,
   validateEntry,
-} from "@egre/ledger"
+} from "@egre/accounting"
+import { describe, expect, it } from "@effect/vitest"
 import { Arbitrary, Result, Schema } from "effect"
 import { crowdedForm, entryId, rawForm, runs } from "./generators.ts"
 

@@ -2,15 +2,16 @@
 // trigger refuses one posting added later (spec/guards/balance.test.ts), but
 // a balanced pair added later to an old entry commits: it moves money between
 // accounts in history, outside any command, with no audit row.
-import { Books } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, makeMember, newEntry, posting } from "../guards/fixtures.ts"
 
 layer(PgTestServer.layer)("regression: postings added to a posted entry", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("egre_app cannot add a balanced pair of postings to a committed entry", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient

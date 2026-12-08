@@ -2,7 +2,6 @@
 // command. Payloads and successes are the catalog's own schemas, split
 // between path and body, so routes and commands cannot drift (D59). This
 // file is the contract that the typed client shares: no server code here.
-import { Catalog } from "@egre/commands"
 import { Schema, Struct } from "effect"
 import {
   HttpApi,
@@ -12,6 +11,7 @@ import {
   HttpApiSecurity,
   OpenApi,
 } from "effect/http-api"
+import { Catalog } from "./catalog.ts"
 import { domainErrors, InvalidInputError, UnauthenticatedError } from "./errors.ts"
 import { Session } from "./Session.ts"
 

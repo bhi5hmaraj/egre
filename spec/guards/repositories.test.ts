@@ -1,17 +1,17 @@
 // Round trips through the database services, against the real schema.
-import { Books, CommandLog, Db, hashInviteToken, Invites, Ledgers, Members } from "@egre/db"
-import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books, EntryKind, ReversalInput } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { CommandLog, Db, hashInviteToken, Invites, Ledgers, Members } from "@egre/db"
+import { asCommand, PgTestServer } from "@egre/db/testing"
 import {
   AgentActor,
   CalendarDate,
   CommandId,
   CommandLogRecord,
   Email,
-  EntryKind,
   Handle,
   Ledger,
   Member,
-  ReversalInput,
   Slug,
   UserActor,
   UserId,
@@ -34,7 +34,7 @@ import {
 } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("database services", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("Ledgers: create, get, find by slug, rename, close", () =>
       Effect.gen(function* () {
         const ledgers = yield* Ledgers

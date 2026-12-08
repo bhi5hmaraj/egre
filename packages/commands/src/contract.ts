@@ -2,7 +2,7 @@
 // Wave 2 implements dispatch, the outbox and the first commands against this
 // file. Change it only with the lead (D70).
 import type { FgaObject, FgaType, RelationOf, TupleKey } from "@egre/authz"
-import type { Books, CommandLog, Invites, Ledgers, Members } from "@egre/db"
+import type { CommandLog, Invites, Ledgers, Members } from "@egre/db"
 
 import {
   type Actor,
@@ -35,12 +35,6 @@ export class CurrentCommand extends Context.Service<CurrentCommand, {
   // goes into the command log and onto the entry.
   readonly flagSelfApproved: Effect.Effect<void>
 }>()("egre/commands/CurrentCommand") {}
-
-// A read-only view of the books. Every command may read.
-export class BooksReader extends Context.Service<BooksReader, Pick<
-  Books["Service"],
-  "get" | "list" | "accountBalances" | "memberBalances"
->>()("egre/commands/BooksReader") {}
 
 // The audit trail, read-only. For `command.history` (D40).
 export class HistoryReader extends Context.Service<HistoryReader, Pick<
@@ -81,16 +75,27 @@ export class RoleReader extends Context.Service<RoleReader, {
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
 // transaction, so Ledgers and Members cannot write from a read command even
 // though the services have write methods.
-type Base = CurrentCommand | Ids | Ledgers | Members | BooksReader | HistoryReader
+type Base = CurrentCommand | Ids | Ledgers | Members | HistoryReader
 export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
-  readonly post: Base | Outbox | Books
+  readonly post: Base | Outbox
   readonly admin: Base | Outbox | Invites | UserDirectory | RoleReader
   readonly external: Base
   readonly spend: Base
 }
-export type ServicesFor<T extends EffectTag> = Capabilities[T]
+
+// What a module's own services add to each tag (D76). A module declares one,
+// such as accounting's: `post` unlocks the service that appends to its books.
+// It defines its commands with `defineCommandFor<ItsCapabilities>()`. A tag
+// it leaves out adds nothing.
+export type ModuleCapabilities = { readonly [T in EffectTag]?: unknown }
+// A core command's: no module services.
+export type NoModuleCapabilities = Record<never, never>
+
+export type ServicesFor<T extends EffectTag, M extends ModuleCapabilities = NoModuleCapabilities> =
+  | Capabilities[T]
+  | M[T & keyof M]
 
 // ---------------------------------------------------------------------------
 // Who may run a command
@@ -124,6 +129,7 @@ export interface Command<
   A,
   AE,
   E,
+  M extends ModuleCapabilities = NoModuleCapabilities,
 > {
   readonly name: Name
   readonly doc: string
@@ -147,12 +153,15 @@ export interface Command<
     readonly result?: ReadonlyArray<keyof AE & string>
   }
   readonly permission: Permission<I>
-  readonly run: (input: I) => Effect.Effect<A, E, ServicesFor<Tags>>
+  readonly run: (input: I) => Effect.Effect<A, E, ServicesFor<Tags, M>>
 }
 
 // Infers the types, and rejects a body that uses a service its tags do not
-// allow: a `read` command that asks for Books does not compile.
-export const defineCommand = <
+// allow, the core's or the module's: a `read` command that asks for a
+// service its tag does not unlock, such as Invites or a module's writer of
+// its insert-only record, does not compile.
+export const defineCommandFor = <M extends ModuleCapabilities>() =>
+<
   const Name extends string,
   const Tags extends EffectTag,
   I,
@@ -160,10 +169,13 @@ export const defineCommand = <
   A,
   AE,
   E,
->(command: Command<Name, Tags, I, IE, A, AE, E>): Command<Name, Tags, I, IE, A, AE, E> => command
+>(command: Command<Name, Tags, I, IE, A, AE, E, M>): Command<Name, Tags, I, IE, A, AE, E, M> => command
+
+// The core's commands use only the core's services.
+export const defineCommand = defineCommandFor<NoModuleCapabilities>()
 
 // biome-ignore lint: any is the honest type of "some command"
-export type AnyCommand = Command<string, EffectTag, any, any, any, any, any>
+export type AnyCommand = Command<string, EffectTag, any, any, any, any, any, any>
 
 // ---------------------------------------------------------------------------
 // dispatch
@@ -207,8 +219,8 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 export interface DispatcherShape {
   readonly catalog: ReadonlyMap<string, AnyCommand>
   // Typed entry, for code and tests that hold the command.
-  readonly run: <Name extends string, Tags extends EffectTag, I, IE, A, AE, E>(
-    command: Command<Name, Tags, I, IE, A, AE, E>,
+  readonly run: <Name extends string, Tags extends EffectTag, I, IE, A, AE, E, M extends ModuleCapabilities>(
+    command: Command<Name, Tags, I, IE, A, AE, E, M>,
     // The command decides the input type, not the literal passed here.
     input: NoInfer<I>,
     actor: Actor,

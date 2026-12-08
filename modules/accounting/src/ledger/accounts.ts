@@ -1,5 +1,6 @@
-import { AccountPath, type Category, type Handle, OTHERS_HANDLE, type Slug } from "@egre/domain"
+import { type Handle, OTHERS_HANDLE, type Slug } from "@egre/domain"
 import { Schema } from "effect"
+import { AccountPath, type Category } from "../values.ts"
 
 // Account paths from the chart of accounts in docs/accounting.md. The ledger
 // core builds every path through these helpers, so a builder cannot misspell

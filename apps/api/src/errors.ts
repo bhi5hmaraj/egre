@@ -2,18 +2,16 @@
 // The status table is one exhaustive Match: a new error in DomainError does
 // not compile until it has a status here, and `domainErrors` below must list
 // its schema or the completeness check fails.
+import { InvalidEntry, PeriodClosed, Unbalanced } from "@egre/accounting"
 import {
   Conflict,
   Forbidden,
   IdempotencyConflict,
-  InvalidEntry,
   InvalidInput,
   InviteUnusable,
   NotFound,
-  PeriodClosed,
   StaleVersion,
   Unauthenticated,
-  Unbalanced,
 } from "@egre/domain"
 import { Effect, Match, Schema } from "effect"
 import { HttpApiSchema } from "effect/http-api"

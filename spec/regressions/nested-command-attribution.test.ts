@@ -3,15 +3,16 @@
 // set_config(..., true) is transaction-local, not savepoint-local. After the
 // inner command returns, the outer command's later writes carry the inner
 // command's id.
-import { Books } from "@egre/db"
-import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { asCommand, PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, spend } from "../guards/fixtures.ts"
 
 layer(PgTestServer.layer)("regression: nested Db.withCommand", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("after a nested command returns, the outer command's writes keep the outer command id", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient

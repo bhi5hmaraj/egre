@@ -1,7 +1,7 @@
+import { CalendarDate, Handle, MemberId, Slug } from "@egre/domain"
 import { Schema } from "effect"
-import { MemberId } from "./ids.ts"
 import { EntrySource } from "./records.ts"
-import { CalendarDate, Category, Handle, maxPostingPaise, Paise, ShareWeight, Slug } from "./values.ts"
+import { Category, maxPostingPaise, Paise, ShareWeight } from "./values.ts"
 
 // The inputs of the entry forms (docs/accounting.md, "Entry kinds"). The app
 // shows forms, not postings. Each form becomes one entry of one kind.

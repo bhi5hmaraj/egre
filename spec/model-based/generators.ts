@@ -6,22 +6,15 @@
 // resolved against the model state when the command runs, so the model and
 // the real system get the same call.
 import {
-  type Actor,
-  AgentActor,
-  CalendarDate,
   Category,
   type EntryForm,
-  Handle,
   type Holder,
   type MemberRef,
   type PaidBy,
   Paise,
   type ShareWeight,
-  Slug,
-  SystemActor,
-  UserActor,
-  UserId,
-} from "@egre/domain"
+} from "@egre/accounting"
+import { type Actor, AgentActor, CalendarDate, Handle, Slug, SystemActor, UserActor, UserId } from "@egre/domain"
 import fc from "fast-check"
 import { rolesOf } from "../model/permissions.ts"
 import { membersIn, type State } from "../model/state.ts"

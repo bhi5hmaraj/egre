@@ -1,16 +1,14 @@
 // Shared helpers for the command tests: actors, forms and readers of what a
 // caller can observe (the command log, row changes, the outbox, OpenFGA).
-import { Dispatcher, entryRecord, eventCreate, memberAdd, roleGrant } from "@egre/commands"
+import { Category, type EntryForm, entryRecord, Paise } from "@egre/accounting"
+import { Dispatcher, eventCreate, memberAdd, roleGrant } from "@egre/commands"
 import {
   type Actor,
   AgentActor,
   CalendarDate,
-  Category,
-  type EntryForm,
   Handle,
   type LedgerId,
   type Member,
-  Paise,
   Slug,
   SystemActor,
   UserActor,

@@ -1,25 +1,9 @@
-import {
-  type AccountPath,
-  type Entry,
-  type EntryForm,
-  type EntryKind,
-  type Holder,
-  InvalidEntry,
-  type MemberId,
-  type MemberRef,
-  NewEntry,
-  type PaidBy,
-  type Paise,
-  Posting,
-  type ReversalInput,
-  Handle,
-  OTHERS_HANDLE,
-  type Share,
-  type SpendForm,
-  type SpendSplitForm,
-  Unbalanced,
-} from "@egre/domain"
+import { Handle, type MemberId, OTHERS_HANDLE } from "@egre/domain"
 import { Result, Schema } from "effect"
+import { InvalidEntry, Unbalanced } from "../errors.ts"
+import type { EntryForm, Holder, MemberRef, PaidBy, Share, SpendForm, SpendSplitForm } from "../forms.ts"
+import { type Entry, type EntryKind, NewEntry, Posting, type ReversalInput } from "../records.ts"
+import type { AccountPath, Paise } from "../values.ts"
 import {
   bankAccount,
   custodyAccount,

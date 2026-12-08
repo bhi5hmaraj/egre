@@ -1,20 +1,8 @@
 // Shared fixtures for the database guard tests (D62, layer 5).
-import { Books, Ledgers, Members } from "@egre/db"
+import { AccountPath, Books, type EntryKind, NewEntry, Paise, Posting } from "@egre/accounting"
+import { Ledgers, Members } from "@egre/db"
 import { asCommand } from "@egre/db/testing"
-import {
-  AccountPath,
-  CalendarDate,
-  type EntryId,
-  type EntryKind,
-  Handle,
-  type LedgerId,
-  type MemberId,
-  NewEntry,
-  OrgId,
-  Paise,
-  Posting,
-  Slug,
-} from "@egre/domain"
+import { CalendarDate, type EntryId, Handle, type LedgerId, type MemberId, OrgId, Slug } from "@egre/domain"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { SqlError } from "effect/sql/SqlError"

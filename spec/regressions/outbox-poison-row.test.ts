@@ -11,6 +11,7 @@
 // and skipped. With the brand fixed no command can queue such a row, so the
 // second test queues the same tuple inside a logged command, as a row from
 // before the fix, or any other row OpenFGA refuses, would be.
+import { modules } from "@egre/api"
 import { Authz, Obj, TupleKey } from "@egre/authz"
 import { AuthzOutbox, Dispatcher } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -24,7 +25,7 @@ import { asha, createRetreat, meera, unsentOutboxRows } from "../commands/fixtur
 const longId = "é".repeat(254)
 
 layer(commandsTestServers)("regression: one refused outbox row blocks every later one", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("a UserId too long for OpenFGA in bytes is refused at the boundary", () =>
       Effect.gen(function* () {
         assert.isTrue(Exit.isFailure(Schema.decodeUnknownExit(UserId)(longId)), "the brand accepts 513 bytes as user:<id>")

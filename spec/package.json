@@ -5,8 +5,9 @@
   "type": "module",
   "dependencies": {
     "effect": "4.2.1",
+    "@egre/accounting": "workspace:*",
+    "@egre/api": "workspace:*",
     "@egre/domain": "workspace:*",
-    "@egre/ledger": "workspace:*",
     "@egre/db": "workspace:*",
     "@egre/authz": "workspace:*",
     "@egre/commands": "workspace:*"

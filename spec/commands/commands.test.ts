@@ -1,22 +1,28 @@
 // The first commands, each through dispatch, and the story they exist for:
 // the organizer of a past retreat reconciles its books (D49).
-import { Authz, Obj } from "@egre/authz"
 import {
+  AccountPath,
   balancesGet,
-  commandHistory,
-  Dispatcher,
+  type EntryForm,
   entryList,
   entryReverse,
+  EntrySeq,
+  ledgerExport,
+} from "@egre/accounting"
+import { modules } from "@egre/api"
+import { Authz, Obj } from "@egre/authz"
+import {
+  commandHistory,
+  Dispatcher,
   inviteClaim,
   inviteCreate,
   inviteRevoke,
-  ledgerExport,
   memberList,
   roleGrant,
   roleRevoke,
 } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
-import { AccountPath, Email, type EntryForm, EntrySeq, type Member } from "@egre/domain"
+import { Email, type Member } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import {
@@ -44,7 +50,7 @@ const tickets = (first: Member, ...rest: ReadonlyArray<Member>): EntryForm => ({
 })
 
 layer(commandsTestServers)("commands", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("event.create makes the ledger, the owner and the owner's member", () =>
       Effect.gen(function* () {
         const { ledger, member } = yield* createRetreat()

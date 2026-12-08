@@ -8,8 +8,9 @@
 //
 // Left out: Asha's own statement as a participant. Participant statements are
 // not built yet; she sees the full books as the owner.
+import { Category, type EntryForm } from "@egre/accounting"
 import { assert, layer } from "@effect/vitest"
-import { CalendarDate, Category, type EntryForm, Handle, Slug } from "@egre/domain"
+import { CalendarDate, Handle, Slug } from "@egre/domain"
 import { Effect } from "effect"
 import { ref, rupees, Scenario } from "./harness.ts"
 

@@ -1,8 +1,9 @@
 // One model command for each catalog command (D64): an input generator, a
 // precondition on the model state, and how its picks become a call. The
 // model's transition for the call is in spec/model/model.ts.
-import type { CommandName } from "@egre/commands"
-import { Email, EntryId, EntrySeq, Handle, InviteId, Slug, UserActor } from "@egre/domain"
+import { EntrySeq } from "@egre/accounting"
+import type { CommandName } from "@egre/api"
+import { Email, EntryId, Handle, InviteId, Slug, UserActor } from "@egre/domain"
 import fc from "fast-check"
 import { type Call, emailOf } from "../model/model.ts"
 import type { Invite, State } from "../model/state.ts"

@@ -304,7 +304,7 @@ CREATE TABLE postings (
   position  smallint NOT NULL CHECK (position >= 0),
   account   text NOT NULL
             CHECK (account ~ '^(Assets|Liabilities|Income|Expenses|Equity)(:[A-Za-z0-9][A-Za-z0-9-]*)+$'),
-  -- Paise (D26), at most 10^12 either way, as maxPostingPaise in @egre/domain.
+  -- Paise (D26), at most 10^12 either way, as maxPostingPaise in @egre/accounting.
   amount    bigint NOT NULL CONSTRAINT postings_amount_bound CHECK (amount BETWEEN -1000000000000 AND 1000000000000),
   -- A member or custody account names its member, and no other account does.
   member_id uuid NULL,

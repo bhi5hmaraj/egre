@@ -1,6 +1,6 @@
 // D64: every command in the catalog has a model command and a rule in the
 // model, and the model has nothing the catalog does not.
-import { Catalog, commandNames } from "@egre/commands"
+import { Catalog, commandNames } from "@egre/api"
 import { assert, describe, it } from "@effect/vitest"
 import { rules } from "../model/permissions.ts"
 import { modelCommands } from "./commands.ts"

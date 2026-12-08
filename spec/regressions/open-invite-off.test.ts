@@ -3,6 +3,7 @@
 // links are off in the first release (D49)". Nothing turns it on, yet
 // invite.create makes one, and every signed-in user who gets the link becomes
 // a participant who sees every expense.
+import { modules } from "@egre/api"
 import { Authz, Obj } from "@egre/authz"
 import { Dispatcher, inviteCreate } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -11,7 +12,7 @@ import { Effect, Exit } from "effect"
 import { asha, createRetreat, stranger } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: open links are off", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("invite.create refuses an open link on an event that never turned them on", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()

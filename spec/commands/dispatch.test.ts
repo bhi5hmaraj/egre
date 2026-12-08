@@ -1,17 +1,9 @@
 // dispatch (D36): permission, the actor, the audit trail, atomic commits and
 // idempotency, through Dispatcher.run and Dispatcher.dispatch against a real
 // Postgres and a real OpenFGA.
-import {
-  defineCommand,
-  Dispatcher,
-  entryList,
-  entryRecord,
-  inviteClaim,
-  inviteCreate,
-  memberAdd,
-  memberList,
-  roleGrant,
-} from "@egre/commands"
+import { entryList, entryRecord } from "@egre/accounting"
+import { modules } from "@egre/api"
+import { defineCommand, Dispatcher, inviteClaim, inviteCreate, memberAdd, memberList, roleGrant } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { CommandLog, Members } from "@egre/db"
 import { CommandId, Email, Handle, LedgerId } from "@egre/domain"
@@ -34,7 +26,7 @@ import {
 } from "./fixtures.ts"
 
 layer(commandsTestServers)("dispatch", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("a write logs one row with the actor, the roles held, the input and the result", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()

@@ -1,4 +1,6 @@
-import type { CalendarDate, Entry, Paise, Slug } from "@egre/domain"
+import type { CalendarDate, Slug } from "@egre/domain"
+import type { Entry } from "../records.ts"
+import type { Paise } from "../values.ts"
 import { compareAccounts } from "./accounts.ts"
 import type { AmountAt } from "./balances.ts"
 

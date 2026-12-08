@@ -1,6 +1,7 @@
-import { Catalog, type CommandName, Dispatcher } from "@egre/commands"
+import { Dispatcher } from "@egre/commands"
 import { NotFound } from "@egre/domain"
 import { Effect } from "effect"
+import { Catalog, type CommandName } from "./catalog.ts"
 import { type DomainError, narrowFailure } from "./errors.ts"
 import { Session } from "./Session.ts"
 

@@ -15,7 +15,9 @@ export class SystemActor extends Schema.TaggedClass<SystemActor>("SystemActor")(
 export const Actor = Schema.Union([UserActor, AgentActor, SystemActor])
 export type Actor = typeof Actor.Type
 
-// What a command does to the world (D37).
+// What a command does to the world (D37). The tags are general (D76):
+// `post` appends to an insert-only record that a module keeps, such as the
+// books of accounting.
 export const EffectTag = Schema.Literals(["read", "draft", "post", "admin", "external", "spend"])
 export type EffectTag = typeof EffectTag.Type
 

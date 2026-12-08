@@ -1,6 +1,7 @@
 // D3, D41, D43, invariants 2 and 6: entries, postings, the command log, row
 // changes and shared snapshots only grow. The app's role has no UPDATE,
 // DELETE or TRUNCATE on them, and a trigger refuses even the owner.
+import { accountingTestDatabase } from "@egre/accounting/testing"
 import { PgTestServer, TestDatabase } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
@@ -10,7 +11,7 @@ import { append, makeLedger, pgError, spend } from "./fixtures.ts"
 const insertOnly = ["entries", "postings", "command_log", "row_changes", "snapshots"] as const
 
 layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     // One ledger with one entry, so that every insert-only table has rows.
     const seed = Effect.gen(function* () {
       const ledger = yield* makeLedger()

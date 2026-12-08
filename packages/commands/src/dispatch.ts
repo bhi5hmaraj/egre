@@ -1,7 +1,7 @@
 // dispatch: the one way a command runs (D36). The steps and their order are
 // in contract.ts, above DispatcherShape.
 import { Authz, type FgaType, type RelationOf, type TupleKey } from "@egre/authz"
-import { Books, CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
+import { CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
 import {
   Actor,
   CommandId,
@@ -19,33 +19,32 @@ import {
 } from "@egre/domain"
 import { Cause, Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { registry } from "./commands/index.ts"
+import { coreRegistry } from "./commands/index.ts"
 import {
   type AnyCommand,
-  BooksReader,
   type Command,
   CurrentCommand,
   type DispatcherShape,
   type DispatchError,
   type DispatchOptions,
   HistoryReader,
+  type ModuleCapabilities,
   Outbox,
   RoleReader,
   UserDirectory,
 } from "./contract.ts"
+import { composeCatalog, type EgreModule } from "./module.ts"
 import { AuthzOutbox } from "./outbox.ts"
 
-// Everything a command body may be given. Its tags decide, at compile time,
-// which of these it may ask for (D37, D55).
+// Every core service a command body may be given, beside the modules'. Its
+// tags decide, at compile time, which of these it may ask for (D37, D55).
 type BodyServices =
   | CurrentCommand
   | Ids
   | Ledgers
   | Members
-  | BooksReader
   | HistoryReader
   | Outbox
-  | Books
   | Invites
   | UserDirectory
   | RoleReader
@@ -153,11 +152,16 @@ const traceId = Effect.currentSpan.pipe(
   Effect.orElseSucceed(() => null),
 )
 
-export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArray<AnyCommand>) {
+// `catalog` is the composed catalog, and `moduleServices` the services every
+// module's layer built. A body gets both; its type allows only what its tags
+// unlock.
+export const makeDispatcher = Effect.fnUntraced(function* (
+  catalog: ReadonlyMap<string, AnyCommand>,
+  moduleServices: Context.Context<never>,
+) {
   const db = yield* Db
   const sql = yield* SqlClient.SqlClient
   const log = yield* CommandLog
-  const books = yield* Books
   const ledgers = yield* Ledgers
   const members = yield* Members
   const invites = yield* Invites
@@ -182,24 +186,13 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
     }),
   })
 
-  const catalog: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.name, c]))
-
   const services = Context.make(Ids, ids).pipe(
+    Context.merge(moduleServices),
     Context.add(Ledgers, ledgers),
     Context.add(Members, members),
-    Context.add(Books, books),
     Context.add(Invites, invites),
     Context.add(UserDirectory, directory),
     Context.add(RoleReader, roleReader),
-    Context.add(
-      BooksReader,
-      BooksReader.of({
-        get: books.get,
-        list: books.list,
-        accountBalances: books.accountBalances,
-        memberBalances: books.memberBalances,
-      }),
-    ),
     Context.add(
       HistoryReader,
       HistoryReader.of({
@@ -423,8 +416,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       Effect.withSpan(command.name, { attributes: { "egre.actor": actor._tag } }),
     ) as Effect.Effect<A, E | DispatchError>
 
-  const run = <Name extends string, Tags extends EffectTag, I, IE, A, AE, E>(
-    command: Command<Name, Tags, I, IE, A, AE, E>,
+  const run = <Name extends string, Tags extends EffectTag, I, IE, A, AE, E, M extends ModuleCapabilities>(
+    command: Command<Name, Tags, I, IE, A, AE, E, M>,
     input: I,
     actor: Actor,
     options: DispatchOptions = {},
@@ -444,10 +437,21 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
 })
 
 export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("egre/commands/Dispatcher") {
-  // Every command of the catalog, over the database services, Authz and a
-  // UserDirectory. Also provides AuthzOutbox, so the app can drain it in the
-  // background.
-  static readonly layer = Layer.effect(Dispatcher, makeDispatcher(Object.values(registry))).pipe(
-    Layer.provideMerge(AuthzOutbox.layer),
-  )
+  // The core's commands and every module's (D76), over the core's database
+  // services, Authz and a UserDirectory. Builds each module's layer for its
+  // commands. Dies at startup when two commands share a name. Also provides
+  // AuthzOutbox, so the app can drain it in the background. Keep the layer
+  // in a constant: each call builds a new Dispatcher.
+  static readonly layer = (modules: ReadonlyArray<EgreModule>) =>
+    Layer.effect(
+      Dispatcher,
+      Effect.gen(function* () {
+        const catalog = yield* composeCatalog(Object.values(coreRegistry), modules).pipe(Effect.orDie)
+        const moduleLayers = modules.reduce(
+          (all, module) => Layer.merge(all, module.layer),
+          Layer.empty as EgreModule["layer"],
+        )
+        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers))
+      }),
+    ).pipe(Layer.provideMerge(AuthzOutbox.layer))
 }

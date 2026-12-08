@@ -3,18 +3,18 @@
 // a small roster of members, a few banks and categories, valid dates.
 
 import {
-  type CalendarDate,
+  buildEntry,
   Category,
-  type EntryId,
   EntryForm,
+  type ExportEntry,
   type Holder,
   MemberRef,
   type PaidBy,
   type Paise,
+  reverse,
   type ShareWeight,
-  Slug,
-} from "@egre/domain"
-import { buildEntry, type ExportEntry, reverse } from "@egre/ledger"
+} from "@egre/accounting"
+import { type CalendarDate, type EntryId, Slug } from "@egre/domain"
 import { Arbitrary, Result, Schema } from "effect"
 
 /** Runs for each property: more at night (EGRE_NIGHTLY=1). */

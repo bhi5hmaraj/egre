@@ -1,17 +1,20 @@
 // Balances and who owes whom (docs/testing.md, "Balances").
 
-import { describe, expect, it } from "@effect/vitest"
-import type { AccountPath, Amount, CalendarDate, MemberId, Paise } from "@egre/domain"
 import {
   accountBalances,
+  type AccountPath,
   addBalances,
+  type Amount,
   applyTransfers,
   buildEntry,
   custodyBalances,
   memberBalances,
+  type Paise,
   suggestSettlements,
   totalOf,
-} from "@egre/ledger"
+} from "@egre/accounting"
+import { describe, expect, it } from "@effect/vitest"
+import type { CalendarDate, MemberId } from "@egre/domain"
 import { Arbitrary, Result, Schema } from "effect"
 import { groupLedger, ledger, memberBalanceList, runs } from "./generators.ts"
 

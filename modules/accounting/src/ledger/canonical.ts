@@ -1,5 +1,5 @@
-import { NewEntry } from "@egre/domain"
 import { Schema } from "effect"
+import { NewEntry } from "../records.ts"
 
 // The canonical serialization of an entry (D3, D59): the schema's encoded
 // form as JSON, with object keys in sorted order and no whitespace. The same

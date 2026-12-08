@@ -2,15 +2,16 @@
 // an entry is reversed at most once. Books.append accepts kind "reversal" with
 // any balanced postings. The target then counts as reversed (a real
 // Books.reverse fails with Conflict) while its money stays in the balances.
-import { Books } from "@egre/db"
-import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
-import { CalendarDate, ReversalInput } from "@egre/domain"
+import { Books, ReversalInput } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { asCommand, PgTestServer } from "@egre/db/testing"
+import { CalendarDate } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { append, makeLedger, newEntry, posting, spend } from "../guards/fixtures.ts"
 
 layer(PgTestServer.layer)("regression: a reversal that does not reverse", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("Books.append refuses a reversal whose postings are not the target's negated", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()

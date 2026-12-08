@@ -1,4 +1,6 @@
-import type { CalendarDate, EntryKind, Handle, Paise } from "@egre/domain"
+import type { CalendarDate, Handle } from "@egre/domain"
+import type { EntryKind } from "../records.ts"
+import type { Paise } from "../values.ts"
 import { compareAccounts, handleOf, isMemberAccount, memberAccount, othersAccount } from "./accounts.ts"
 import type { AmountAt } from "./balances.ts"
 import { type ExportEntry, type JournalTransaction, renderJournal, type RenderOptions, toTransactions } from "./journal.ts"

@@ -1,5 +1,6 @@
 // The permission outbox (D31): tuples are stored with their command, sent to
 // OpenFGA after commit, and a drain converges however often it runs.
+import { modules } from "@egre/api"
 import { Authz, Obj, type TupleKey } from "@egre/authz"
 import { AuthzOutbox, Dispatcher, roleGrant, roleRevoke } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -24,7 +25,7 @@ const forgetSent = Effect.gen(function* () {
 })
 
 layer(commandsTestServers)("authz outbox", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("the tuples of a command are in OpenFGA when dispatch returns", () =>
       Effect.gen(function* () {
         const { ledger, member } = yield* createRetreat()

@@ -1,13 +1,15 @@
 import { Obj } from "@egre/authz"
+import { check } from "@egre/commands"
 import { Ledgers } from "@egre/db"
-import { Conflict, type MemberId, NotFound, type Paise } from "@egre/domain"
-import { exportJournal, isMemberAccount, suggestSettlements } from "@egre/ledger"
+import { Conflict, type MemberId, NotFound } from "@egre/domain"
 import { Effect } from "effect"
 import { Settlement } from "../catalog.ts"
-import { BooksReader, check, defineCommand } from "../contract.ts"
+import { BooksReader, defineAccountingCommand } from "../contract.ts"
+import { exportJournal, isMemberAccount, suggestSettlements } from "../ledger/index.ts"
+import type { Paise } from "../values.ts"
 import { type In, shapeOf } from "./shared.ts"
 
-export const balancesGet = defineCommand({
+export const balancesGet = defineAccountingCommand({
   ...shapeOf("balances.get"),
   doc: "The balance of every account and every member in an event, and the transfers between members that would clear their balances (D61). Shows each member's position, so it needs the right to see member detail. Conflict: a balance is too large to show exactly.",
   errors: [Conflict],
@@ -27,7 +29,7 @@ export const balancesGet = defineCommand({
   }),
 })
 
-export const ledgerExport = defineCommand({
+export const ledgerExport = defineAccountingCommand({
   ...shapeOf("ledger.export"),
   doc: "The full books of an event as a journal that hledger and GNU Ledger read (D8).",
   errors: [NotFound],
