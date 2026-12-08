@@ -62,7 +62,8 @@ export class EntriesGroup extends HttpApiGroup.make("entries").add(
 ) {}
 
 export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
-  // Opens the books of a space; the space is in the body (D74).
+  // Opens the books of a space; the space is in the body (D74). A space that
+  // turned accounting on has them already (D76), so this is a Conflict there.
   HttpApiEndpoint.post("open", "/ledgers", {
     headers: idempotencyHeader,
     payload: input["ledger.open"].input,

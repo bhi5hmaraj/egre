@@ -1,7 +1,7 @@
 // Runs model commands against the real system (D63): each run gets a fresh
 // database and OpenFGA store, and after every step the result and the state
 // must agree with the model.
-import { type CommandName, modules } from "@egre/api"
+import { type CommandName, defaultModules, modules } from "@egre/api"
 import { Dispatcher } from "@egre/commands"
 import { commandsTestLayer, type commandsTestServers } from "@egre/commands/testing"
 import { assert } from "@effect/vitest"
@@ -16,8 +16,8 @@ import { type ActorPick, actorPick } from "./generators.ts"
 import { freshOf, observe } from "./observe.ts"
 
 export type Servers = Layer.Success<typeof commandsTestServers>
-// The core with every module (D76).
-const testLayer = commandsTestLayer(modules)
+// The core with every module, and the app's default modules (D76).
+const testLayer = commandsTestLayer(modules, { defaultModules })
 type Services = Servers | Layer.Success<typeof testLayer>
 
 // The fast-check model: the reference state, replaced after each step.
@@ -32,7 +32,8 @@ export interface Real {
 // Coverage: which commands were allowed and refused, and which errors came up
 
 const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
-  "space.create": ["Unauthenticated"],
+  "space.create": ["Unauthenticated", "InvalidInput"],
+  "module.enable": ["Conflict", "InvalidInput"],
   "ledger.open": ["Conflict"],
   "member.add": ["Conflict"],
   "member.list": [],
@@ -181,21 +182,19 @@ const runSequence = (servers: Context.Context<Servers>, commands: Iterable<fc.As
     }),
   )
 
-// Every run opens with two spaces, each with its books open, so that most
-// commands have a space and a ledger to act on and some act across them.
-// The nth space opened is the nth space in the model.
-const opening = (coverage: Coverage, n: number) =>
+// Every run opens with two spaces, each with the app's default modules, so
+// its books open in the same call (D76), so that most commands have a space
+// and a ledger to act on and some act across them.
+const opening = (coverage: Coverage) =>
   fc.tuple(modelCommands["space.create"].input, fc.nat(99)).map(([input, who]) => [
-    new CommandStep("space.create", input, { kind: "manager", n: who }, coverage),
-    // Its owner is its only manager.
-    new CommandStep("ledger.open", { space: { _tag: "known", n } }, { kind: "manager", n: who }, coverage),
+    new CommandStep("space.create", { ...input, modules: undefined }, { kind: "manager", n: who }, coverage),
   ])
 
 // The property: every generated sequence agrees with the model.
 export const modelProperty = (servers: Context.Context<Servers>, coverage: Coverage, options: RunOptions) =>
   fc.asyncProperty(
-    opening(coverage, 0),
-    opening(coverage, 1),
+    opening(coverage),
+    opening(coverage),
     // Without fast-check's bias towards small values in early runs, so that
     // every run is as long and as varied as the later ones.
     fc.noBias(fc.commands([steps(coverage)], {

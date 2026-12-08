@@ -7,12 +7,14 @@ import type { CommandLog, Invites, Members, Spaces } from "@egre/db"
 import {
   type Actor,
   type CommandId,
+  type Conflict,
   type EffectTag,
   type Email,
   type Ids,
   Forbidden,
   type IdempotencyConflict,
   type InvalidInput,
+  type ModuleId,
   type NotFound,
   type SpaceId,
   type Unauthenticated,
@@ -74,6 +76,27 @@ export class RoleReader extends Context.Service<RoleReader, {
   }>
 }>()("egre/commands/RoleReader") {}
 
+// Turns modules on in a space (D76). The core names no module: the app
+// composes them, and says which a new space gets.
+export class ModuleSwitch extends Context.Service<ModuleSwitch, {
+  // The modules a new space turns on when its creator names none: the app's
+  // choice (`Dispatcher.layer`).
+  readonly defaults: ReadonlyArray<ModuleId>
+  // Turns the module on in the space for the running command. It records
+  // the module in space_modules, then runs the module's `enable` command, if
+  // it has one, through dispatch: a nested command in this transaction, run
+  // as this command's actor, with its own command id and a log row that
+  // names this command as its parent. Returns what that command returned,
+  // encoded with its success schema; null for a module with nothing to set
+  // up. InvalidInput: no module has this id. Conflict: it is on already.
+  // NotFound: there is no such space. The nested command's own failures, of
+  // these kinds or dispatch's, pass through; any other is a defect.
+  readonly enable: (
+    spaceId: SpaceId,
+    module: ModuleId,
+  ) => Effect.Effect<unknown, InvalidInput | Conflict | NotFound | DispatchError>
+}>()("egre/commands/ModuleSwitch") {}
+
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
 // transaction, so Spaces and Members cannot write from a read command even
 // though the services have write methods.
@@ -82,7 +105,7 @@ export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
   readonly post: Base | Outbox
-  readonly admin: Base | Outbox | Invites | UserDirectory | RoleReader
+  readonly admin: Base | Outbox | Invites | UserDirectory | RoleReader | ModuleSwitch
   readonly external: Base
   readonly spend: Base
 }
@@ -208,6 +231,8 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  3. Check the permission in OpenFGA for the actor's user (Forbidden). A
 //     system actor skips the check and is logged as itself. A `SignedIn`
 //     command refuses a system actor (Unauthenticated): it needs a person.
+//     A module's write command runs only in a space that has turned the
+//     module on (Forbidden, D76), when its space is known before it runs.
 //  4. With an idempotency key, return the first result of the same input, or
 //     fail with IdempotencyConflict for different input (D32).
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
@@ -224,6 +249,13 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  A failure of a write command after step 1 rolls back and writes a
 //  `failed` command log row in a separate transaction, so attempts are
 //  audited too.
+//
+//  A command may run another through ModuleSwitch (D76). That nested command
+//  goes through the same steps, as the same actor, with the tuples its parent
+//  has queued counted in its check and roles, in its parent's transaction
+//  (a savepoint), under its own command id, with a log row that names its
+//  parent. Its parent drains the outbox after commit; if it fails, its parent
+//  fails with it and only the parent's failure is logged.
 //
 // The service tag and its layer live in dispatch.ts, next to the code that
 // builds them: the layer needs every command, and the commands need this file.

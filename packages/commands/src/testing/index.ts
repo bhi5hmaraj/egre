@@ -2,7 +2,7 @@
 // with every service real (D65).
 //
 //   layer(commandsTestServers)("...", (it) => {
-//     it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+//     it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
 //       it.effect("...", () => Effect.gen(function* () {
 //         const dispatcher = yield* Dispatcher
 //       }))
@@ -33,8 +33,12 @@ export const commandsTestServers = Layer.merge(PgTestServer.layer, OpenFgaTest.c
 // Dispatcher and AuthzOutbox, with the core's commands and the given
 // modules', over a database cloned from the template, every core database
 // service, real UUIDv7 ids, a new OpenFGA store with the model and the test
-// UserDirectory. Build it per test.
-export const commandsTestLayer = (modules: ReadonlyArray<EgreModule>) =>
-  Dispatcher.layer(modules).pipe(
+// UserDirectory. Build it per test. `options.defaultModules` are the
+// modules a new space turns on when its creator names none, as the app says.
+export const commandsTestLayer = (
+  modules: ReadonlyArray<EgreModule>,
+  options: { readonly defaultModules?: ReadonlyArray<string> } = {},
+) =>
+  Dispatcher.layer(modules, options).pipe(
     Layer.provideMerge(Layer.mergeAll(TestDatabase.layerWithServices, Authz.layerTest, userDirectoryTest)),
   )

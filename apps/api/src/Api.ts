@@ -2,10 +2,10 @@
 // command. Payloads and successes are the catalog's own schemas, split
 // between path and body, so routes and commands cannot drift (D59). This
 // file is the contract that the typed client shares: no server code here.
-import { accountingApi } from "@egre/accounting"
+import { AccountingCatalog, accountingApi } from "@egre/accounting"
 import { CoreCatalog } from "@egre/commands"
 import { apiId, coreErrors, idempotencyHeader, served } from "@egre/commands/edge"
-import { Struct } from "effect"
+import { Schema, Struct } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
 
 // People are in a space: /spaces/{spaceId}/... (D74). Each module serves its
@@ -13,17 +13,41 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api
 const onSpace = ["spaceId"] as const
 const input = CoreCatalog
 
+// What turning modules on returned, typed (D76). The core returns each
+// module's result as plain JSON, since it names no module; the app knows
+// its modules. A module is here when it was turned on: accounting returns
+// the ledger it opened. handlers.ts checks at startup that every module
+// with an enable command is here.
+export const ModuleResults = Schema.Struct({
+  accounting: Schema.optionalKey(AccountingCatalog["ledger.open"].success),
+})
+
+// space.create as a client sees it: the space, the member, and what each
+// module it turned on set up, so one call starts an event with its books.
+export const SpaceCreated = Schema.Struct({ ...input["space.create"].success.fields, modules: ModuleResults })
+
 export class SpacesGroup extends HttpApiGroup.make("spaces").add(
   HttpApiEndpoint.post("create", "/spaces", {
     headers: idempotencyHeader,
     payload: input["space.create"].input,
-    success: input["space.create"].success,
+    success: SpaceCreated,
     error: coreErrors,
   }),
   HttpApiEndpoint.get("history", "/spaces/:spaceId/history", {
     params: input["command.history"].input.mapFields(Struct.pick(onSpace)),
     query: input["command.history"].input.mapFields(Struct.omit(onSpace)),
     success: input["command.history"].success,
+    error: coreErrors,
+  }),
+) {}
+
+export class ModulesGroup extends HttpApiGroup.make("modules").add(
+  // Turns a module on in a space later (D76).
+  HttpApiEndpoint.post("enable", "/spaces/:spaceId/modules", {
+    params: input["module.enable"].input.mapFields(Struct.pick(onSpace)),
+    headers: idempotencyHeader,
+    payload: input["module.enable"].input.mapFields(Struct.omit(onSpace)),
+    success: ModuleResults,
     error: coreErrors,
   }),
 ) {}
@@ -82,7 +106,13 @@ export class InvitesGroup extends HttpApiGroup.make("invites").add(
 ) {}
 
 // The core's groups as the app serves them: under /v1, signed in.
-export const coreGroups = [served(SpacesGroup), served(MembersGroup), served(RolesGroup), served(InvitesGroup)] as const
+export const coreGroups = [
+  served(SpacesGroup),
+  served(ModulesGroup),
+  served(MembersGroup),
+  served(RolesGroup),
+  served(InvitesGroup),
+] as const
 
 // The core's groups and each module's. A module's groups come `served` from
 // the module, so the API adds no middleware or prefix of its own.

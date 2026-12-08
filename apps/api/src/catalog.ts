@@ -7,6 +7,10 @@ import { CoreCatalog, type EgreModule } from "@egre/commands"
 
 export const modules: ReadonlyArray<EgreModule> = [accountingModule]
 
+// The modules a new space turns on when its creator names none (D76): an
+// event gets its books in one call.
+export const defaultModules: ReadonlyArray<string> = [accountingModule.id]
+
 export const Catalog = { ...CoreCatalog, ...AccountingCatalog } as const
 
 // Fails to compile when a module's catalog names a core command.

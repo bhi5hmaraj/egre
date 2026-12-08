@@ -163,8 +163,9 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
           displayName: "Asha",
         },
       })
-      // Asha turns accounting on: the retreat gets its books.
-      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: created.space.id } })
+      // Accounting is on by default: the retreat's books open in the same
+      // call (D76).
+      const ledger = Scenario.booksOf(created)
       // People are the space's; money is the ledger's.
       const space = { spaceId: created.space.id }
       const params = { ledgerId: ledger.id }
@@ -293,8 +294,9 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
       }
       assert.deepStrictEqual(Object.fromEntries(done), {
         // The event's creation and Kiran's claim are writes on the event too
-        // (D40): they name it in their result. Opening the books is one of
-        // the event's commands, and so is everything done in them.
+        // (D40): they name it in their result. Opening the books, which the
+        // creation ran nested, is one of the event's commands (D76), and so
+        // is everything done in them.
         "Asha space.create": 1,
         "Asha ledger.open": 1,
         "Kiran invite.claim": 1,

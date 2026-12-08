@@ -11,12 +11,12 @@
 //   layer(Scenario.layer, { excludeTestServices: true })("A story", (it) => {
 //     it.effect("...", () => Effect.gen(function* () {
 //       const asha = yield* Scenario.signUp("Asha")
-//       const { space } = yield* asha.api.spaces.create({ payload: { ... } })
-//       const ledger = yield* asha.api.ledgers.open({ payload: { spaceId: space.id } })
+//       const created = yield* asha.api.spaces.create({ payload: { ... } })
+//       const ledger = Scenario.booksOf(created)
 //     }))
 //   })
 import type { Paise } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Authz, FgaConfig, OpenFga } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { Dispatcher } from "@egre/commands"
@@ -123,7 +123,7 @@ const appLayer = Layer.effect(App, startApp).pipe(
 // A Dispatcher in this process over the app's database and store. It runs
 // only commands no edge offers to an agent, none of which reads emails, so
 // the test UserDirectory does; the app reads Better Auth's.
-const dispatcherLayer = Dispatcher.layer(modules).pipe(
+const dispatcherLayer = Dispatcher.layer(modules, { defaultModules }).pipe(
   Layer.provide(userDirectoryTest),
   Layer.provide(Authz.layerNoDeps),
   Layer.provide(
@@ -297,8 +297,17 @@ const golden = (name: string, actual: string): string => {
   return readFileSync(path, "utf8")
 }
 
+// The books a new space opened in the same call: the app turns accounting on
+// by default (D76).
+const booksOf = <L>(created: { readonly modules: { readonly accounting?: L } }): L => {
+  const ledger = created.modules.accounting
+  if (ledger === undefined) throw new Error("space.create opened no books")
+  return ledger
+}
+
 export const Scenario = {
   layer,
+  booksOf,
   signUp,
   personalToken,
   withMcp,

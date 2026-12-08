@@ -11,7 +11,8 @@ const withoutCommandId = ({ commandId: _, ...entry }: Json) => entry
 
 const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
   // The new org's id is not the model's to know.
-  "space.create": ({ space: { orgId: _, ...space }, member }) => ({ space, member }),
+  "space.create": ({ space: { orgId: _, ...space }, member, modules }) => ({ space, member, modules }),
+  "module.enable": (modules) => modules,
   "ledger.open": (ledger) => ledger,
   "member.add": (member) => member,
   "member.list": (members) => members,
@@ -43,6 +44,7 @@ const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
       status: row.status,
       error: row.error?._tag ?? null,
       selfApproved: row.selfApproved,
+      nested: row.parentId !== null,
     })),
 }
 
@@ -56,7 +58,13 @@ export const freshOf = (name: CommandName, value: unknown): Fresh => {
   const v = value as Json
   switch (name) {
     case "space.create":
-      return { spaceId: v.space.id, memberId: v.member.id }
+      return {
+        spaceId: v.space.id,
+        memberId: v.member.id,
+        ...(v.modules.accounting === undefined ? {} : { ledgerId: v.modules.accounting.id }),
+      }
+    case "module.enable":
+      return v.accounting === undefined ? {} : { ledgerId: v.accounting.id }
     case "ledger.open":
       return { ledgerId: v.id }
     case "member.add":

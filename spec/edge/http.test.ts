@@ -10,6 +10,7 @@ import {
   InvalidInput,
   InviteUnusable,
   LedgerId,
+  ModuleId,
   NotFound,
   Slug,
   StaleVersion,
@@ -226,11 +227,21 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const client = yield* EdgeTest.client(cookie)
         const start = (yield* fake.calls).length
 
-        const { space: created, member: asha } = yield* client.spaces.create({ headers: {}, payload: retreat })
+        const createdBooks = yield* client.spaces.create({ headers: {}, payload: retreat })
+        const { space: created, member: asha } = createdBooks
         const spaceId = created.id
         const space = { spaceId }
+        // The books open with the space (D76); ledgers.open and
+        // modules.enable still reach their one command each.
+        assert.strictEqual(createdBooks.modules.accounting?.spaceId, spaceId)
         const ledger = yield* client.ledgers.open({ headers: {}, payload: space })
         assert.strictEqual(ledger.spaceId, spaceId)
+        const enabled = yield* client.modules.enable({
+          params: space,
+          headers: {},
+          payload: { module: ModuleId.make("accounting") },
+        })
+        assert.strictEqual(enabled.accounting?.spaceId, spaceId)
         const ledgerId = ledger.id
         const params = { ledgerId }
         const ravi = yield* client.members.add({
@@ -286,6 +297,7 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         assert.deepStrictEqual(names, [
           "space.create",
           "ledger.open",
+          "module.enable",
           "member.add",
           "member.list",
           "role.grant",
@@ -302,8 +314,9 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         ])
         const inputs = (yield* fake.calls).slice(start).map((call) => call.input)
         assert.deepStrictEqual(inputs[1], { spaceId })
-        assert.deepStrictEqual(inputs[7], { ledgerId, entryId: entry.id, reason: "Booked twice" })
-        assert.deepStrictEqual(inputs[8], { ledgerId, afterSeq: 1 })
+        assert.deepStrictEqual(inputs[2], { spaceId, module: "accounting" })
+        assert.deepStrictEqual(inputs[8], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[9], { ledgerId, afterSeq: 1 })
       }))
   })
 
@@ -312,6 +325,7 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
     // space, money under its ledger.
     const expected = [
       "post /v1/spaces",
+      "post /v1/spaces/{spaceId}/modules",
       "post /v1/spaces/{spaceId}/members",
       "get /v1/spaces/{spaceId}/members",
       "post /v1/spaces/{spaceId}/roles",

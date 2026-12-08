@@ -6,17 +6,34 @@
 import { accountingApi } from "@egre/accounting"
 import { CoreCatalog } from "@egre/commands"
 import { commandRunner, coreErrors } from "@egre/commands/edge"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import { Api, coreGroups } from "./Api.ts"
+import { Api, coreGroups, ModuleResults } from "./Api.ts"
 import { modules } from "./catalog.ts"
 
 const runCommand = commandRunner(CoreCatalog, coreErrors)
 
+// Each module's result, from the plain JSON the core returns to its type
+// (Api.ts). A result that does not decode is a bug.
+const decodeModuleResults = (results: unknown) =>
+  Schema.decodeUnknownEffect(ModuleResults)(results).pipe(Effect.orDie)
+
 const spaces = HttpApiBuilder.group(Api, "spaces", (handlers) =>
   handlers
-    .handle("create", ({ payload, headers }) => runCommand("space.create", payload, headers["idempotency-key"]))
+    .handle("create", ({ payload, headers }) =>
+      runCommand("space.create", payload, headers["idempotency-key"]).pipe(
+        Effect.flatMap((created) =>
+          Effect.map(decodeModuleResults(created.modules), (modules) => ({ ...created, modules }))
+        ),
+      ))
     .handle("history", ({ params, query }) => runCommand("command.history", { ...params, ...query })),
+)
+
+const modulesGroup = HttpApiBuilder.group(Api, "modules", (handlers) =>
+  handlers.handle("enable", ({ params, payload, headers }) =>
+    runCommand("module.enable", { ...params, ...payload }, headers["idempotency-key"]).pipe(
+      Effect.flatMap(decodeModuleResults),
+    )),
 )
 
 const members = HttpApiBuilder.group(Api, "members", (handlers) =>
@@ -64,11 +81,25 @@ const checkGroups = Layer.effectDiscard(
   }),
 )
 
+// Every module that sets itself up when turned on has a typed result in
+// ModuleResults, and nothing else does, or startup fails here.
+const checkModuleResults = Layer.effectDiscard(
+  Effect.suspend(() => {
+    const typed = Object.keys(ModuleResults.fields).sort()
+    const enabling = modules.filter((module) => module.enable !== undefined).map((module) => module.id).sort()
+    return typed.join(",") === enabling.join(",")
+      ? Effect.void
+      : Effect.die(new Error(`ModuleResults types [${typed.join(", ")}], but the modules with an enable command are [${enabling.join(", ")}]`))
+  }),
+)
+
 export const handlersLayer = Layer.mergeAll(
   spaces,
+  modulesGroup,
   members,
   roles,
   invites,
   checkGroups,
+  checkModuleResults,
   accountingApi.handlers,
 )

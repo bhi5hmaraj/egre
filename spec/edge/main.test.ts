@@ -107,7 +107,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // OpenAPI.
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
         const operations = Object.values(openapi.paths as Record<string, object>).flatMap((m) => Object.keys(m))
-        assert.strictEqual(operations.length, 15)
+        // The core's 10 routes, module.enable's among them, and accounting's 6.
+        assert.strictEqual(operations.length, 16)
 
         // Sign up, then reconcile through the API with the session cookie.
         const signUp = yield* call(`${base}/api/auth/sign-up/email`, {
@@ -128,7 +129,10 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
           body: JSON.stringify({ kind: "event", slug: "retreat-2026", name: "Retreat 2026", handle: "asha", displayName: "Asha" }),
         })
         assert.strictEqual(created.status, 200, log())
-        const { space } = yield* json(created)
+        const { space, modules } = yield* json(created)
+        // The event's books opened in the same call (D76).
+        assert.strictEqual(modules.accounting.spaceId, space.id)
+        assert.match(modules.accounting.id, /^[0-9a-f-]{36}$/)
         const members = yield* json(yield* call(`${base}/v1/spaces/${space.id}/members`, { headers: { cookie } }))
         assert.deepStrictEqual(
           members.map((m: { handle: string }) => m.handle),
@@ -154,6 +158,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
             }).pipe(Layer.provide(FetchHttpClient.layer)),
           ),
         )
+        // Read and draft commands only: space.create and module.enable are
+        // admin commands, which agents never run (D39).
         assert.strictEqual(tools.length, 6)
 
         // SIGTERM: it stops serving, runs its finalizers and exits by itself,

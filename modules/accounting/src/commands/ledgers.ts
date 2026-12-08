@@ -10,7 +10,7 @@ import { type In, shapeOf } from "./shared.ts"
 
 export const ledgerOpen = defineAccountingCommand({
   ...shapeOf("ledger.open"),
-  doc: "Turn accounting on in an event or a group: open its books, in rupees (D26, D74). Its admins keep them. Participants of an event see its expenses; a group's participants see everything (D15, D16). Only an owner may. A space has one ledger (Conflict).",
+  doc: "Open the books of an event or a group, in rupees (D26, D74): what turning accounting on does. space.create and module.enable run it, nested, once accounting is on in the space (D76); run directly, it is Forbidden while accounting is off. Its admins keep the books. Participants of an event see its expenses; a group's participants see everything (D15, D16). Only an owner may. A space has one ledger (Conflict).",
   errors: [NotFound, Conflict],
   scopeOf: (input) => Effect.succeed(input.spaceId),
   permission: check("can_manage_modules", (input: In<"ledger.open">) => Obj.space(input.spaceId)),

@@ -102,7 +102,7 @@
 - [x] Depends on: S3 and S4.
 - [x] Files: `packages/commands/src/*`, `modules/accounting/src/commands/*`, `spec/commands/*`.
 - [x] Change:
-  - `space.create` replaces `event.create` and makes only the space. Accounting is turned on by its own command, `ledger.open`, which only an owner may run (`can_manage_modules`). Default modules and a list of modules per space are left for later (TD28).
+  - `space.create` replaces `event.create` and makes only the space. Accounting is turned on by its own command, `ledger.open`, which only an owner may run (`can_manage_modules`). Default modules and a list of modules per space are left for later (TD28; built later, see D76).
   - `member.*`, `invite.*` and `role.*` take `spaceId`. A money command in a space with no ledger fails with `Forbidden`.
   - `ledgerOf` became `scopeOf`: the space a command acts in, read from its input (a money command looks up its ledger's space) or from its result.
   - The app's admin is a relation on the space. A ledger's treasurers are its space's admins, so the core never writes a ledger tuple.

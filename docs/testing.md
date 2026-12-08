@@ -50,7 +50,7 @@ Inputs come from the schemas of D59, through `effect/Arbitrary` and `it.effect.p
 
 ### The model
 
-`spec/model` holds a pure, in-memory model of Egre: the core's spaces, members (claimed or not), roles per space, invites and history, and accounting's ledgers (one per space, opened by `ledger.open`), entries, drafts, self-approval flags and shared statements. Each rule names its module and the space it acts in, read from the input or, for a command that makes the space, from the result. It uses the ledger core and nothing else. It is the executable specification (D63).
+`spec/model` holds a pure, in-memory model of Egre: the core's spaces, members (claimed or not), roles per space, invites and history, the modules each space has turned on, and accounting's ledgers (one per space, opened when the space turns accounting on, by `space.create` or `module.enable` running `ledger.open` nested), entries, drafts, self-approval flags and shared statements. Each rule names its module and the space it acts in, read from the input or, for a command that makes the space, from the result. It uses the ledger core and nothing else. It is the executable specification (D63).
 
 ### Model commands
 
@@ -58,8 +58,9 @@ Each Egre command has a model command: a generator for its input, a precondition
 
 | Command | Precondition (examples) | Expected errors the model can produce |
 |---|---|---|
-| `space.create` | None | None |
-| `ledger.open` | The actor owns the space | `Forbidden`, `NotFound`, `Conflict` (the space already has books) |
+| `space.create` | None | `InvalidInput` (a module the app does not have) |
+| `module.enable` | The actor owns the space | `Forbidden`, `InvalidInput`, `NotFound`, `Conflict` (the module is on already) |
+| `ledger.open` | The actor owns the space | `Forbidden` (accounting is off), `Conflict` (the space already has books) |
 | `member.add` | The space exists | `Forbidden` |
 | `member.merge` | Both members exist in the same space | `Forbidden`, `NotFound` |
 | `role.grant`, `role.revoke` | The actor is the owner | `Forbidden` |

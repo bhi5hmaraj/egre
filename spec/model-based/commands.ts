@@ -3,7 +3,7 @@
 // model's transition for the call is in spec/model/model.ts.
 import { EntrySeq } from "@egre/accounting"
 import type { CommandName } from "@egre/api"
-import { Email, EntryId, Handle, InviteId, Slug, UserActor } from "@egre/domain"
+import { Email, EntryId, Handle, InviteId, ModuleId, Slug, UserActor } from "@egre/domain"
 import fc from "fast-check"
 import { type Call, emailOf } from "../model/model.ts"
 import { type Invite, spaceOf, type State } from "../model/state.ts"
@@ -107,6 +107,16 @@ export const modelCommands = {
       slug: fc.constantFrom("coorg", "hampi"),
       name: fc.constantFrom("Coorg retreat", "Hampi trip"),
       handle: fc.constantFrom(...handles),
+      // Mostly the app's default modules (D76); sometimes none, accounting
+      // by name, or a module the app does not have.
+      modules: fc.constantFrom<ReadonlyArray<string> | undefined>(
+        undefined,
+        undefined,
+        undefined,
+        [],
+        ["accounting"],
+        ["chores"],
+      ),
     }),
     ready: (s) => s.spaces.length < 4,
     resolve: (s, input, actor) => ({
@@ -117,11 +127,24 @@ export const modelCommands = {
         name: input.name,
         handle: Handle.make(input.handle),
         displayName: input.handle,
+        ...(input.modules === undefined ? {} : { modules: input.modules.map((m) => ModuleId.make(m)) }),
       },
       actor: resolveActor(s, actor, null),
     }),
   }),
 
+  // Turns a module on later: mostly accounting, which a space may have on
+  // already (Conflict), sometimes one the app does not have.
+  "module.enable": make({
+    weight: 2,
+    input: fc.record({ space: spacePick, module: fc.constantFrom("accounting", "accounting", "accounting", "chores") }),
+    ready: hasSpace,
+    resolve: (s, input, actor) =>
+      onSpace("module.enable", s, input.space, actor, () => ({ module: ModuleId.make(input.module) })),
+  }),
+
+  // Turned on through module.enable or space.create; run directly, it opens
+  // nothing: Forbidden where accounting is off, Conflict where it is on.
   "ledger.open": make({
     weight: 2,
     input: fc.record({ space: spacePick }),
