@@ -1,0 +1,43 @@
+import { Obj } from "@egre/authz"
+import { Ledgers } from "@egre/db"
+import { type MemberId, NotFound, type Paise } from "@egre/domain"
+import { exportJournal, isMemberAccount, suggestSettlements } from "@egre/ledger"
+import { Effect } from "effect"
+import { Settlement } from "../catalog.ts"
+import { BooksReader, check, defineCommand } from "../contract.ts"
+import { type In, shapeOf } from "./shared.ts"
+
+export const balancesGet = defineCommand({
+  ...shapeOf("balances.get"),
+  doc: "The balance of every account and every member in an event, and the transfers between members that would clear their balances (D61). Shows each member's position, so it needs the right to see member detail.",
+  errors: [],
+  ledgerOf: (input) => input.ledgerId,
+  permission: check("can_view_member_detail", (input: In<"balances.get">) => Obj.ledger(input.ledgerId)),
+  run: Effect.fn("balances.get")(function* (input: In<"balances.get">) {
+    const books = yield* BooksReader
+    const accounts = yield* books.accountBalances(input.ledgerId)
+    const members = yield* books.memberBalances(input.ledgerId)
+    // What each member owes the ledger (positive) or is owed (negative).
+    // Money a member holds for the ledger (custody) is not a debt.
+    const owed = new Map<MemberId, Paise>(
+      members.filter((b) => isMemberAccount(b.account)).map((b) => [b.memberId, b.amount]),
+    )
+    const settlements = suggestSettlements(owed).transfers.map((t) => new Settlement(t))
+    return { accounts, members, settlements }
+  }),
+})
+
+export const ledgerExport = defineCommand({
+  ...shapeOf("ledger.export"),
+  doc: "The full books of an event as a journal that hledger and GNU Ledger read (D8).",
+  errors: [NotFound],
+  ledgerOf: (input) => input.ledgerId,
+  permission: check("can_export_full", (input: In<"ledger.export">) => Obj.ledger(input.ledgerId)),
+  run: Effect.fn("ledger.export")(function* (input: In<"ledger.export">) {
+    const ledgers = yield* Ledgers
+    const books = yield* BooksReader
+    const ledger = yield* ledgers.get(input.ledgerId)
+    const entries = yield* books.list(input.ledgerId)
+    return { journal: exportJournal(entries, { header: [ledger.name] }) }
+  }),
+})

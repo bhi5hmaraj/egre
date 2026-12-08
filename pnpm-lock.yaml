@@ -133,6 +133,9 @@ importers:
       '@egre/authz':
         specifier: workspace:*
         version: link:../packages/authz
+      '@egre/commands':
+        specifier: workspace:*
+        version: link:../packages/commands
       '@egre/db':
         specifier: workspace:*
         version: link:../packages/db

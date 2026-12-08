@@ -1,0 +1,130 @@
+import { Obj, Tuples } from "@egre/authz"
+import { Books, Members } from "@egre/db"
+import {
+  Conflict,
+  type Entry,
+  type EntryForm,
+  InvalidEntry,
+  type LedgerId,
+  type MemberId,
+  NotFound,
+  PeriodClosed,
+  type Posting,
+  ReversalInput,
+  Unbalanced,
+  type UserId,
+} from "@egre/domain"
+import { buildEntry, incomeDonations, incomeSponsorship, membersOf } from "@egre/ledger"
+import { Effect } from "effect"
+import { BooksReader, check, CurrentCommand, defineCommand, Outbox } from "../contract.ts"
+import { type In, shapeOf } from "./shared.ts"
+
+// The members with a posting on the entry: its parties (D47).
+const partiesOf = (postings: ReadonlyArray<Posting>): ReadonlyArray<MemberId> => [
+  ...new Set(postings.flatMap((p) => (p.memberId === null ? [] : [p.memberId]))),
+]
+
+// An entry spends ledger money or brings money in from outside when it
+// touches an expense or an outside income account. Expense viewers see those
+// entries; entries between the ledger and one member stay private to that
+// member and the admins (D6, D16). A reversal touches the same accounts as
+// the entry it reverses, so it is seen by the same people.
+const isSpending = (postings: ReadonlyArray<Posting>): boolean =>
+  postings.some((p) => p.account.startsWith("Expenses:") || p.account === incomeDonations || p.account === incomeSponsorship)
+
+// D51: the person posting has their own member among the parties.
+const selfApproved = (ledgerId: LedgerId, userId: UserId | null, postings: ReadonlyArray<Posting>) =>
+  Effect.gen(function* () {
+    if (userId === null) return false
+    const members = yield* Members
+    const own = yield* members.findByUser(ledgerId, userId).pipe(Effect.option)
+    return own._tag === "Some" && postings.some((p) => p.memberId === own.value.id)
+  })
+
+// What every posted entry does besides the insert: flag self-approval on the
+// command and queue the entry's permission tuples.
+const afterPosting = (entry: Entry, flagged: boolean) =>
+  Effect.gen(function* () {
+    const current = yield* CurrentCommand
+    const outbox = yield* Outbox
+    if (flagged) yield* current.flagSelfApproved
+    yield* outbox.enqueue({
+      writes: Tuples.entry({
+        id: entry.id,
+        ledgerId: entry.ledgerId,
+        spending: isSpending(entry.postings),
+        parties: partiesOf(entry.postings),
+        submitter: current.userId ?? undefined,
+      }),
+    })
+  })
+
+// Every member the form names must be a member of this ledger, under the
+// handle it gives: the handle becomes the account, the id the posting's member.
+const checkMembers = (ledgerId: LedgerId, form: EntryForm) =>
+  Effect.gen(function* () {
+    const members = yield* Members
+    const handleOf = new Map((yield* members.list(ledgerId)).map((m) => [m.id, m.handle]))
+    for (const ref of membersOf(form)) {
+      if (handleOf.get(ref.id) !== ref.handle) {
+        return yield* new InvalidEntry({ message: `${ref.handle} is not a member of this ledger` })
+      }
+    }
+  })
+
+export const entryRecord = defineCommand({
+  ...shapeOf("entry.record"),
+  doc: "Post money to an event's books from a form: a spend, a split, a charge, a payment and so on. The ledger core writes the postings (D61). Flagged as self-approved when the person posting is a party (D51).",
+  errors: [InvalidEntry, Unbalanced, NotFound, PeriodClosed, Conflict],
+  ledgerOf: (input) => input.ledgerId,
+  permission: check("can_record_money", (input: In<"entry.record">) => Obj.ledger(input.ledgerId)),
+  run: Effect.fn("entry.record")(function* (input: In<"entry.record">) {
+    const books = yield* Books
+    const current = yield* CurrentCommand
+    yield* checkMembers(input.ledgerId, input.form)
+    const newEntry = yield* Effect.fromResult(buildEntry(input.form))
+    const flagged = yield* selfApproved(input.ledgerId, current.userId, newEntry.postings)
+    const entry = yield* books.append(input.ledgerId, newEntry, { selfApproved: flagged })
+    yield* afterPosting(entry, flagged)
+    return entry
+  }),
+})
+
+export const entryReverse = defineCommand({
+  ...shapeOf("entry.reverse"),
+  doc: "Post the negation of an entry, with a reason (D3, D40). It keeps the entry's date, so the books of a past event stay in its period. Record the corrected entry with entry.record.",
+  errors: [NotFound, PeriodClosed, Conflict, InvalidEntry],
+  ledgerOf: (input) => input.ledgerId,
+  // The model's own rule for reversing (authz/model.fga). An entry that does
+  // not exist is Forbidden, so its existence does not leak.
+  permission: check("can_reverse", (input: In<"entry.reverse">) => Obj.entry(input.entryId)),
+  run: Effect.fn("entry.reverse")(function* (input: In<"entry.reverse">) {
+    const books = yield* Books
+    const current = yield* CurrentCommand
+    const original = yield* books.get(input.ledgerId, input.entryId)
+    const flagged = yield* selfApproved(input.ledgerId, current.userId, original.postings)
+    const entry = yield* books.reverse(
+      input.ledgerId,
+      input.entryId,
+      new ReversalInput({ date: original.date, reason: input.reason, source: "manual", sourceRef: null }),
+      { selfApproved: flagged },
+    )
+    yield* afterPosting(entry, flagged)
+    return entry
+  }),
+})
+
+export const entryList = defineCommand({
+  ...shapeOf("entry.list"),
+  doc: "The entries of an event with all their postings, in number order. These are the full books, so only those who may export them may list them.",
+  errors: [],
+  ledgerOf: (input) => input.ledgerId,
+  permission: check("can_export_full", (input: In<"entry.list">) => Obj.ledger(input.ledgerId)),
+  run: Effect.fn("entry.list")(function* (input: In<"entry.list">) {
+    const books = yield* BooksReader
+    return yield* books.list(input.ledgerId, {
+      ...(input.afterSeq === undefined ? {} : { afterSeq: input.afterSeq }),
+      ...(input.limit === undefined ? {} : { limit: input.limit }),
+    })
+  }),
+})
