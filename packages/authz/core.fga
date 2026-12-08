@@ -20,20 +20,34 @@ type org
 # An event or a group: the people who coordinate together (D74). Every role
 # is a relation between a user and one space, so the same user can hold
 # different roles in different spaces, and several roles in one (D50).
-# Modules inherit these roles: accounting's ledger reads them from its space.
+# Modules read these roles: accounting's ledger takes them from its space.
 type space
   relations
     define org: [org]
 
-    # Roles
+    # Roles. The app's three roles (D46) are owner, admin and participant. An
+    # admin organizes the space, and each module gives admins what they need
+    # in it, such as accounting's treasurer. An organizer may also be named
+    # on their own.
     define owner: [user] or admin from org
-    define organizer: [user] or owner
+    define admin: [user] or owner
+    define organizer: [user] or admin
     define participant: [user, member#user]
+
+    # Who sees the members and the history. In an event, the organizers. A
+    # group's participants see each other: space.create writes
+    # space:x#participant here. The org's finance people see every space.
+    define member_viewer: [space#participant] or organizer or finance from org
 
     # Actions
     define can_manage_members: organizer
     define can_manage_roles: owner
+    # Turn a module on in the space, such as opening its ledger.
+    define can_manage_modules: owner
     define can_close: owner
+    define can_view_members: member_viewer
+    # The history shows each command's input, which names members.
+    define can_view_history: member_viewer
 
 # A person's place in one space. It exists before the person signs up (D47).
 # Its user is set when an invite is claimed, so every tuple that names

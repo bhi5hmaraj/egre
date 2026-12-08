@@ -26,7 +26,7 @@ layer(PgTestServer.layer)("regression: nested Db.withCommand", (it) => {
             const after = (yield* sql<{ id: string }>`SELECT egre_command_id()::text AS id`)[0]!.id
             return { outerId, innerId: inner.commandId as string, ownId: own.commandId as string, after }
           }),
-          { name: "outer", ledgerId: ledger.id },
+          { name: "outer", spaceId: ledger.spaceId },
         )
         assert.notStrictEqual(result.innerId, result.outerId)
         assert.strictEqual(result.after, result.outerId, "egre.command_id after the nested command")

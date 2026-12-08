@@ -1,5 +1,6 @@
 // The permission outbox (D31): tuples are stored with their command, sent to
 // OpenFGA after commit, and a drain converges however often it runs.
+import { AccountingObj } from "@egre/accounting"
 import { modules } from "@egre/api"
 import { Authz, Obj, type TupleKey } from "@egre/authz"
 import { AuthzOutbox, Dispatcher, roleGrant, roleRevoke } from "@egre/commands"
@@ -30,7 +31,7 @@ layer(commandsTestServers)("authz outbox", (it) => {
       Effect.gen(function* () {
         const { ledger, member } = yield* createRetreat()
         const authz = yield* Authz
-        const object = Obj.ledger(ledger.id)
+        const object = AccountingObj.ledger(ledger.id)
         assert.isTrue(yield* authz.check(asha.userId, "owner", object))
         // Through her claimed member (D47).
         assert.isTrue(yield* authz.check(asha.userId, "participant", object))
@@ -40,8 +41,8 @@ layer(commandsTestServers)("authz outbox", (it) => {
 
     it.effect("a drain run twice changes nothing", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
-        yield* addMember(ledger.id, "ravi")
+        const { space } = yield* createRetreat()
+        yield* addMember(space.id, "ravi")
         const outbox = yield* AuthzOutbox
         const before = yield* allTuples
         assert.strictEqual(yield* outbox.drain, 0)
@@ -51,22 +52,23 @@ layer(commandsTestServers)("authz outbox", (it) => {
 
     it.effect("rows sent but not marked are sent again, in order, to the same end state", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
+        const { space, ledger } = yield* createRetreat()
         const dispatcher = yield* Dispatcher
-        const input = { ledgerId: ledger.id, userId: ravi.userId, role: "admin" as const }
+        const input = { spaceId: space.id, userId: ravi.userId, role: "admin" as const }
         yield* dispatcher.run(roleGrant, input, asha)
         yield* dispatcher.run(roleRevoke, input, asha)
         const authz = yield* Authz
         const expected = yield* allTuples
-        assert.isFalse(yield* authz.check(ravi.userId, "organizer", Obj.ledger(ledger.id)))
+        assert.isFalse(yield* authz.check(ravi.userId, "organizer", AccountingObj.ledger(ledger.id)))
 
         const outbox = yield* AuthzOutbox
         yield* forgetSent
-        // event.create, role.grant and role.revoke each queued one row.
-        assert.strictEqual(yield* outbox.drain, 3)
+        // space.create, ledger.open, role.grant and role.revoke each queued
+        // one row.
+        assert.strictEqual(yield* outbox.drain, 4)
         assert.deepStrictEqual(yield* allTuples, expected)
         // The revoke was sent after the grant, so Ravi is still not an admin.
-        assert.isFalse(yield* authz.check(ravi.userId, "organizer", Obj.ledger(ledger.id)))
+        assert.isFalse(yield* authz.check(ravi.userId, "organizer", AccountingObj.ledger(ledger.id)))
 
         yield* forgetSent
         yield* Effect.all([outbox.drain, outbox.drain], { concurrency: 2 })

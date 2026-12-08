@@ -2,15 +2,22 @@ module accounting
 
 # The accounting module's permissions (D75, D76): ledgers and what is in them.
 
-# An org's finance people audit the books of every space in the org. A ledger
-# cannot follow two links (space, then org), so the space passes it on.
+# What a space gets from accounting. An org's finance people audit the books
+# of every space in the org: a ledger cannot follow two links (space, then
+# org), so the space passes it on. The space links back to its ledger, so
+# that the ledger's roles can be read on the space, as the command log does
+# (D50).
 extend type space
   relations
     define finance: finance from org
+    define ledger: [ledger]
+    define treasurer: treasurer from ledger
+    define auditor: auditor from ledger
 
 # The books of one space (D74). Owner, organizer and participant are the
 # space's roles, read through the ledger's space. Treasurer, auditor and the
-# visibility settings belong to the ledger.
+# visibility settings belong to the ledger. The space's admins (D46) are its
+# treasurers.
 type ledger
   relations
     define space: [space]
@@ -19,7 +26,7 @@ type ledger
     define owner: owner from space
     define organizer: organizer from space
     define participant: participant from space
-    define treasurer: [user] or owner
+    define treasurer: [user] or admin from space
     define auditor: [user, user with before_expiry] or finance from space
 
     # Visibility. The owner sets the policy by writing or deleting tuples on

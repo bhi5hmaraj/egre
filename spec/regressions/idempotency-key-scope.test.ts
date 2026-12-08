@@ -18,13 +18,12 @@ layer(PgTestServer.layer)("regression: idempotency key scope", (it) => {
         const db = yield* Db
         const a = yield* makeLedger("a")
         const b = yield* makeLedger("b")
-        const record = (ledgerId: typeof a.id, user: string) =>
+        const record = (spaceId: typeof a.spaceId, user: string) =>
           new CommandLogRecord({
             id: CommandId.make(rawId()),
             name: "entry.record",
             module: "accounting",
-            spaceId: null,
-            ledgerId,
+            spaceId,
             actor: new UserActor({ userId: UserId.make(user) }),
             roles: [],
             input: { amount: 100 },
@@ -39,9 +38,9 @@ layer(PgTestServer.layer)("regression: idempotency key scope", (it) => {
             startedAt: new Date("2026-01-10T10:00:00.000Z"),
             finishedAt: new Date("2026-01-10T10:00:00.100Z"),
           })
-        const alice = record(a.id, "alice")
+        const alice = record(a.spaceId, "alice")
         yield* db.withCommand(alice.id)(log.record(alice))
-        const bob = record(b.id, "bob")
+        const bob = record(b.spaceId, "bob")
         const outcome = yield* db.withCommand(bob.id)(log.record(bob)).pipe(Effect.exit)
         assert.strictEqual(outcome._tag, "Success", "bob's write in ledger b is refused because alice used key 1 in ledger a")
       }))

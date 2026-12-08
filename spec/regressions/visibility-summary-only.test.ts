@@ -3,7 +3,8 @@
 // `ledger#participant` as summary_viewer, but no VisibilityGrant writes it,
 // so the only way to give participants the summary without the expense
 // lines is to make the summary public to everyone.
-import { Authz, Grantee, Obj, Tuples, VisibilityGrant } from "@egre/authz"
+import { AccountingObj, AccountingTuples, clearVisibility, setVisibility, VisibilityGrant } from "@egre/accounting"
+import { Authz, Grantee } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { LedgerId, SpaceId, UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
@@ -20,16 +21,16 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("visibility: totals only 
       Effect.gen(function* () {
         const authz = yield* Authz
         const all = VisibilityGrant.literals
-        yield* authz.write(Tuples.ledgerInSpace(ledger, space))
-        yield* authz.grantRole({ space, ledger }, "participant", Grantee.user(ravi))
+        yield* authz.write(AccountingTuples.ledgerInSpace(ledger, space))
+        yield* authz.grantRole(space, "participant", Grantee.user(ravi))
         const found: Array<ReadonlyArray<string>> = []
         for (let mask = 0; mask < 1 << all.length; mask++) {
           const grants = all.filter((_, i) => (mask & (1 << i)) !== 0)
-          yield* authz.clearVisibility(ledger, all)
-          yield* authz.setVisibility(ledger, grants)
-          const summary = yield* authz.check(ravi, "can_view_summary", Obj.ledger(ledger))
-          const expenses = yield* authz.check(ravi, "can_view_expenses", Obj.ledger(ledger))
-          const leaked = yield* authz.check(stranger, "can_view_summary", Obj.ledger(ledger))
+          yield* clearVisibility(ledger, all)
+          yield* setVisibility(ledger, grants)
+          const summary = yield* authz.check(ravi, "can_view_summary", AccountingObj.ledger(ledger))
+          const expenses = yield* authz.check(ravi, "can_view_expenses", AccountingObj.ledger(ledger))
+          const leaked = yield* authz.check(stranger, "can_view_summary", AccountingObj.ledger(ledger))
           if (summary && !expenses && !leaked) found.push(grants)
         }
         assert.isAbove(found.length, 0, "no VisibilityGrant set gives participants totals only")

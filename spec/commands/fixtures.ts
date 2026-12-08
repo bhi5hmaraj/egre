@@ -1,7 +1,7 @@
 // Shared helpers for the command tests: actors, forms and readers of what a
 // caller can observe (the command log, row changes, the outbox, OpenFGA).
-import { Category, type EntryForm, entryRecord, Paise } from "@egre/accounting"
-import { Dispatcher, eventCreate, memberAdd, roleGrant } from "@egre/commands"
+import { Category, type EntryForm, entryRecord, ledgerOpen, Paise } from "@egre/accounting"
+import { Dispatcher, memberAdd, roleGrant, spaceCreate } from "@egre/commands"
 import {
   type Actor,
   AgentActor,
@@ -10,6 +10,7 @@ import {
   type LedgerId,
   type Member,
   Slug,
+  type SpaceId,
   SystemActor,
   UserActor,
   UserId,
@@ -33,31 +34,40 @@ export const date = CalendarDate.make("2026-01-10")
 export const header = { date, payee: "Homestay", memo: "", source: "manual", sourceRef: null } as const
 export const ref = (member: Member) => ({ id: member.id, handle: member.handle })
 
-// Asha creates the Coorg retreat. She is its owner and its first member.
+// Asha creates the Coorg retreat and opens its books. She is its owner and
+// its first member.
 export const createRetreat = (owner: UserActor = asha, slug = "coorg") =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher
-    return yield* dispatcher.run(
-      eventCreate,
-      { slug: Slug.make(slug), name: "Coorg retreat", handle: Handle.make(owner.userId), displayName: owner.userId },
+    const { space, member } = yield* dispatcher.run(
+      spaceCreate,
+      {
+        kind: "event",
+        slug: Slug.make(slug),
+        name: "Coorg retreat",
+        handle: Handle.make(owner.userId),
+        displayName: owner.userId,
+      },
       owner,
     )
+    const ledger = yield* dispatcher.run(ledgerOpen, { spaceId: space.id }, owner)
+    return { space, ledger, member }
   })
 
-export const addMember = (ledgerId: LedgerId, handle: string, actor: Actor = asha) =>
+export const addMember = (spaceId: SpaceId, handle: string, actor: Actor = asha) =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher
     return yield* dispatcher.run(
       memberAdd,
-      { ledgerId, handle: Handle.make(handle), displayName: handle, email: null },
+      { spaceId, handle: Handle.make(handle), displayName: handle, email: null },
       actor,
     )
   })
 
-export const grant = (ledgerId: LedgerId, to: UserActor, role: "owner" | "admin" | "participant", actor = asha) =>
+export const grant = (spaceId: SpaceId, to: UserActor, role: "owner" | "admin" | "participant", actor = asha) =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher
-    return yield* dispatcher.run(roleGrant, { ledgerId, userId: to.userId, role }, actor)
+    return yield* dispatcher.run(roleGrant, { spaceId, userId: to.userId, role }, actor)
   })
 
 export const record = (ledgerId: LedgerId, form: EntryForm, actor: Actor = asha) =>
@@ -91,7 +101,7 @@ export const commandLogRows = (name?: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return (yield* sql`
-      SELECT id, name, module, space_id, ledger_id, actor, roles, input, status, result, error, self_approved, idempotency_key
+      SELECT id, name, module, space_id, actor, roles, input, status, result, error, self_approved, idempotency_key
       FROM command_log ${name === undefined ? sql`` : sql`WHERE name = ${name}`} ORDER BY recorded_at, id`) as ReadonlyArray<
       Record<string, any>
     >

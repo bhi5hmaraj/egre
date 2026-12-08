@@ -120,11 +120,9 @@ CREATE TABLE command_log (
   -- The module the command belongs to, such as accounting; NULL for the
   -- core's commands (D76).
   module          text NULL CHECK (module <> ''),
-  -- The space the command touched, when it touched one.
+  -- The space the command ran in, when it ran in one: named by a core
+  -- command's input, or found from a module's object, such as a ledger.
   space_id        uuid NULL,
-  -- S4 bridge, until S5 names a command's scope: the ledger, for the core's
-  -- commands that still take one and for accounting's.
-  ledger_id       uuid NULL,
   actor           jsonb NOT NULL CHECK (actor ? '_tag'),
   actor_kind      text GENERATED ALWAYS AS (actor ->> '_tag') STORED,
   actor_key       text GENERATED ALWAYS AS (egre_actor_key(actor)) STORED
@@ -155,7 +153,6 @@ CREATE TABLE command_log (
   )
 );
 CREATE INDEX command_log_space ON command_log (space_id, recorded_at);
-CREATE INDEX command_log_ledger ON command_log (ledger_id, recorded_at);
 -- A key is used by at most one successful command of each actor (D32).
 -- Failed attempts may repeat it.
 CREATE UNIQUE INDEX command_log_idempotency_unique ON command_log (actor_key, idempotency_key)
@@ -349,7 +346,7 @@ REVOKE ALL ON FUNCTION egre_attach_command_check(regclass, text[]) FROM PUBLIC;
 -- The audit trail only grows. Audit metadata is never granted: recorded_at
 -- and txid come from their defaults (D36, D40). row_changes is written only
 -- by egre_row_change().
-SELECT egre_attach_insert_only('command_log', 'id', 'name', 'module', 'space_id', 'ledger_id', 'actor', 'roles',
+SELECT egre_attach_insert_only('command_log', 'id', 'name', 'module', 'space_id', 'actor', 'roles',
   'input', 'effects', 'status', 'result', 'error', 'self_approved', 'request_id', 'idempotency_key', 'trace_id',
   'started_at', 'finished_at');
 SELECT egre_attach_insert_only('row_changes');

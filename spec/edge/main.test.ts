@@ -107,7 +107,7 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // OpenAPI.
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
         const operations = Object.values(openapi.paths as Record<string, object>).flatMap((m) => Object.keys(m))
-        assert.strictEqual(operations.length, 14)
+        assert.strictEqual(operations.length, 15)
 
         // Sign up, then reconcile through the API with the session cookie.
         const signUp = yield* call(`${base}/api/auth/sign-up/email`, {
@@ -121,15 +121,15 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
           .map((c) => c.split(";")[0])
           .join("; ")
 
-        assert.strictEqual((yield* call(`${base}/v1/events`, { method: "POST" })).status, 401)
-        const created = yield* call(`${base}/v1/events`, {
+        assert.strictEqual((yield* call(`${base}/v1/spaces`, { method: "POST" })).status, 401)
+        const created = yield* call(`${base}/v1/spaces`, {
           method: "POST",
           headers: { "content-type": "application/json", cookie, "idempotency-key": "first-event" },
-          body: JSON.stringify({ slug: "retreat-2026", name: "Retreat 2026", handle: "asha", displayName: "Asha" }),
+          body: JSON.stringify({ kind: "event", slug: "retreat-2026", name: "Retreat 2026", handle: "asha", displayName: "Asha" }),
         })
         assert.strictEqual(created.status, 200, log())
-        const { ledger } = yield* json(created)
-        const members = yield* json(yield* call(`${base}/v1/ledgers/${ledger.id}/members`, { headers: { cookie } }))
+        const { space } = yield* json(created)
+        const members = yield* json(yield* call(`${base}/v1/spaces/${space.id}/members`, { headers: { cookie } }))
         assert.deepStrictEqual(
           members.map((m: { handle: string }) => m.handle),
           ["asha"],

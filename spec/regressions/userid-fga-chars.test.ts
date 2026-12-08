@@ -1,7 +1,8 @@
 // Every UserId the brand accepts must get an answer from Authz: allowed, or
 // Forbidden. Today a UserId with a space, ':' or '#' passes the brand, and
 // OpenFGA's 400 turns `require` into a defect (a 500) instead of Forbidden.
-import { Authz, Obj } from "@egre/authz"
+import { AccountingObj } from "@egre/accounting"
+import { Authz } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { LedgerId, UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
@@ -17,7 +18,7 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("UserId and OpenFGA agree
           const decoded = Schema.decodeUnknownExit(UserId)(raw)
           if (Exit.isFailure(decoded)) return
           const authz = yield* Authz
-          const exit = yield* authz.require(decoded.value, "can_view_summary", Obj.ledger(ledger)).pipe(
+          const exit = yield* authz.require(decoded.value, "can_view_summary", AccountingObj.ledger(ledger)).pipe(
             Effect.catchTag("Forbidden", () => Effect.void),
             Effect.exit,
           )

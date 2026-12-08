@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Model } from "effect/schema"
 import { Actor, EffectTag } from "./actors.ts"
-import { CommandId, InviteId, LedgerId, MemberId, OrgId, SpaceId, UserId } from "./ids.ts"
+import { CommandId, InviteId, MemberId, OrgId, SpaceId, UserId } from "./ids.ts"
 import { Email, Handle, Slug } from "./values.ts"
 
 // A space owns people, roles and invites; modules hang their records on it
@@ -56,14 +56,13 @@ export type CommandStatus = typeof CommandStatus.Type
 
 // One row of the command log (D36, D40, D50, D51, D58). `input`, `result`
 // and `error` are already encoded with the command's own schemas. `module` is
-// the module the command belongs to, or null for the core's (D76).
-// `ledgerId` is the S4 bridge until S5 names a command's scope.
+// the module the command belongs to, or null for the core's (D76). `spaceId`
+// is the space it ran in, when it ran in one.
 export class CommandLogRecord extends Schema.Class<CommandLogRecord>("CommandLogRecord")({
   id: CommandId,
   name: Schema.NonEmptyString,
   module: Schema.NullOr(Schema.NonEmptyString),
   spaceId: Schema.NullOr(SpaceId),
-  ledgerId: Schema.NullOr(LedgerId),
   actor: Actor,
   roles: Schema.Array(Schema.String),
   input: Schema.Unknown,

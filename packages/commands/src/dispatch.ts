@@ -1,6 +1,6 @@
 // dispatch: the one way a command runs (D36). The steps and their order are
 // in contract.ts, above DispatcherShape.
-import { Authz, scopeOfLedger, spaceOfLedger as spaceIdOfLedger, type TupleKey } from "@egre/authz"
+import { Authz, heldRolesWith, type TupleKey } from "@egre/authz"
 import { CommandLog, Db, Invites, Members, Spaces } from "@egre/db"
 import {
   Actor,
@@ -12,7 +12,6 @@ import {
   IdempotencyKey,
   Ids,
   InvalidInput,
-  type LedgerId,
   NotFound,
   type SpaceId,
   Unauthenticated,
@@ -20,7 +19,6 @@ import {
 } from "@egre/domain"
 import { Cause, Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { LedgerSpaces } from "./bridge.ts"
 import { coreRegistry } from "./commands/index.ts"
 import {
   type AnyCommand,
@@ -35,7 +33,7 @@ import {
   RoleReader,
   UserDirectory,
 } from "./contract.ts"
-import { composeCatalog, type EgreModule } from "./module.ts"
+import { checkModelFiles, composeCatalog, type EgreModule } from "./module.ts"
 import { AuthzOutbox } from "./outbox.ts"
 
 // Every core service a command body may be given, beside the modules'. Its
@@ -46,7 +44,6 @@ type BodyServices =
   | Spaces
   | Members
   | HistoryReader
-  | LedgerSpaces
   | Outbox
   | Invites
   | UserDirectory
@@ -158,11 +155,13 @@ const traceId = Effect.currentSpan.pipe(
 // `catalog` is the composed catalog, and `moduleServices` the services every
 // module's layer built. A body gets both; its type allows only what its tags
 // unlock. `moduleOf` names the module of each module command, for the
-// command log; a core command is not in it.
+// command log; a core command is not in it. `heldRoles` are the roles the
+// log lists (D50): the core's and the modules' (`heldRolesWith`).
 export const makeDispatcher = Effect.fnUntraced(function* (
   catalog: ReadonlyMap<string, AnyCommand>,
   moduleServices: Context.Context<never>,
   moduleOf: ReadonlyMap<string, string> = new Map(),
+  heldRoles: ReadonlyArray<string> = heldRolesWith([]),
 ) {
   const db = yield* Db
   const sql = yield* SqlClient.SqlClient
@@ -180,9 +179,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (
     tuples.flatMap((t) => (t.user.startsWith("user:") && t.user !== "user:*" ? [UserId.make(t.user.slice(5))] : []))
 
   const roleReader = RoleReader.of({
-    owners: Effect.fn("RoleReader.owners")(function* (ledgerId: LedgerId) {
-      // S3 bridge (docs/tech-debt.md TD1): the ledger's space has its id (spaceOfLedger).
-      const object = `space:${spaceIdOfLedger(ledgerId)}`
+    owners: Effect.fn("RoleReader.owners")(function* (spaceId: SpaceId) {
+      const object = `space:${spaceId}`
       const direct = yield* authz.read({ relation: "owner", object })
       // owner: [user] or admin from org; an org's admin: [user] or owner.
       const orgs = (yield* authz.read({ relation: "org", object })).map((t) => t.user)
@@ -191,14 +189,6 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       return { direct: usersOf(direct), throughOrg: [...new Set(usersOf(viaOrg.flat(2)))] }
     }),
   })
-
-  // S4 bridge: the space of the ledger a command touched, for the command
-  // log. S5 names the space with the command's scope instead.
-  const bridge = Context.getOption(moduleServices as Context.Context<LedgerSpaces>, LedgerSpaces)
-  const spaceOfLedger = (ledgerId: LedgerId | null): Effect.Effect<SpaceId | null> =>
-    ledgerId === null || Option.isNone(bridge)
-      ? Effect.succeed(null)
-      : bridge.value.spaceOf(ledgerId).pipe(Effect.orElseSucceed(() => null))
 
   const services = Context.make(Ids, ids).pipe(
     Context.merge(moduleServices),
@@ -211,12 +201,26 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       HistoryReader,
       HistoryReader.of({
         get: log.get,
-        listForLedger: log.listForLedger,
+        listForSpace: log.listForSpace,
         rowChanges: log.rowChanges,
         rowChangesForSpace: log.rowChangesForSpace,
       }),
     ),
   )
+
+  // The space a command acts in, from its input and, once it has run, its
+  // result (contract.ts, scopeOf). Run with the services a read may use.
+  const scopeOf = (command: AnyCommand, input: unknown, result: unknown) =>
+    Effect.provideContext(
+      command.scopeOf(input, result) as Effect.Effect<SpaceId | null, never, BodyServices>,
+      services as Context.Context<BodyServices>,
+    )
+
+  // D50: the roles the user holds in the space.
+  const rolesIn = (userId: UserId | null, spaceId: SpaceId | null, written?: ReadonlyArray<TupleKey>) =>
+    userId === null || spaceId === null
+      ? Effect.succeed<ReadonlyArray<string>>([])
+      : authz.roles(userId, spaceId, heldRoles, written === undefined ? undefined : { contextualTuples: written })
 
   // The first successful run of this actor with this key, if any.
   const findByKey = (actor: Actor, key: string) => log.findByIdempotencyKey(actor, key)
@@ -266,7 +270,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       const selfApproved = yield* Ref.make(false)
       const enqueued = yield* Ref.make(false)
       // The tuples the command queued for writing, to count its own grants
-      // in the roles of a command whose ledger is known only from its result.
+      // in the roles of a command whose space is known only from its result.
       const written = yield* Ref.make<ReadonlyArray<TupleKey>>([])
       const context = services.pipe(
         Context.add(
@@ -325,18 +329,18 @@ export const makeDispatcher = Effect.fnUntraced(function* (
         return result
       }
 
-      // The ledger as the input names it. A command that makes its ledger
-      // (event.create) or finds it from a token (invite.claim) names it only
+      // The space as the input names it. A command that makes its space
+      // (space.create) or finds it from a token (invite.claim) names it only
       // in its result; a failed run of it is logged without one.
-      const ledgerId = command.ledgerOf(input, undefined) as LedgerId | null
+      const spaceId = yield* scopeOf(command, input, undefined)
       const startedAt = yield* now
       // D50: the roles held when the command ran, kept even if they change.
-      const roles = userId !== null && ledgerId !== null ? [...(yield* authz.roles(userId, scopeOfLedger(ledgerId)))] : []
+      const roles = [...(yield* rolesIn(userId, spaceId))]
       const row = {
         id,
         name: command.name,
         module: moduleOf.get(command.name) ?? null,
-        ledgerId,
+        spaceId,
         actor,
         roles,
         input: redact(encodedInput, command.sensitive?.input),
@@ -349,16 +353,12 @@ export const makeDispatcher = Effect.fnUntraced(function* (
 
       const commit = Effect.gen(function* () {
         const { result, selfApproved, enqueued, written } = yield* body<A, E>(command, input, id, actor, userId)
-        // The ledger the result names. If the input did not name it, the
+        // The space the result names. If the input did not name it, the
         // user held no role there before the command; the roles logged are
         // the ones the command gave them (its own tuples counted, D50), such
-        // as owner for event.create or admin for an admin invite's claim.
-        const resultLedger = command.ledgerOf(input, result) as LedgerId | null
-        const rolesAfter = resultLedger === ledgerId
-          ? roles
-          : userId === null || resultLedger === null
-          ? []
-          : [...(yield* authz.roles(userId, scopeOfLedger(resultLedger), { contextualTuples: written }))]
+        // as owner for space.create or admin for an admin invite's claim.
+        const resultSpace = yield* scopeOf(command, input, result)
+        const rolesAfter = resultSpace === spaceId ? roles : [...(yield* rolesIn(userId, resultSpace, written))]
         const encoded = yield* Schema.encodeUnknownEffect(command.success as Schema.Codec<unknown, unknown>)(result).pipe(
           Effect.orDie,
         )
@@ -368,8 +368,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
             status: "succeeded",
             result: encoded === undefined ? null : redact(encoded, command.sensitive?.result),
             error: null,
-            spaceId: yield* spaceOfLedger(resultLedger),
-            ledgerId: resultLedger,
+            spaceId: resultSpace,
             roles: rolesAfter,
             selfApproved,
             finishedAt: yield* now,
@@ -418,7 +417,6 @@ export const makeDispatcher = Effect.fnUntraced(function* (
                   new CommandLogRecord({
                     ...row,
                     status: "failed",
-                    spaceId: yield* spaceOfLedger(ledgerId),
                     result: null,
                     error: errorJson(command, cause),
                     selfApproved: false,
@@ -456,7 +454,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (
 export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("egre/commands/Dispatcher") {
   // The core's commands and every module's (D76), over the core's database
   // services, Authz and a UserDirectory. Builds each module's layer for its
-  // commands. Dies at startup when two commands share a name. Also provides
+  // commands. Dies at startup when two commands share a name, or when
+  // fga.mod does not list a module's permission model. Also provides
   // AuthzOutbox, so the app can drain it in the background. Keep the layer
   // in a constant: each call builds a new Dispatcher.
   static readonly layer = (modules: ReadonlyArray<EgreModule>) =>
@@ -464,12 +463,14 @@ export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("
       Dispatcher,
       Effect.gen(function* () {
         const catalog = yield* composeCatalog(Object.values(coreRegistry), modules).pipe(Effect.orDie)
+        yield* checkModelFiles(modules).pipe(Effect.orDie)
         const moduleLayers = modules.reduce(
           (all, module) => Layer.merge(all, module.layer),
           Layer.empty as EgreModule["layer"],
         )
         const moduleOf = new Map(modules.flatMap((m) => m.commands.map((c) => [c.name, m.id] as const)))
-        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers), moduleOf)
+        const heldRoles = heldRolesWith(modules.flatMap((m) => m.roles))
+        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers), moduleOf, heldRoles)
       }),
     ).pipe(Layer.provideMerge(AuthzOutbox.layer))
 }

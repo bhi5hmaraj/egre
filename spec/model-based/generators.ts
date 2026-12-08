@@ -1,8 +1,8 @@
 // Abstract inputs for the model commands, and how they become real calls.
 //
 // fast-check draws every command before the run starts, so an input cannot
-// hold the ids the run will make. It holds picks instead: "the 2nd ledger",
-// "a member of another ledger", "an actor with a role here". The picks are
+// hold the ids the run will make. It holds picks instead: "the 2nd space",
+// "a member of another space", "an actor with a role here". The picks are
 // resolved against the model state when the command runs, so the model and
 // the real system get the same call.
 import {
@@ -19,7 +19,7 @@ import fc from "fast-check"
 import { rolesOf } from "../model/permissions.ts"
 import { membersIn, type State } from "../model/state.ts"
 
-// The people in every run. Each run starts with none of them in any ledger.
+// The people in every run. Each run starts with none of them in any space.
 export const people = ["asha", "ravi", "meera", "dev", "zoe"].map((u) => UserId.make(u))
 
 // Handles are plain lowercase words, so that Postgres and JavaScript sort them alike.
@@ -32,7 +32,7 @@ const pickFrom = <T>(list: ReadonlyArray<T>, n: number): T | undefined =>
   list.length === 0 ? undefined : list[n % list.length]
 
 // ---------------------------------------------------------------------------
-// Actors: a person who manages the ledger (its owner or an admin), a person
+// Actors: a person who manages the space (its owner or an admin), a person
 // with any role there, an agent acting for one, a person with no role
 // there, or a system job.
 
@@ -51,11 +51,11 @@ export const actorPick: fc.Arbitrary<ActorPick> = fc.record({
   n: fc.nat(99),
 })
 
-export const resolveActor = (s: State, pick: ActorPick, ledgerId: string | null): Actor => {
-  const roles = (u: string) => (ledgerId === null ? [] : rolesOf(s, u, ledgerId))
-  const managers = ledgerId === null ? people : people.filter((u) => roles(u).includes("organizer"))
-  const withRole = ledgerId === null ? people : people.filter((u) => roles(u).length > 0)
-  const without = ledgerId === null ? people : people.filter((u) => roles(u).length === 0)
+export const resolveActor = (s: State, pick: ActorPick, spaceId: string | null): Actor => {
+  const roles = (u: string) => (spaceId === null ? [] : rolesOf(s, u, spaceId))
+  const managers = spaceId === null ? people : people.filter((u) => roles(u).includes("organizer"))
+  const withRole = spaceId === null ? people : people.filter((u) => roles(u).length > 0)
+  const without = spaceId === null ? people : people.filter((u) => roles(u).length === 0)
   const person = (...lists: ReadonlyArray<ReadonlyArray<UserId>>) =>
     pickFrom(lists.find((list) => list.length > 0) ?? people, pick.n)!
   switch (pick.kind) {
@@ -73,18 +73,27 @@ export const resolveActor = (s: State, pick: ActorPick, ledgerId: string | null)
 }
 
 // ---------------------------------------------------------------------------
-// Ledgers, members, entries and invites: one that exists, or one that does not.
+// Spaces, ledgers, members, entries and invites: one that exists, or one that
+// does not.
 
-export type LedgerPick = { readonly _tag: "known"; readonly n: number } | { readonly _tag: "unknown"; readonly id: string }
-export const ledgerPick: fc.Arbitrary<LedgerPick> = weighted<LedgerPick>(
+export type Pick = { readonly _tag: "known"; readonly n: number } | { readonly _tag: "unknown"; readonly id: string }
+const pick: fc.Arbitrary<Pick> = weighted<Pick>(
   [14, fc.nat(99).map((n) => ({ _tag: "known", n }))],
   [1, fc.uuid().map((id) => ({ _tag: "unknown", id }))],
 )
-export const resolveLedger = (s: State, pick: LedgerPick): string =>
-  pick._tag === "unknown" ? pick.id : pickFrom(s.ledgers, pick.n)?.id ?? "00000000-0000-0000-0000-000000000000"
+const resolvePick = (list: ReadonlyArray<{ readonly id: string }>, pick: Pick): string =>
+  pick._tag === "unknown" ? pick.id : pickFrom(list, pick.n)?.id ?? "00000000-0000-0000-0000-000000000000"
 
-// A member of this ledger; of another ledger; or of this ledger under a
-// handle that is not theirs.
+export type SpacePick = Pick
+export const spacePick = pick
+export const resolveSpace = (s: State, pick: SpacePick): string => resolvePick(s.spaces, pick)
+
+export type LedgerPick = Pick
+export const ledgerPick = pick
+export const resolveLedger = (s: State, pick: LedgerPick): string => resolvePick(s.ledgers, pick)
+
+// A member of this space; of another space; or of this space under a handle
+// that is not theirs.
 export interface MemberPick {
   readonly from: "here" | "elsewhere" | "renamed"
   readonly n: number
@@ -95,9 +104,9 @@ export const memberPick: fc.Arbitrary<MemberPick> = fc.record({
   n: fc.nat(99),
   ghost: fc.uuid(),
 })
-export const resolveMember = (s: State, ledgerId: string, pick: MemberPick): MemberRef => {
-  const here = membersIn(s, ledgerId)
-  const elsewhere = s.members.filter((m) => m.ledgerId !== ledgerId)
+export const resolveMember = (s: State, spaceId: string | undefined, pick: MemberPick): MemberRef => {
+  const here = membersIn(s, spaceId)
+  const elsewhere = s.members.filter((m) => m.spaceId !== spaceId)
   const member = pick.from === "elsewhere"
     ? pickFrom(elsewhere, pick.n) ?? pickFrom(here, pick.n)
     : pickFrom(here, pick.n) ?? pickFrom(elsewhere, pick.n)
@@ -165,8 +174,8 @@ export const formPick: fc.Arbitrary<FormPick> = fc.record({
   holders: fc.array(holderPick, { minLength: 2, maxLength: 2 }),
 })
 
-export const resolveForm = (s: State, ledgerId: string, pick: FormPick): EntryForm => {
-  const ref = (i: number) => resolveMember(s, ledgerId, pick.refs[i]!)
+export const resolveForm = (s: State, spaceId: string | undefined, pick: FormPick): EntryForm => {
+  const ref = (i: number) => resolveMember(s, spaceId, pick.refs[i]!)
   const refs = pick.refs.slice(0, pick.count).map((_, i) => ref(i))
   const paidBy = (h: HolderPick): PaidBy =>
     h.kind === "Bank" ? { _tag: "Bank", name: Slug.make(h.bank) } : { _tag: h.kind, member: ref(h.ref) }

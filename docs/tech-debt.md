@@ -6,36 +6,20 @@ Rules:
 
 - Fix an item and delete it **in the same commit**. Log the fix in `.audit/`.
 - A new shortcut gets a line here, in the same commit that adds it. A shortcut not listed here is a bug.
-- In code, a bridge carries a comment naming its item, for example `// TD1`. Searching for `TD1` finds every caller.
+- In code, a bridge carries a comment naming its item, such as `// TDn`. Searching for the item finds every caller.
 - Items marked **Needs a person** cannot be closed by an agent (D66).
 
 Last reviewed: 2026-12-08, during the core and modules split ([plans/core-and-modules.md](plans/core-and-modules.md)).
 
-## 1. Bridges for the core and modules split
+## 1. Code in the wrong place
 
-These are temporary. They keep the tests green while the split is half done. Step S5 of the plan deletes them.
-
-| # | What | Where | Removed by |
-|---|---|---|---|
-| TD1 | **A ledger's space uses the ledger's own id.** The database has no space rows yet, so `spaceOfLedger` and `scopeOfLedger` pretend the space id equals the ledger id | `packages/authz/src/tuples.ts`; callers in `packages/commands/src/dispatch.ts` (RoleReader, roles), `commands/events.ts`, `roles.ts`, `members.ts`, `invites.ts`; `spec/model-based/checks.ts` | S5: commands take a `spaceId`; delete both functions and every caller |
-| TD2 | **`event.create` creates a ledger that stands in for a space.** It writes the space tuples and `ledgerInSpace` by hand | `packages/commands/src/commands/events.ts` | S5: `space.create` in the core; the accounting module opens a ledger for a space |
-| TD3 | **People commands take a ledger id** (`member.*`, `invite.*`, `role.*`) and find the space through it | `packages/commands/src/commands/` | S5: they take `spaceId`; `ledgerOf` becomes `scopeOf` |
-| TD4 | **Database bridge from S4.** S4 lists what it adds here when it lands | packages/db, modules/accounting/migrations | S5 |
-
-## 2. Code in the wrong place
-
-The core must know nothing about money (D75, D76). These pieces still sit in the core because core commands still name ledgers (TD1 to TD3).
+The core must know nothing about money (D75, D76).
 
 | # | What | Move to | When |
 |---|---|---|---|
-| TD5 | `LedgerRelations`, `Obj.ledger`, `Tuples.ledgerInSpace`, `ledgerRole`, `auditor`, `visibility`, `VisibilityGrant`, `VisibilityPolicy`, and the ledger entry of `ConditionalRelations` | `modules/accounting` | S5, after TD1 to TD3 |
-| TD6 | `LedgerRole` (treasurer, auditor) and `HeldRole` are core types | Accounting owns `LedgerRole`; the core keeps `SpaceRole` | S5 |
-| TD7 | `flagSelfApproved` and `selfApproved` | `modules/accounting` | S5 |
-| TD8 | **The API hand-writes the money routes** (`EntriesGroup`, `LedgersGroup`) and maps money errors by importing them in `apps/api/src/errors.ts` | Each module exports its own HttpApi group and error mapping (`ModuleApi`, D76) | S6 |
-| TD9 | **`EgreModule` lacks `authz: URL` and `api`.** D76 lists them, but only `id`, `commands`, `layer` (and the migrations, from S4) exist | `packages/commands/src/module.ts` | S5 and S6 |
-| TD10 | `CoreServices` is only `SqlClient \| Ids`. Modules cannot ask the core for spaces or members yet | Add `Spaces` and `Members` readers | S5 |
+| TD8 | **The API hand-writes the money routes** (`EntriesGroup`, `LedgersGroup`) and maps money errors by importing them in `apps/api/src/errors.ts`. `EgreModule` has no `api` yet | Each module exports its own HttpApi group and error mapping (`ModuleApi`, D76) | S6 |
 
-## 3. Known gaps in behaviour
+## 2. Known gaps in behaviour
 
 Real problems, known and accepted for now.
 
@@ -47,8 +31,10 @@ Real problems, known and accepted for now.
 | TD14 | **No participant views.** Participants are refused the summary, expenses and own-history routes | The participant side of D16 is not usable | Build the read routes with their visibility checks |
 | TD15 | Drafts, shared statements and closing an event are not built, nor the scenarios that need them | Not in the first release | Build when D49's retreat needs them |
 | TD16 | **The export loses links.** The entry that corrects a reversed one does not link back to it, and the reversal's reason is not in the journal | An auditor reading only the journal misses why | Add the link and reason as journal comments; accept a new golden (D66) |
+| TD28 | **Accounting is not on by default, and a space does not list its modules** (D74, D76). `space.create` makes only the space; the owner opens its books with `ledger.open`. A money command in a space with no ledger fails with `Forbidden`, as D76 asks, but because the ledger does not exist, not because a module list says so | A client must make two calls to start an event with books. Nothing records that a space turned a module off | A `space_modules` table written by `space.create` and by a `module.enable` command that runs the module's opening command through nested dispatch (D76) |
+| TD29 | **A treasurer or auditor named on the ledger alone cannot list the space's members or read its history.** Those reads are now the space's (`can_view_members`, `can_view_history`: organizers, the org's finance people, and in a group its participants). Before, they followed the ledger's member detail, which treasurers and auditors have. No command names a treasurer or auditor alone yet, and an admin is an organizer | A sponsor given audit access sees the books but not the member list or the audit trail | Let modules add viewers to the space (`extend type space`, `define member_viewer: ... or auditor`), once a command grants these roles |
 
-## 4. Testing and tooling
+## 3. Testing and tooling
 
 | # | What | Fix |
 |---|---|---|
@@ -57,7 +43,7 @@ Real problems, known and accepted for now.
 | TD19 | **Model-based shrinking is slow:** each attempt starts a fresh database and OpenFGA store | Reuse one store per run with a fresh id prefix, or reset tables instead of databases |
 | TD20 | **meld is emulated** with git worktrees and background workers | Install the real plugin before a session starts |
 
-## 5. Docs that drift
+## 4. Docs that drift
 
 | # | What | Fix |
 |---|---|---|
@@ -65,11 +51,12 @@ Real problems, known and accepted for now.
 | TD22 | `docs/spec.md`, `docs/accounting.md` and `docs/testing.md` describe ledgers as owning people | S7: rewrite around spaces (D74) |
 | TD23 | `docs/decisions.md` links to `authz/model.fga`, which no longer exists. Decisions are not edited in place | Add a note at the top of the file that the model now lives in `fga.mod` |
 
-## 6. Needs a person
+## 5. Needs a person
 
 | # | What |
 |---|---|
 | TD24 | **Accept the golden Coorg export** `spec/golden/coorg.journal` (D66): read it, and keep it if it looks right |
 | TD25 | **Look at the test changes** made during slice 1. None removes a check; each changes setup or an expectation, for a stated reason: `spec/guards/repositories.test.ts` (an agent now drafts instead of posting), `spec/regressions/outbox-poison-row.test.ts`, `huge-amounts-break-balances.test.ts`, `failed-command-unlogged.test.ts` (invalid input is not logged), and the history expectations that now include `event.create` and `invite.claim` |
+| TD30 | **Look at the test changes of the core and modules split (S5 to S7).** Setups now open a space and then its ledger, so histories and outbox drains have one more row (`spec/commands/outbox.test.ts` drains 4, not 3). `member.list` and `command.history` are checked against the space's new relations. The model-based test generates `space.create` with a kind and `ledger.open` on its own |
 | TD26 | **Decisions still marked Proposed:** D15 to D18 (who sees what), D30 (Better Auth, which D52 already relies on), D33 (PDFs with Typst) and D67 (formal methods) |
 | TD27 | **Deploy is not set up.** On Railway, set `TRUSTED_PROXY_HOPS=1` (otherwise everyone shares the proxy's sign-in limit), `BETTER_AUTH_SECRET` (at least 32 characters), `DATABASE_URL` (as `egre_app`) and `DATABASE_OWNER_URL` |

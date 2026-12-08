@@ -1,4 +1,3 @@
-import { LedgerSpaces } from "@egre/commands"
 import { firstRow, isUniqueViolation } from "@egre/db"
 import { Conflict, Ids, LedgerId, NotFound, type SpaceId } from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
@@ -56,18 +55,3 @@ export class Ledgers extends Context.Service<Ledgers, {
     }),
   )
 }
-
-// The S4 bridge, over Ledgers (packages/commands/src/bridge.ts). S5 deletes
-// it with the bridge.
-export const ledgerSpacesLayer = Layer.effect(
-  LedgerSpaces,
-  Effect.gen(function* () {
-    const ledgers = yield* Ledgers
-    return LedgerSpaces.of({
-      spaceOf: (ledgerId) => Effect.map(ledgers.get(ledgerId), (l) => l.spaceId),
-      ledgerOf: (spaceId) => Effect.map(ledgers.findBySpace(spaceId), (l) => l.id),
-      // A new space has no ledger, so a Conflict is a bug.
-      open: (spaceId) => Effect.map(Effect.orDie(ledgers.create(spaceId)), (l) => l.id),
-    })
-  }),
-)

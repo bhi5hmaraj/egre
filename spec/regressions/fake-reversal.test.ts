@@ -36,7 +36,7 @@ layer(PgTestServer.layer)("regression: a reversal that does not reverse", (it) =
               new ReversalInput({ date: CalendarDate.make("2026-01-11"), reason: "wrong", source: "manual", sourceRef: null }),
             )
           }),
-          { ledgerId: ledger.id },
+          { spaceId: ledger.spaceId },
         )
         const books = yield* Books
         assert.isTrue((yield* books.accountBalances(ledger.id)).every((b) => b.amount === 0))

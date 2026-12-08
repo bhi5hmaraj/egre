@@ -9,8 +9,9 @@
 // It also records every call and can be told to fail the next one, so tests
 // can check what reached dispatch and how each failure maps to a status.
 //
-// The state is in memory: events, members, entries and invite tokens, enough
-// for a client to create an event, add members and record entries.
+// The state is in memory: spaces, their ledgers, members, entries and invite
+// tokens, enough for a client to create an event, open its books, add
+// members and record entries.
 import {
   type AnyCommand,
   CurrentCommand,
@@ -60,11 +61,12 @@ export class FakeDispatcher extends Context.Service<FakeDispatcher, {
 // The doc each fake command carries. The real docs come with the real
 // commands; MCP tool descriptions come from whichever Dispatcher runs.
 export const fakeDocs: Record<CommandName, string> = {
-  "event.create": "Create an event ledger. You become its owner and a member.",
-  "member.add": "Add a person to the books before they have an account.",
-  "member.list": "List the members of a ledger.",
-  "role.grant": "Give a signed-up user a role on a ledger.",
-  "role.revoke": "Take a role on a ledger away from a user.",
+  "space.create": "Create an event or a group. You become its owner and a member.",
+  "ledger.open": "Open the books of an event or a group.",
+  "member.add": "Add a person to an event before they have an account.",
+  "member.list": "List the members of an event.",
+  "role.grant": "Give a signed-up user a role in an event.",
+  "role.revoke": "Take a role in an event away from a user.",
   "entry.record": "Record money from a form.",
   "entry.reverse": "Reverse an entry, with a reason.",
   "entry.list": "List a ledger's entries, oldest first.",
@@ -73,7 +75,7 @@ export const fakeDocs: Record<CommandName, string> = {
   "invite.create": "Create an invite link. The token is shown once.",
   "invite.claim": "Claim an invite with its token.",
   "invite.revoke": "Revoke an invite link.",
-  "command.history": "The audit trail of a ledger: who did what.",
+  "command.history": "The audit trail of an event: who did what.",
 }
 
 const uuid = (n: number) => `00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`
@@ -84,18 +86,27 @@ const makeFake = () => {
   const calls: Array<DispatchCall> = []
   let pending: { readonly error: unknown } | undefined
 
-  interface LedgerState {
-    readonly ledger: Success<"event.create">["ledger"]
-    // The event's space, which owns its members (D74).
-    readonly spaceId: string
+  interface SpaceState {
+    readonly space: Success<"space.create">["space"]
     readonly members: Array<Success<"member.add">>
+  }
+  interface LedgerState {
+    readonly ledger: Success<"ledger.open">
+    readonly space: SpaceState
     readonly entries: Array<Success<"entry.record">>
   }
+  const spaces = new Map<string, SpaceState>()
   const ledgers = new Map<string, LedgerState>()
-  const invites = new Map<string, { readonly ledgerId: string; readonly memberId: string | null }>()
+  const invites = new Map<string, { readonly spaceId: string; readonly memberId: string | null }>()
 
   const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, value: unknown) =>
     Schema.decodeUnknownSync(schema)(value) as S["Type"]
+
+  const spaceOf = (spaceId: string) =>
+    Effect.suspend(() => {
+      const state = spaces.get(spaceId)
+      return state === undefined ? Effect.fail(new NotFound({ resource: "space", id: spaceId })) : Effect.succeed(state)
+    })
 
   const ledgerOf = (ledgerId: string) =>
     Effect.suspend(() => {
@@ -117,8 +128,7 @@ const makeFake = () => {
       input: Catalog[name].input as Schema.Codec<Input<N>, unknown>,
       success: Catalog[name].success as Schema.Codec<Success<N>, unknown>,
       errors: [],
-      ledgerOf: (input) =>
-        typeof input === "object" && input !== null && "ledgerId" in input ? String(input.ledgerId) : null,
+      scopeOf: () => Effect.succeed(null),
       permission: signedIn,
       run,
     })
@@ -137,37 +147,46 @@ const makeFake = () => {
     })
 
   const commands: ReadonlyArray<AnyCommand> = [
-    fake("event.create", (input) =>
+    fake("space.create", (input) =>
       Effect.gen(function* () {
         const { actor } = yield* CurrentCommand
-        const ledgerId = nextId()
-        const spaceId = nextId()
-        const ledger = decode(Catalog["event.create"].success.fields.ledger, {
-          id: ledgerId,
+        const space = decode(Catalog["space.create"].success.fields.space, {
+          id: nextId(),
           orgId: nextId(),
-          kind: "event",
+          kind: input.kind,
           slug: input.slug,
           name: input.name,
-          currency: "INR",
           status: "open",
         })
         const member = decode(Catalog["member.add"].success, {
           id: nextId(),
-          spaceId,
+          spaceId: space.id,
           handle: input.handle,
           displayName: input.displayName,
           email: null,
           userId: userIdOf(actor),
         })
-        ledgers.set(ledgerId, { ledger, spaceId, members: [member], entries: [] })
-        return { ledger, member }
+        spaces.set(space.id, { space, members: [member] })
+        return { space, member }
+      })),
+    fake("ledger.open", (input) =>
+      Effect.gen(function* () {
+        const space = yield* spaceOf(input.spaceId)
+        const ledger = decode(Catalog["ledger.open"].success, {
+          id: nextId(),
+          spaceId: input.spaceId,
+          currency: "INR",
+          status: "open",
+        })
+        ledgers.set(ledger.id, { ledger, space, entries: [] })
+        return ledger
       })),
     fake("member.add", (input) =>
       Effect.gen(function* () {
-        const state = yield* ledgerOf(input.ledgerId)
+        const state = yield* spaceOf(input.spaceId)
         const member = decode(Catalog["member.add"].success, {
           id: nextId(),
-          spaceId: state.spaceId,
+          spaceId: input.spaceId,
           handle: input.handle,
           displayName: input.displayName,
           email: input.email,
@@ -176,9 +195,9 @@ const makeFake = () => {
         state.members.push(member)
         return member
       })),
-    fake("member.list", (input) => Effect.map(ledgerOf(input.ledgerId), (state) => [...state.members])),
-    fake("role.grant", (input) => Effect.asVoid(ledgerOf(input.ledgerId))),
-    fake("role.revoke", (input) => Effect.asVoid(ledgerOf(input.ledgerId))),
+    fake("member.list", (input) => Effect.map(spaceOf(input.spaceId), (state) => [...state.members])),
+    fake("role.grant", (input) => Effect.asVoid(spaceOf(input.spaceId))),
+    fake("role.revoke", (input) => Effect.asVoid(spaceOf(input.spaceId))),
     fake("entry.record", (input) =>
       Effect.gen(function* () {
         const state = yield* ledgerOf(input.ledgerId)
@@ -221,12 +240,12 @@ const makeFake = () => {
     fake("balances.get", (input) =>
       Effect.map(ledgerOf(input.ledgerId), () => ({ accounts: [], members: [], settlements: [] }))),
     fake("ledger.export", (input) =>
-      Effect.map(ledgerOf(input.ledgerId), (state) => ({ journal: `; ${state.ledger.name}\n` }))),
+      Effect.map(ledgerOf(input.ledgerId), (state) => ({ journal: `; ${state.space.space.name}\n` }))),
     fake("invite.create", (input) =>
       Effect.gen(function* () {
-        yield* ledgerOf(input.ledgerId)
+        yield* spaceOf(input.spaceId)
         const token = `invite-${nextId()}`
-        invites.set(token, { ledgerId: input.ledgerId, memberId: input.memberId })
+        invites.set(token, { spaceId: input.spaceId, memberId: input.memberId })
         return decode(Catalog["invite.create"].success, { inviteId: nextId(), token })
       })),
     fake("invite.claim", (input) =>
@@ -236,8 +255,8 @@ const makeFake = () => {
         invites.delete(input.token)
         return decode(Catalog["invite.claim"].success, invite)
       })),
-    fake("invite.revoke", (input) => Effect.asVoid(ledgerOf(input.ledgerId))),
-    fake("command.history", (input) => Effect.map(ledgerOf(input.ledgerId), () => [])),
+    fake("invite.revoke", (input) => Effect.asVoid(spaceOf(input.spaceId))),
+    fake("command.history", (input) => Effect.map(spaceOf(input.spaceId), () => [])),
   ]
   const catalog: ReadonlyMap<string, AnyCommand> = new Map(commands.map((command) => [command.name, command]))
 

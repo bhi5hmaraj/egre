@@ -65,8 +65,8 @@ layer(PgTestServer.layer)("regression: audit attribution chosen by egre_app", (i
         const ledger = yield* makeLedger()
         const id = "00000000-0000-7000-8000-0000000000f1"
         yield* sql`
-          INSERT INTO command_log (id, name, ledger_id, actor, input, effects, status, started_at, finished_at, recorded_at, txid)
-          VALUES (${id}, 'entry.record', ${ledger.id}, '{"_tag":"user","userId":"meera"}'::jsonb, '{}'::jsonb,
+          INSERT INTO command_log (id, name, space_id, actor, input, effects, status, started_at, finished_at, recorded_at, txid)
+          VALUES (${id}, 'entry.record', ${ledger.spaceId}, '{"_tag":"user","userId":"meera"}'::jsonb, '{}'::jsonb,
                   '{post}', 'succeeded', '2025-01-01', '2025-01-01', '2025-01-01', 1)`.pipe(Effect.ignore)
         const rows = yield* sql<{ recordedAt: Date; txid: bigint }>`SELECT recorded_at, txid FROM command_log WHERE id = ${id}`
         for (const row of rows) {

@@ -21,7 +21,8 @@ export type Actor = typeof Actor.Type
 export const EffectTag = Schema.Literals(["read", "draft", "post", "admin", "external", "spend"])
 export type EffectTag = typeof EffectTag.Type
 
-// Roles on a ledger, as the app shows them (D46). They map to relations in
-// the permission model: admin is organizer and treasurer.
+// Roles in a space, as the app shows them (D46). Each is a relation on the
+// space in the permission model. An admin organizes the space, and modules
+// give admins their own powers, such as accounting's treasurer.
 export const Role = Schema.Literals(["owner", "admin", "participant"])
 export type Role = typeof Role.Type

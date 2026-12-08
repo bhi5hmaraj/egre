@@ -112,7 +112,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
               UPDATE accounting.drafts SET status = 'approved', decided_at = now(), entry_id = ${entry.id}, version = 2
               WHERE id = ${draft}`
           }),
-          { ledgerId: ledger.id },
+          { spaceId: ledger.spaceId },
         ).pipe(Effect.orDie)
         const sql = yield* SqlClient.SqlClient
         const rows = yield* sql<{ tableName: string; op: string }>`

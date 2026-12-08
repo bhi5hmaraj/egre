@@ -10,17 +10,9 @@ type Json = any
 const withoutCommandId = ({ commandId: _, ...entry }: Json) => entry
 
 const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
-  "event.create": ({ ledger, member }) => ({
-    ledger: {
-      id: ledger.id,
-      slug: ledger.slug,
-      name: ledger.name,
-      kind: ledger.kind,
-      currency: ledger.currency,
-      status: ledger.status,
-    },
-    member,
-  }),
+  // The new org's id is not the model's to know.
+  "space.create": ({ space: { orgId: _, ...space }, member }) => ({ space, member }),
+  "ledger.open": (ledger) => ledger,
   "member.add": (member) => member,
   "member.list": (members) => members,
   "role.grant": () => null,
@@ -44,7 +36,8 @@ const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
   "command.history": (rows) =>
     rows.map((row: Json) => ({
       name: row.name,
-      ledgerId: row.ledgerId,
+      module: row.module,
+      spaceId: row.spaceId,
       actor: row.actor,
       roles: row.roles,
       status: row.status,
@@ -62,8 +55,10 @@ export const observe = (name: CommandName, value: unknown): unknown => {
 export const freshOf = (name: CommandName, value: unknown): Fresh => {
   const v = value as Json
   switch (name) {
-    case "event.create":
-      return { ledgerId: v.ledger.id, spaceId: v.member.spaceId, memberId: v.member.id }
+    case "space.create":
+      return { spaceId: v.space.id, memberId: v.member.id }
+    case "ledger.open":
+      return { ledgerId: v.id }
     case "member.add":
       return { memberId: v.id }
     case "entry.record":

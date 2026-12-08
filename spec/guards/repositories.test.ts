@@ -210,7 +210,6 @@ layer(PgTestServer.layer)("database services", (it) => {
           name: "member.add",
           module: null,
           spaceId: ledger.spaceId,
-          ledgerId: ledger.id,
           actor: new AgentActor({ agentId: "claude", onBehalfOf: UserId.make("user-asha") }),
           roles: ["organizer", "treasurer"],
           input: { amount: 4500, payee: "Boat", nested: { someKey: 1 } },
@@ -237,7 +236,7 @@ layer(PgTestServer.layer)("database services", (it) => {
         ]) {
           assert.isTrue(Option.isNone(yield* log.findByIdempotencyKey(other, "key-1")))
         }
-        assert.deepStrictEqual((yield* log.listForLedger(ledger.id)).map((r) => r.id).includes(id), true)
+        assert.deepStrictEqual((yield* log.listForSpace(ledger.spaceId)).map((r) => r.id).includes(id), true)
 
         const reused = yield* db
           .withCommand(CommandId.make(rawId()))(log.record(new CommandLogRecord({ ...record, id: CommandId.make(rawId()) })))
@@ -329,7 +328,7 @@ layer(PgTestServer.layer)("database services", (it) => {
         const ledger = yield* makeLedger()
         const entry = yield* asCommand(books.append(ledger.id, spend(100), { selfApproved: true }), {
           name: "entry.record",
-          ledgerId: ledger.id,
+          spaceId: ledger.spaceId,
         })
         assert.isTrue(entry.selfApproved)
         const read = yield* books.get(ledger.id, entry.id)

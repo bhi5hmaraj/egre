@@ -153,18 +153,28 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
       // -------------------------------------------------------------------
       const asha = yield* Scenario.signUp("Asha")
       const kiran = yield* Scenario.signUp("Kiran")
-      const created = yield* asha.api.events.create({
+      const created = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("coorg-2026"), name: "Coorg retreat 2026", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("coorg-2026"),
+          name: "Coorg retreat 2026",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
-      const params = { ledgerId: created.ledger.id }
+      // Asha turns accounting on: the retreat gets its books.
+      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: created.space.id } })
+      // People are the space's; money is the ledger's.
+      const space = { spaceId: created.space.id }
+      const params = { ledgerId: ledger.id }
 
       // Asha puts the other 19 people on the books.
       const members = new Map<string, Member>([["asha", created.member]])
       for (const [handle] of attendees.slice(1)) {
         const displayName = handle[0]!.toUpperCase() + handle.slice(1)
         const added = yield* asha.api.members.add({
-          params,
+          params: space,
           headers: {},
           payload: { handle: Handle.make(handle), displayName, email: null },
         })
@@ -173,9 +183,9 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
       const member = (handle: string) => members.get(handle)!
 
       // Kiran becomes an admin, and claims the member he is as an attendee.
-      yield* asha.api.roles.grant({ params, headers: {}, payload: { userId: kiran.userId, role: "admin" } })
+      yield* asha.api.roles.grant({ params: space, headers: {}, payload: { userId: kiran.userId, role: "admin" } })
       const kiransLink = yield* asha.api.invites.create({
-        params,
+        params: space,
         headers: {},
         payload: { kind: "member", memberId: member("kiran").id, email: null },
       })
@@ -272,7 +282,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
       // -------------------------------------------------------------------
       // And the history shows who did each thing, and why the typo went
       // -------------------------------------------------------------------
-      const history = yield* asha.api.ledgers.history({ params, query: {} })
+      const history = yield* asha.api.spaces.history({ params: space, query: {} })
       const nameOf = (row: (typeof history)[number]) =>
         row.actor._tag === "user" ? { [asha.userId]: "Asha", [kiran.userId]: "Kiran" }[row.actor.userId] : row.actor._tag
       const done = new Map<string, number>()
@@ -283,8 +293,10 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
       }
       assert.deepStrictEqual(Object.fromEntries(done), {
         // The event's creation and Kiran's claim are writes on the event too
-        // (D40): they name it in their result.
-        "Asha event.create": 1,
+        // (D40): they name it in their result. Opening the books is one of
+        // the event's commands, and so is everything done in them.
+        "Asha space.create": 1,
+        "Asha ledger.open": 1,
         "Kiran invite.claim": 1,
         "Asha member.add": 19,
         "Asha role.grant": 1,

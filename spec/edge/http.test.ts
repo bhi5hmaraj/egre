@@ -48,7 +48,13 @@ const rawGet = (path: string, cookie?: string) =>
     )
   })
 
-const retreat = { slug: Slug.make("retreat-2026"), name: "Retreat 2026", handle: Handle.make("asha"), displayName: "Asha" }
+const retreat = {
+  kind: "event",
+  slug: Slug.make("retreat-2026"),
+  name: "Retreat 2026",
+  handle: Handle.make("asha"),
+  displayName: "Asha",
+} as const
 
 layer(EdgeTest.layer)("HTTP edge", (it) => {
   describe("sign-in (D52)", () => {
@@ -69,11 +75,11 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         assert.include(cookie, "better-auth.session_token=")
 
         const client = yield* EdgeTest.client(cookie)
-        const created = yield* client.events.create({ headers: {}, payload: retreat })
-        assert.strictEqual(created.ledger.slug, "retreat-2026")
+        const created = yield* client.spaces.create({ headers: {}, payload: retreat })
+        assert.strictEqual(created.space.slug, "retreat-2026")
 
         const call = yield* lastCall
-        assert.strictEqual(call.name, "event.create")
+        assert.strictEqual(call.name, "space.create")
         assert.deepStrictEqual(call.actor, new UserActor({ userId: UserId.make(user.id) }))
       }))
 
@@ -173,12 +179,12 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       Effect.gen(function* () {
         const cookie = yield* newUser
         const client = yield* EdgeTest.client(cookie)
-        const { ledger } = yield* client.events.create({ headers: { "idempotency-key": "create-1" }, payload: retreat })
+        const { space } = yield* client.spaces.create({ headers: { "idempotency-key": "create-1" }, payload: retreat })
         assert.deepStrictEqual((yield* lastCall).options, { idempotencyKey: "create-1" })
 
         const http = yield* HttpClient.HttpClient
         const response = yield* http.execute(
-          HttpClientRequest.post(`/v1/ledgers/${ledger.id}/members`).pipe(
+          HttpClientRequest.post(`/v1/spaces/${space.id}/members`).pipe(
             HttpClientRequest.setHeader("cookie", cookie),
             HttpClientRequest.setHeader("Idempotency-Key", "add-ravi-1"),
             HttpClientRequest.bodyJsonUnsafe({ handle: "ravi", displayName: "Ravi", email: null }),
@@ -189,7 +195,7 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         assert.deepStrictEqual((yield* lastCall).options, { idempotencyKey: "add-ravi-1" })
 
         yield* client.members.add({
-          params: { ledgerId: ledger.id },
+          params: { spaceId: space.id },
           headers: {},
           payload: { handle: Handle.make("kiran"), displayName: "Kiran", email: null },
         })
@@ -205,20 +211,24 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const client = yield* EdgeTest.client(cookie)
         const start = (yield* fake.calls).length
 
-        const { ledger, member: asha } = yield* client.events.create({ headers: {}, payload: retreat })
+        const { space: created, member: asha } = yield* client.spaces.create({ headers: {}, payload: retreat })
+        const spaceId = created.id
+        const space = { spaceId }
+        const ledger = yield* client.ledgers.open({ headers: {}, payload: space })
+        assert.strictEqual(ledger.spaceId, spaceId)
         const ledgerId = ledger.id
         const params = { ledgerId }
         const ravi = yield* client.members.add({
-          params,
+          params: space,
           headers: {},
           payload: { handle: Handle.make("ravi"), displayName: "Ravi", email: null },
         })
-        const members = yield* client.members.list({ params })
+        const members = yield* client.members.list({ params: space })
         assert.deepStrictEqual(members.map((m) => m.handle), ["asha", "ravi"])
 
         const meera = UserId.make("meera")
-        yield* client.roles.grant({ params, headers: {}, payload: { userId: meera, role: "admin" } })
-        yield* client.roles.revoke({ params: { ledgerId, userId: meera, role: "admin" }, headers: {} })
+        yield* client.roles.grant({ params: space, headers: {}, payload: { userId: meera, role: "admin" } })
+        yield* client.roles.revoke({ params: { spaceId, userId: meera, role: "admin" }, headers: {} })
 
         const form = Schema.decodeUnknownSync(EntryForm)({
           _tag: "spend",
@@ -246,20 +256,21 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         yield* client.ledgers.balances({ params })
         const { journal } = yield* client.ledgers.journal({ params })
         assert.include(journal, "Retreat 2026")
-        yield* client.ledgers.history({ params, query: { limit: 10 } })
+        yield* client.spaces.history({ params: space, query: { limit: 10 } })
 
         const invite = yield* client.invites.create({
-          params,
+          params: space,
           headers: {},
           payload: { kind: "member", memberId: ravi.id, email: null },
         })
         const claimed = yield* client.invites.claim({ headers: {}, payload: { token: invite.token } })
-        assert.deepStrictEqual(claimed, { ledgerId, memberId: ravi.id })
-        yield* client.invites.revoke({ params: { ledgerId, inviteId: invite.inviteId }, headers: {} })
+        assert.deepStrictEqual(claimed, { spaceId, memberId: ravi.id })
+        yield* client.invites.revoke({ params: { spaceId, inviteId: invite.inviteId }, headers: {} })
 
         const names = (yield* fake.calls).slice(start).map((call) => call.name)
         assert.deepStrictEqual(names, [
-          "event.create",
+          "space.create",
+          "ledger.open",
           "member.add",
           "member.list",
           "role.grant",
@@ -275,28 +286,31 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           "invite.revoke",
         ])
         const inputs = (yield* fake.calls).slice(start).map((call) => call.input)
-        assert.deepStrictEqual(inputs[6], { ledgerId, entryId: entry.id, reason: "Booked twice" })
-        assert.deepStrictEqual(inputs[7], { ledgerId, afterSeq: 1 })
+        assert.deepStrictEqual(inputs[1], { spaceId })
+        assert.deepStrictEqual(inputs[7], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[8], { ledgerId, afterSeq: 1 })
       }))
   })
 
   describe("OpenAPI (D19)", () => {
-    // Every command has one route, shaped by resource.
+    // Every command has one route, shaped by resource: people under their
+    // space, money under its ledger.
     const expected = [
-      "post /v1/events",
-      "post /v1/ledgers/{ledgerId}/members",
-      "get /v1/ledgers/{ledgerId}/members",
-      "post /v1/ledgers/{ledgerId}/roles",
-      "delete /v1/ledgers/{ledgerId}/roles/{userId}/{role}",
+      "post /v1/spaces",
+      "post /v1/spaces/{spaceId}/members",
+      "get /v1/spaces/{spaceId}/members",
+      "post /v1/spaces/{spaceId}/roles",
+      "delete /v1/spaces/{spaceId}/roles/{userId}/{role}",
+      "get /v1/spaces/{spaceId}/history",
+      "post /v1/spaces/{spaceId}/invites",
+      "post /v1/invites/claims",
+      "delete /v1/spaces/{spaceId}/invites/{inviteId}",
+      "post /v1/ledgers",
       "post /v1/ledgers/{ledgerId}/entries",
       "post /v1/ledgers/{ledgerId}/entries/{entryId}/reversal",
       "get /v1/ledgers/{ledgerId}/entries",
       "get /v1/ledgers/{ledgerId}/balances",
       "get /v1/ledgers/{ledgerId}/journal",
-      "get /v1/ledgers/{ledgerId}/history",
-      "post /v1/ledgers/{ledgerId}/invites",
-      "post /v1/invites/claims",
-      "delete /v1/ledgers/{ledgerId}/invites/{inviteId}",
     ]
 
     it.effect("lists every route, its error statuses and the session cookie", () =>

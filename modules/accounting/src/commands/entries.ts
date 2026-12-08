@@ -1,4 +1,3 @@
-import { Obj } from "@egre/authz"
 import { check, CurrentCommand, Outbox } from "@egre/commands"
 import { Members } from "@egre/db"
 import { Conflict, type LedgerId, type MemberId, NotFound, type UserId } from "@egre/domain"
@@ -11,7 +10,7 @@ import type { EntryForm } from "../forms.ts"
 import { Ledgers } from "../Ledgers.ts"
 import { buildEntry, incomeDonations, incomeSponsorship, membersOf } from "../ledger/index.ts"
 import { type Entry, type Posting, ReversalInput } from "../records.ts"
-import { type In, shapeOf } from "./shared.ts"
+import { type In, onLedger, shapeOf } from "./shared.ts"
 
 // The members with a posting on the entry: its parties (D47).
 const partiesOf = (postings: ReadonlyArray<Posting>): ReadonlyArray<MemberId> => [
@@ -77,8 +76,8 @@ export const entryRecord = defineAccountingCommand({
   ...shapeOf("entry.record"),
   doc: "Post money to an event's books from a form: a spend, a split, a charge, a payment and so on. The ledger core writes the postings (D61). Flagged as self-approved when the person posting is a party (D51).",
   errors: [InvalidEntry, Unbalanced, NotFound, PeriodClosed, Conflict],
-  ledgerOf: (input) => input.ledgerId,
-  permission: check("can_record_money", (input: In<"entry.record">) => Obj.ledger(input.ledgerId)),
+  scopeOf: onLedger,
+  permission: check("can_record_money", (input: In<"entry.record">) => AccountingObj.ledger(input.ledgerId)),
   run: Effect.fn("entry.record")(function* (input: In<"entry.record">) {
     const books = yield* Books
     const current = yield* CurrentCommand
@@ -95,7 +94,7 @@ export const entryReverse = defineAccountingCommand({
   ...shapeOf("entry.reverse"),
   doc: "Post the negation of an entry, with a reason (D3, D40). It keeps the entry's date, so the books of a past event stay in its period. Record the corrected entry with entry.record.",
   errors: [NotFound, PeriodClosed, Conflict, InvalidEntry],
-  ledgerOf: (input) => input.ledgerId,
+  scopeOf: onLedger,
   // The model's own rule for reversing (accounting.fga). An entry that does
   // not exist is Forbidden, so its existence does not leak.
   permission: check("can_reverse", (input: In<"entry.reverse">) => AccountingObj.entry(input.entryId)),
@@ -119,8 +118,8 @@ export const entryList = defineAccountingCommand({
   ...shapeOf("entry.list"),
   doc: "The entries of an event with all their postings, in number order. These are the full books, so only those who may export them may list them.",
   errors: [],
-  ledgerOf: (input) => input.ledgerId,
-  permission: check("can_export_full", (input: In<"entry.list">) => Obj.ledger(input.ledgerId)),
+  scopeOf: onLedger,
+  permission: check("can_export_full", (input: In<"entry.list">) => AccountingObj.ledger(input.ledgerId)),
   run: Effect.fn("entry.list")(function* (input: In<"entry.list">) {
     const books = yield* BooksReader
     return yield* books.list(input.ledgerId, {

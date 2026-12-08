@@ -36,27 +36,36 @@ export class InputErrors extends HttpApiMiddleware.Service<InputErrors>()("egre/
 // A retried write returns the first result (D32).
 export const idempotencyHeader = { "idempotency-key": Schema.optional(Schema.String) } as const
 
+// People are in a space: /spaces/{spaceId}/... (D74). Money is in a ledger:
+// /ledgers/{ledgerId}/... (D75).
+const onSpace = ["spaceId"] as const
 const onLedger = ["ledgerId"] as const
 const input = Catalog
 
-export class EventsGroup extends HttpApiGroup.make("events").add(
-  HttpApiEndpoint.post("create", "/events", {
+export class SpacesGroup extends HttpApiGroup.make("spaces").add(
+  HttpApiEndpoint.post("create", "/spaces", {
     headers: idempotencyHeader,
-    payload: input["event.create"].input,
-    success: input["event.create"].success,
+    payload: input["space.create"].input,
+    success: input["space.create"].success,
+    error: domainErrors,
+  }),
+  HttpApiEndpoint.get("history", "/spaces/:spaceId/history", {
+    params: input["command.history"].input.mapFields(Struct.pick(onSpace)),
+    query: input["command.history"].input.mapFields(Struct.omit(onSpace)),
+    success: input["command.history"].success,
     error: domainErrors,
   }),
 ) {}
 
 export class MembersGroup extends HttpApiGroup.make("members").add(
-  HttpApiEndpoint.post("add", "/ledgers/:ledgerId/members", {
-    params: input["member.add"].input.mapFields(Struct.pick(onLedger)),
+  HttpApiEndpoint.post("add", "/spaces/:spaceId/members", {
+    params: input["member.add"].input.mapFields(Struct.pick(onSpace)),
     headers: idempotencyHeader,
-    payload: input["member.add"].input.mapFields(Struct.omit(onLedger)),
+    payload: input["member.add"].input.mapFields(Struct.omit(onSpace)),
     success: input["member.add"].success,
     error: domainErrors,
   }),
-  HttpApiEndpoint.get("list", "/ledgers/:ledgerId/members", {
+  HttpApiEndpoint.get("list", "/spaces/:spaceId/members", {
     params: input["member.list"].input,
     success: input["member.list"].success,
     error: domainErrors,
@@ -64,14 +73,14 @@ export class MembersGroup extends HttpApiGroup.make("members").add(
 ) {}
 
 export class RolesGroup extends HttpApiGroup.make("roles").add(
-  HttpApiEndpoint.post("grant", "/ledgers/:ledgerId/roles", {
-    params: input["role.grant"].input.mapFields(Struct.pick(onLedger)),
+  HttpApiEndpoint.post("grant", "/spaces/:spaceId/roles", {
+    params: input["role.grant"].input.mapFields(Struct.pick(onSpace)),
     headers: idempotencyHeader,
-    payload: input["role.grant"].input.mapFields(Struct.omit(onLedger)),
+    payload: input["role.grant"].input.mapFields(Struct.omit(onSpace)),
     success: input["role.grant"].success,
     error: domainErrors,
   }),
-  HttpApiEndpoint.delete("revoke", "/ledgers/:ledgerId/roles/:userId/:role", {
+  HttpApiEndpoint.delete("revoke", "/spaces/:spaceId/roles/:userId/:role", {
     params: input["role.revoke"].input,
     headers: idempotencyHeader,
     success: input["role.revoke"].success,
@@ -103,6 +112,12 @@ export class EntriesGroup extends HttpApiGroup.make("entries").add(
 ) {}
 
 export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
+  HttpApiEndpoint.post("open", "/ledgers", {
+    headers: idempotencyHeader,
+    payload: input["ledger.open"].input,
+    success: input["ledger.open"].success,
+    error: domainErrors,
+  }),
   HttpApiEndpoint.get("balances", "/ledgers/:ledgerId/balances", {
     params: input["balances.get"].input,
     success: input["balances.get"].success,
@@ -113,19 +128,13 @@ export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
     success: input["ledger.export"].success,
     error: domainErrors,
   }),
-  HttpApiEndpoint.get("history", "/ledgers/:ledgerId/history", {
-    params: input["command.history"].input.mapFields(Struct.pick(onLedger)),
-    query: input["command.history"].input.mapFields(Struct.omit(onLedger)),
-    success: input["command.history"].success,
-    error: domainErrors,
-  }),
 ) {}
 
 export class InvitesGroup extends HttpApiGroup.make("invites").add(
-  HttpApiEndpoint.post("create", "/ledgers/:ledgerId/invites", {
-    params: input["invite.create"].input.mapFields(Struct.pick(onLedger)),
+  HttpApiEndpoint.post("create", "/spaces/:spaceId/invites", {
+    params: input["invite.create"].input.mapFields(Struct.pick(onSpace)),
     headers: idempotencyHeader,
-    payload: input["invite.create"].input.mapFields(Struct.omit(onLedger)),
+    payload: input["invite.create"].input.mapFields(Struct.omit(onSpace)),
     success: input["invite.create"].success,
     error: domainErrors,
   }),
@@ -135,7 +144,7 @@ export class InvitesGroup extends HttpApiGroup.make("invites").add(
     success: input["invite.claim"].success,
     error: domainErrors,
   }),
-  HttpApiEndpoint.delete("revoke", "/ledgers/:ledgerId/invites/:inviteId", {
+  HttpApiEndpoint.delete("revoke", "/spaces/:spaceId/invites/:inviteId", {
     params: input["invite.revoke"].input,
     headers: idempotencyHeader,
     success: input["invite.revoke"].success,
@@ -144,7 +153,7 @@ export class InvitesGroup extends HttpApiGroup.make("invites").add(
 ) {}
 
 export class Api extends HttpApi.make("egre")
-  .add(EventsGroup)
+  .add(SpacesGroup)
   .add(MembersGroup)
   .add(RolesGroup)
   .add(EntriesGroup)

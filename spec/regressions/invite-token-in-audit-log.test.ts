@@ -16,15 +16,15 @@ layer(commandsTestServers)("regression: invite tokens stay out of the audit trai
   it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("neither command.history nor command_log holds the plain token", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
+        const { space } = yield* createRetreat()
         const dispatcher = yield* Dispatcher
         const { token } = yield* dispatcher.run(
           inviteCreate,
-          { ledgerId: ledger.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
+          { spaceId: space.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
           asha,
         )
         // Shown once: here. Not again from the history.
-        const history = yield* dispatcher.run(commandHistory, { ledgerId: ledger.id }, asha)
+        const history = yield* dispatcher.run(commandHistory, { spaceId: space.id }, asha)
         const shownAgain = JSON.stringify(history.find((r) => r.name === "invite.create")?.result)
         yield* dispatcher.run(inviteClaim, { token }, meera)
         const claimInput = JSON.stringify((yield* commandLogRows("invite.claim"))[0]?.input)

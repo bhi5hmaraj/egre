@@ -70,7 +70,7 @@ export const append = (ledgerId: LedgerId, entry: NewEntry) =>
       const books = yield* Books
       return yield* books.append(ledgerId, entry)
     }),
-    { name: "entry.record", ledgerId },
+    { name: "entry.record", module: "accounting" },
   )
 
 // Inserts one entry and its postings with raw SQL as egre_app, bypassing

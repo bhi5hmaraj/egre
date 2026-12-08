@@ -9,17 +9,16 @@ import {
   type CommandId,
   type EffectTag,
   type Email,
-  type LedgerId,
   type Ids,
   Forbidden,
   type IdempotencyConflict,
   type InvalidInput,
   type NotFound,
+  type SpaceId,
   type Unauthenticated,
   type UserId,
 } from "@egre/domain"
 import { Context, type Effect, type Option, type Schema } from "effect"
-import type { LedgerSpaces } from "./bridge.ts"
 
 // ---------------------------------------------------------------------------
 // Services a command body may use
@@ -32,15 +31,17 @@ export class CurrentCommand extends Context.Service<CurrentCommand, {
   // The user whose permissions apply: the user, or the user an agent acts
   // for. None for a system job.
   readonly userId: UserId | null
-  // D51: the command posted money that the same person approves. The flag
-  // goes into the command log and onto the entry.
+  // D51: the person running the command approves a change that is their
+  // own, such as money they spent that they post themselves (accounting
+  // decides when). The flag goes into the command log, where reviewers look
+  // for it; the module keeps its own copy, as on an entry.
   readonly flagSelfApproved: Effect.Effect<void>
 }>()("egre/commands/CurrentCommand") {}
 
 // The audit trail, read-only. For `command.history` (D40).
 export class HistoryReader extends Context.Service<HistoryReader, Pick<
   CommandLog["Service"],
-  "get" | "listForLedger" | "rowChanges" | "rowChangesForSpace"
+  "get" | "listForSpace" | "rowChanges" | "rowChangesForSpace"
 >>()("egre/commands/HistoryReader") {}
 
 // Permission tuples to send to OpenFGA after commit (D31). A command enqueues
@@ -65,9 +66,9 @@ export class UserDirectory extends Context.Service<UserDirectory, {
 // Who holds a role, as OpenFGA has it now (D50). For the rules about roles
 // that a permission check cannot express, such as keeping an owner.
 export class RoleReader extends Context.Service<RoleReader, {
-  // The users who own the ledger's space, as core.fga defines owner: by an
-  // owner tuple on it (direct), or as an admin or owner of its org.
-  readonly owners: (ledgerId: LedgerId) => Effect.Effect<{
+  // The users who own the space, as core.fga defines owner: by an owner
+  // tuple on it (direct), or as an admin or owner of its org.
+  readonly owners: (spaceId: SpaceId) => Effect.Effect<{
     readonly direct: ReadonlyArray<UserId>
     readonly throughOrg: ReadonlyArray<UserId>
   }>
@@ -75,8 +76,8 @@ export class RoleReader extends Context.Service<RoleReader, {
 
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
 // transaction, so Spaces and Members cannot write from a read command even
-// though the services have write methods. LedgerSpaces is the S4 bridge.
-type Base = CurrentCommand | Ids | Spaces | Members | HistoryReader | LedgerSpaces
+// though the services have write methods.
+type Base = CurrentCommand | Ids | Spaces | Members | HistoryReader
 export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
@@ -106,7 +107,7 @@ export interface Check<I> {
   readonly _tag: "Check"
   readonly check: (input: I) => { readonly relation: string; readonly object: FgaObject }
 }
-// Any signed-in user, such as `invite.claim` or `event.create`. The body
+// Any signed-in user, such as `invite.claim` or `space.create`. The body
 // decides the rest.
 export interface SignedIn {
   readonly _tag: "SignedIn"
@@ -140,11 +141,18 @@ export interface Command<
   readonly success: Schema.Codec<A, AE>
   // The typed failures callers branch on. Each is a Schema.TaggedError.
   readonly errors: ReadonlyArray<Schema.Top>
-  // The ledger the command touches, for the command log (D40). Called with
-  // the result once the body has run, and with undefined before it and for a
-  // failed run, so a command that learns its ledger in the body (event.create,
-  // invite.claim) can name it from the result.
-  readonly ledgerOf: (input: I, result: A | undefined) => string | null
+  // The space the command acts in, for the command log and the roles it
+  // records (D40, D50). A core command names it in its input. A module's
+  // command names its own object, such as a ledger, and finds the object's
+  // space with the services a read may use; none when there is no such
+  // object. Called with the result once the body has run, and with
+  // undefined before it and for a failed run, so a command that learns its
+  // space in the body (space.create, invite.claim) can name it from the
+  // result.
+  readonly scopeOf: (
+    input: I,
+    result: A | undefined,
+  ) => Effect.Effect<SpaceId | null, never, Exclude<ServicesFor<"read", M>, CurrentCommand>>
   // Fields of the encoded input and result that are secrets, such as an
   // invite token (D48). dispatch writes "[redacted]" for them in the command
   // log, which is insert-only and shown by command.history (D40, D41). An
@@ -205,12 +213,12 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
 //     READ ONLY and are not logged.
 //  6. Run the body with the services its tags allow.
-//  7. Write the command log row, with the command's module, the ledger from
-//     ledgerOf(input, result) and that ledger's space (the S4 bridge),
-//     the roles the user held (D50) and the command's sensitive fields
-//     redacted, then commit. The roles are looked up before the body. When
-//     only the result names the ledger, they are looked up after the body,
-//     with the command's own queued writes counted: the roles it gave.
+//  7. Write the command log row, with the command's module, the space from
+//     scopeOf(input, result), the roles the user held there (D50) and the
+//     command's sensitive fields redacted, then commit. The roles are looked
+//     up before the body. When only the result names the space, they are
+//     looked up after the body, with the command's own queued writes
+//     counted: the roles it gave.
 //  8. Send the outbox to OpenFGA and wait for it, so the caller sees its own
 //     permission changes (D31).
 //  A failure of a write command after step 1 rolls back and writes a

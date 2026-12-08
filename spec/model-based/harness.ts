@@ -32,7 +32,8 @@ export interface Real {
 // Coverage: which commands were allowed and refused, and which errors came up
 
 const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
-  "event.create": ["Unauthenticated"],
+  "space.create": ["Unauthenticated"],
+  "ledger.open": ["Conflict"],
   "member.add": ["Conflict"],
   "member.list": [],
   "role.grant": [],
@@ -180,18 +181,21 @@ const runSequence = (servers: Context.Context<Servers>, commands: Iterable<fc.As
     }),
   )
 
-// Every run opens with two events, so that most commands have a ledger to
-// act on and some act across ledgers.
-const opening = (coverage: Coverage) =>
-  fc.tuple(modelCommands["event.create"].input, fc.nat(99)).map(
-    ([input, n]) => new CommandStep("event.create", input, { kind: "manager", n }, coverage),
-  )
+// Every run opens with two spaces, each with its books open, so that most
+// commands have a space and a ledger to act on and some act across them.
+// The nth space opened is the nth space in the model.
+const opening = (coverage: Coverage, n: number) =>
+  fc.tuple(modelCommands["space.create"].input, fc.nat(99)).map(([input, who]) => [
+    new CommandStep("space.create", input, { kind: "manager", n: who }, coverage),
+    // Its owner is its only manager.
+    new CommandStep("ledger.open", { space: { _tag: "known", n } }, { kind: "manager", n: who }, coverage),
+  ])
 
 // The property: every generated sequence agrees with the model.
 export const modelProperty = (servers: Context.Context<Servers>, coverage: Coverage, options: RunOptions) =>
   fc.asyncProperty(
-    opening(coverage),
-    opening(coverage),
+    opening(coverage, 0),
+    opening(coverage, 1),
     // Without fast-check's bias towards small values in early runs, so that
     // every run is as long and as varied as the later ones.
     fc.noBias(fc.commands([steps(coverage)], {
@@ -199,5 +203,6 @@ export const modelProperty = (servers: Context.Context<Servers>, coverage: Cover
       size: "max",
       ...(options.replayPath === undefined ? {} : { replayPath: options.replayPath }),
     })),
-    (first, second, commands) => Effect.runPromiseWith(servers)(runSequence(servers, [first, second, ...commands])),
+    (first, second, commands) =>
+      Effect.runPromiseWith(servers)(runSequence(servers, [...first, ...second, ...commands])),
   )

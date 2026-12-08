@@ -36,7 +36,8 @@ export const ledgers = {
   hampi: LedgerId.make(uuid(0x0202)),
   flat: LedgerId.make(uuid(0x0203)),
 }
-// Where each one's roles are held.
+// Each space with the ledger that keeps its books. Roles are held on the
+// space; the ledger reads them from it.
 export const scopes = {
   coorg: { space: spaces.coorg, ledger: ledgers.coorg },
   hampi: { space: spaces.hampi, ledger: ledgers.hampi },

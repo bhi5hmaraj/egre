@@ -24,10 +24,18 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
     Effect.gen(function* () {
       // Given Asha's retreat and a personal token she made for her agent.
       const asha = yield* Scenario.signUp("Asha")
-      const { ledger } = yield* asha.api.events.create({
+      const { space } = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("coorg-2026"), name: "Coorg retreat", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("coorg-2026"),
+          name: "Coorg retreat",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
+      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: space.id } })
+      const spaceId = space.id
       const ledgerId = ledger.id
       const token = yield* Scenario.personalToken(asha)
       const theAgent = new AgentActor({ agentId: token.id, onBehalfOf: asha.userId })
@@ -52,9 +60,9 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
           // When it adds Ravi, then he is a member.
           const added = yield* mcp.callTool({
             tool: tool("member.add"),
-            arguments: { ledgerId, handle: "ravi", displayName: "Ravi", email: null },
+            arguments: { spaceId, handle: "ravi", displayName: "Ravi", email: null },
           })
-          const listed = yield* mcp.callTool({ tool: tool("member.list"), arguments: { ledgerId } })
+          const listed = yield* mcp.callTool({ tool: tool("member.list"), arguments: { spaceId } })
 
           // When it asks for entry.record, which MCP does not offer, it is refused.
           const posted = yield* mcp
@@ -73,7 +81,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
       assert.strictEqual(posted, "refused")
 
       // Asha sees Ravi on the books.
-      const members = yield* asha.api.members.list({ params: { ledgerId } })
+      const members = yield* asha.api.members.list({ params: { spaceId } })
       assert.deepStrictEqual(members.map((m) => m.handle as string), ["asha", "ravi"])
 
       // When the agent's actor reaches dispatch with entry.record directly,
@@ -104,7 +112,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
 
       // and the command log shows the agent acting for Asha: the member it
       // added, and the post it was refused, with Asha's roles at the time.
-      const history = yield* asha.api.ledgers.history({ params: { ledgerId }, query: {} })
+      const history = yield* asha.api.spaces.history({ params: { spaceId }, query: {} })
       const byAgent = history
         .filter((row) => row.actor._tag === "agent")
         .map((row) => ({ name: row.name, actor: row.actor, status: row.status, error: row.error }))

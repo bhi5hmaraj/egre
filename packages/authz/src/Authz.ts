@@ -1,19 +1,10 @@
 // The Authz service: permission checks and relationship tuples, over OpenFGA
 // (D7). Every command checks its permission here (D45, invariant 5).
-import { Forbidden, type LedgerId, type MemberId, type Role, type SpaceId, type UserId } from "@egre/domain"
+import { Forbidden, type MemberId, type Role, type SpaceId, type UserId } from "@egre/domain"
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
-import {
-  ConditionalRelations,
-  type FgaType,
-  HeldRole,
-  loadModel,
-  type RelationOf,
-  type Relations,
-  sameModel,
-  SpaceRole,
-} from "./model.ts"
+import { conditionalRelationsOf, loadModel, type RelationTable, sameModel } from "./model.ts"
 import { maxTuplesPerWrite, OpenFga, type ReadFilter, type TuplesRefused } from "./OpenFga.ts"
 import {
   type FgaObject,
@@ -23,10 +14,8 @@ import {
   type ObjectOf,
   type RelationsOf,
   renderObject,
-  type RoleScope,
   type TupleKey,
   Tuples,
-  type VisibilityGrant,
 } from "./tuples.ts"
 
 // A tuple's identity in OpenFGA: one tuple per user, relation and object.
@@ -80,15 +69,17 @@ export class Authz extends Context.Service<
       options?: CheckOptions,
     ) => Effect.Effect<void, Forbidden>
 
-    // The objects of one type on which the user has the relation. For single
+    // The objects of one type on which the user has the relation. The type
+    // is one of a relation table's, the core's or a module's. For single
     // objects and short lists only: docs/authz.md explains why entry lists
     // come from the database.
-    readonly listObjects: <T extends FgaType>(
+    readonly listObjects: <Table extends RelationTable, T extends keyof Table & string>(
+      table: Table,
       user: UserId,
-      relation: RelationOf<T>,
+      relation: NoInfer<Table[T][number]>,
       type: T,
       options?: CheckOptions,
-    ) => Effect.Effect<ReadonlyArray<ObjectOf<typeof Relations, T>>>
+    ) => Effect.Effect<ReadonlyArray<ObjectOf<Table, T>>>
 
     // Idempotent: the store ends as asked however often they run. Writing a
     // tuple replaces a stored one with the same key and another condition,
@@ -102,22 +93,23 @@ export class Authz extends Context.Service<
     readonly apply: (changes: TupleChanges) => Effect.Effect<void, TuplesRefused>
     readonly read: (filter: ReadFilter) => Effect.Effect<ReadonlyArray<TupleKey>>
 
-    // Every role the user holds in a space and its ledger, for the command
-    // log (D50): owner, organizer and participant on the space, treasurer
-    // and auditor on the ledger. Held directly, through another role (an
-    // owner is also organizer, and treasurer of the ledger), or through an
-    // org role (org finance is an auditor). An auditor whose access has
-    // expired holds nothing. `appRolesOf` gives the app's three roles (D46).
-    // With contextual tuples, as if they were stored.
+    // Which of these roles the user holds in a space, in the order given,
+    // for the command log (D50). `heldRolesWith` lists them: the core's owner,
+    // organizer and participant, and the roles modules add to a space, such
+    // as accounting's treasurer and auditor. Held directly, through another
+    // role (an owner is also organizer), or through an org role. An auditor
+    // whose access has expired holds nothing. With contextual tuples, as if
+    // they were stored.
     readonly roles: (
       user: UserId,
-      scope: RoleScope,
+      space: SpaceId,
+      roles: ReadonlyArray<string>,
       options?: CheckOptions,
-    ) => Effect.Effect<ReadonlyArray<HeldRole>>
+    ) => Effect.Effect<ReadonlyArray<string>>
 
     // Typed changes, built from `Tuples`.
-    readonly grantRole: <R extends Role>(scope: RoleScope, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
-    readonly revokeRole: <R extends Role>(scope: RoleScope, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
+    readonly grantRole: <R extends Role>(space: SpaceId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
+    readonly revokeRole: <R extends Role>(space: SpaceId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
     // A member record of the space (D47), and a participant unless told not.
     readonly addMember: (
       space: SpaceId,
@@ -127,13 +119,12 @@ export class Authz extends Context.Service<
     // An invite is claimed (D48): everything that names the member now
     // applies to the user.
     readonly claimMember: (member: MemberId, user: UserId) => Effect.Effect<void>
-    readonly setVisibility: (ledger: LedgerId, grants: ReadonlyArray<VisibilityGrant>) => Effect.Effect<void>
-    readonly clearVisibility: (ledger: LedgerId, grants: ReadonlyArray<VisibilityGrant>) => Effect.Effect<void>
   }
 >()("egre/authz/Authz") {
   // The service over one store and model.
   static readonly make = Effect.fnUntraced(function* (storeId: string, modelId: string) {
     const fga = yield* OpenFga
+    const conditional = conditionalRelationsOf(yield* loadModel())
 
     const contextOf = Effect.fnUntraced(function* (options: CheckOptions | undefined) {
       const given = options?.context ?? {}
@@ -168,9 +159,10 @@ export class Authz extends Context.Service<
     })
 
     const listObjects = Effect.fn("Authz.listObjects")(function* (
+      _table: RelationTable,
       user: UserId,
       relation: string,
-      type: FgaType,
+      type: string,
       options?: CheckOptions,
     ) {
       const objects = yield* fga.listObjects(storeId, {
@@ -190,9 +182,8 @@ export class Authz extends Context.Service<
     // Does the store hold the tuple's key with another condition? Only the
     // relations that take a condition can, so only those are read.
     const storedOtherwise = Effect.fnUntraced(function* (tuple: TupleKey) {
-      const type = tuple.object.slice(0, tuple.object.indexOf(":")) as FgaType
-      const conditional: ReadonlyArray<string> = ConditionalRelations[type] ?? []
-      if (!conditional.includes(tuple.relation)) return []
+      const type = tuple.object.slice(0, tuple.object.indexOf(":"))
+      if (!(conditional.get(type) ?? []).includes(tuple.relation)) return []
       const stored = yield* fga.read(storeId, { user: tuple.user, relation: tuple.relation, object: tuple.object })
       return stored.filter((t) => conditionOf(t) !== conditionOf(tuple))
     })
@@ -231,20 +222,16 @@ export class Authz extends Context.Service<
       return yield* fga.read(storeId, filter)
     })
 
-    // A space role is checked on the space, a ledger role on the ledger.
-    const spaceRoles: ReadonlySet<HeldRole> = new Set(SpaceRole.literals)
-    const roles = Effect.fn("Authz.roles")(function* (user: UserId, scope: RoleScope, options?: CheckOptions) {
-      const { ledger } = scope
-      const all = HeldRole.literals.filter((role) => spaceRoles.has(role) || ledger !== undefined)
-      const held = yield* Effect.forEach(
-        all,
-        (role) =>
-          spaceRoles.has(role) || ledger === undefined
-            ? check(user, role, Obj.space(scope.space), options)
-            : check(user, role, Obj.ledger(ledger), options),
-        { concurrency: all.length },
-      )
-      return all.filter((_, i) => held[i])
+    const roles = Effect.fn("Authz.roles")(function* (
+      user: UserId,
+      space: SpaceId,
+      roles: ReadonlyArray<string>,
+      options?: CheckOptions,
+    ) {
+      const held = yield* Effect.forEach(roles, (role) => check(user, role, Obj.space(space), options), {
+        concurrency: Math.max(1, roles.length),
+      })
+      return roles.filter((_, i) => held[i])
     })
 
     return Authz.of({
@@ -258,16 +245,14 @@ export class Authz extends Context.Service<
       apply,
       read,
       roles,
-      grantRole: (scope, role, grantee) => write(Tuples.role(scope, role, grantee)),
-      revokeRole: (scope, role, grantee) => delete_(Tuples.role(scope, role, grantee)),
+      grantRole: (space, role, grantee) => write(Tuples.role(space, role, grantee)),
+      revokeRole: (space, role, grantee) => delete_(Tuples.role(space, role, grantee)),
       addMember: (space, member, options) =>
         write([
           ...Tuples.member(space, member),
           ...(options?.participant === false ? [] : Tuples.spaceRole(space, "participant", Grantee.member(member))),
         ]),
       claimMember: (member, user) => write(Tuples.claim(member, user)),
-      setVisibility: (ledger, grants) => write(Tuples.visibility(ledger, grants)),
-      clearVisibility: (ledger, grants) => delete_(Tuples.visibility(ledger, grants)),
     })
   })
 

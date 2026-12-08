@@ -1,6 +1,15 @@
 // D76: the catalog is the core's commands plus each module's, and composing
 // fails when two of them register the same name.
-import { composeCatalog, defineCommand, DuplicateCommand, type EgreModule, signedIn } from "@egre/commands"
+import { accountingModule } from "@egre/accounting"
+import {
+  checkModelFiles,
+  composeCatalog,
+  defineCommand,
+  DuplicateCommand,
+  type EgreModule,
+  ModelFileMissing,
+  signedIn,
+} from "@egre/commands"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 
@@ -12,7 +21,7 @@ const command = (name: string) =>
     input: Schema.Struct({}),
     success: Schema.Void,
     errors: [],
-    ledgerOf: () => null,
+    scopeOf: () => Effect.succeed(null),
     permission: signedIn,
     run: () => Effect.void,
   })
@@ -21,6 +30,8 @@ const moduleOf = (id: string, names: ReadonlyArray<string>): EgreModule => ({
   id,
   commands: names.map(command),
   migrations: new URL(`file:///modules/${id}/migrations/`),
+  authz: new URL(`file:///modules/${id}/${id}.fga`),
+  roles: [],
   layer: Layer.empty,
 })
 
@@ -47,5 +58,19 @@ describe("composeCatalog", () => {
         composeCatalog([], [moduleOf("books", ["entry.record"]), moduleOf("chores", ["entry.record"])]),
       )
       assert.deepStrictEqual(error, new DuplicateCommand({ name: "entry.record", owner: "chores" }))
+    }))
+})
+
+describe("checkModelFiles", () => {
+  it.effect("passes when fga.mod lists every module's permission model", () =>
+    Effect.gen(function* () {
+      yield* checkModelFiles([accountingModule])
+    }))
+
+  it.effect("fails for a module whose permission model fga.mod does not list (D76)", () =>
+    Effect.gen(function* () {
+      const chores = { ...moduleOf("chores", ["chore.add"]), authz: new URL("../../modules/chores/chores.fga", import.meta.url) }
+      const error = yield* Effect.flip(checkModelFiles([accountingModule, chores]))
+      assert.deepStrictEqual(error, new ModelFileMissing({ module: "chores", file: "modules/chores/chores.fga" }))
     }))
 })

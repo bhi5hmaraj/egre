@@ -4,7 +4,6 @@ import {
   type CommandId,
   CommandLogRecord,
   IdempotencyConflict,
-  type LedgerId,
   NotFound,
   RowChange,
   type SpaceId,
@@ -25,9 +24,10 @@ export class CommandLog extends Context.Service<CommandLog, {
   // The successful command of this actor that used this idempotency key, if
   // any. A key is scoped to its actor (D32).
   readonly findByIdempotencyKey: (actor: Actor, key: string) => Effect.Effect<Option.Option<CommandLogRecord>>
-  // Newest first. S4 bridge: S5 lists a space's or a scope's.
-  readonly listForLedger: (
-    ledgerId: LedgerId,
+  // The commands that ran in a space, the core's and every module's, newest
+  // first.
+  readonly listForSpace: (
+    spaceId: SpaceId,
     options?: { readonly limit?: number },
   ) => Effect.Effect<ReadonlyArray<CommandLogRecord>>
   // The row changes a command made, in order.
@@ -42,7 +42,7 @@ export class CommandLog extends Context.Service<CommandLog, {
       const sql = yield* PgClient.PgClient
 
       const columns = sql.literal(
-        "id, name, module, space_id, ledger_id, actor, roles, input, effects, status, result, error, self_approved, request_id, idempotency_key, trace_id, started_at, finished_at",
+        "id, name, module, space_id, actor, roles, input, effects, status, result, error, self_approved, request_id, idempotency_key, trace_id, started_at, finished_at",
       )
       const changeColumns = sql.literal(
         "id, table_name, row_id, space_id, op, old_row, new_row, command_id, txid, db_user, at",
@@ -60,7 +60,6 @@ export class CommandLog extends Context.Service<CommandLog, {
               name: record.name,
               module: record.module,
               spaceId: record.spaceId,
-              ledgerId: record.ledgerId,
               actor: sql.json(actor),
               roles: record.roles,
               input: sql.json(record.input),
@@ -98,12 +97,12 @@ export class CommandLog extends Context.Service<CommandLog, {
         return Option.fromNullishOr(decoded[0])
       }, Effect.orDie)
 
-      const listForLedger = Effect.fn("CommandLog.listForLedger")(function* (
-        ledgerId: LedgerId,
+      const listForSpace = Effect.fn("CommandLog.listForSpace")(function* (
+        spaceId: SpaceId,
         options?: { readonly limit?: number },
       ) {
         const rows = yield* sql`
-          SELECT ${columns} FROM command_log WHERE ledger_id = ${ledgerId}
+          SELECT ${columns} FROM command_log WHERE space_id = ${spaceId}
           ORDER BY recorded_at DESC, id DESC LIMIT ${options?.limit ?? 100}`
         return yield* decodeRecords(rows)
       }, Effect.orDie)
@@ -118,7 +117,7 @@ export class CommandLog extends Context.Service<CommandLog, {
         return yield* decodeChanges(rows)
       }, Effect.orDie)
 
-      return CommandLog.of({ record, get, findByIdempotencyKey, listForLedger, rowChanges, rowChangesForSpace })
+      return CommandLog.of({ record, get, findByIdempotencyKey, listForSpace, rowChanges, rowChangesForSpace })
     }),
   )
 }

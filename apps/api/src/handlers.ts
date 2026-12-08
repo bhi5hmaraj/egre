@@ -5,10 +5,10 @@ import { HttpApiBuilder } from "effect/http-api"
 import { Api } from "./Api.ts"
 import { runCommand } from "./runCommand.ts"
 
-const events = HttpApiBuilder.group(Api, "events", (handlers) =>
-  handlers.handle("create", ({ payload, headers }) =>
-    runCommand("event.create", payload, headers["idempotency-key"]),
-  ),
+const spaces = HttpApiBuilder.group(Api, "spaces", (handlers) =>
+  handlers
+    .handle("create", ({ payload, headers }) => runCommand("space.create", payload, headers["idempotency-key"]))
+    .handle("history", ({ params, query }) => runCommand("command.history", { ...params, ...query })),
 )
 
 const members = HttpApiBuilder.group(Api, "members", (handlers) =>
@@ -40,9 +40,9 @@ const entries = HttpApiBuilder.group(Api, "entries", (handlers) =>
 
 const ledgers = HttpApiBuilder.group(Api, "ledgers", (handlers) =>
   handlers
+    .handle("open", ({ payload, headers }) => runCommand("ledger.open", payload, headers["idempotency-key"]))
     .handle("balances", ({ params }) => runCommand("balances.get", params))
-    .handle("journal", ({ params }) => runCommand("ledger.export", params))
-    .handle("history", ({ params, query }) => runCommand("command.history", { ...params, ...query })),
+    .handle("journal", ({ params }) => runCommand("ledger.export", params)),
 )
 
 const invites = HttpApiBuilder.group(Api, "invites", (handlers) =>
@@ -54,4 +54,4 @@ const invites = HttpApiBuilder.group(Api, "invites", (handlers) =>
     .handle("revoke", ({ params, headers }) => runCommand("invite.revoke", params, headers["idempotency-key"])),
 )
 
-export const handlersLayer = Layer.mergeAll(events, members, roles, entries, ledgers, invites)
+export const handlersLayer = Layer.mergeAll(spaces, members, roles, entries, ledgers, invites)

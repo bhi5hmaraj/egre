@@ -2,22 +2,25 @@
 // commands, as plain data. The model keeps the ids the real system assigned,
 // so the two can be compared field by field.
 import type { EntryKind, EntrySeq, EntrySource, Posting } from "@egre/accounting"
-import type { Actor, CalendarDate, EntryId, InviteKind } from "@egre/domain"
+import type { Actor, CalendarDate, EntryId, InviteKind, SpaceKind } from "@egre/domain"
 
-// An event's ledger, with the space it belongs to (D74). The slug and name
-// are the space's.
-export interface Ledger {
+// An event or a group: its people, roles and invites (D74).
+export interface Space {
   readonly id: string
-  readonly spaceId: string
+  readonly kind: SpaceKind
   readonly slug: string
   readonly name: string
 }
 
-// A member belongs to a space (D74). The model also keeps the ledger of that
-// space, as the commands still take one (the S4 bridge).
+// The books of one space, once accounting is on in it (ledger.open).
+export interface Ledger {
+  readonly id: string
+  readonly spaceId: string
+}
+
+// A person's place in one space (D47, D74).
 export interface Member {
   readonly id: string
-  readonly ledgerId: string
   readonly spaceId: string
   readonly handle: string
   readonly displayName: string
@@ -47,7 +50,7 @@ export interface Entry {
 
 export interface Invite {
   readonly id: string
-  readonly ledgerId: string
+  readonly spaceId: string
   readonly kind: InviteKind
   readonly memberId: string | null
   readonly email: string | null
@@ -57,11 +60,12 @@ export interface Invite {
   readonly claimedBy: string | null
 }
 
-// The app roles (D46) given straight to a user. A participant may also hold
-// the role through a member they claimed; that is read from the members.
+// The app roles (D46) given straight to a user in a space. A participant may
+// also hold the role through a member they claimed; that is read from the
+// members.
 export type AppRole = "owner" | "admin" | "participant"
 export interface Grant {
-  readonly ledgerId: string
+  readonly spaceId: string
   readonly userId: string
   readonly role: AppRole
 }
@@ -69,7 +73,9 @@ export interface Grant {
 // One command log row, as a caller of `command.history` sees it (D38, D50, D51).
 export interface LogRow {
   readonly name: string
-  readonly ledgerId: string | null
+  // The module that owns the command; null for the core's (D76).
+  readonly module: string | null
+  readonly spaceId: string | null
   readonly actor: Actor
   readonly roles: ReadonlyArray<string>
   readonly status: "succeeded" | "failed"
@@ -87,6 +93,7 @@ export interface RowChange {
 export interface State {
   // The clock, in milliseconds: invites expire against it.
   readonly now: number
+  readonly spaces: ReadonlyArray<Space>
   readonly ledgers: ReadonlyArray<Ledger>
   readonly members: ReadonlyArray<Member>
   readonly entries: ReadonlyArray<Entry>
@@ -98,6 +105,7 @@ export interface State {
 
 export const emptyState = (now: number): State => ({
   now,
+  spaces: [],
   ledgers: [],
   members: [],
   entries: [],
@@ -109,8 +117,16 @@ export const emptyState = (now: number): State => ({
 export const userOf = (actor: Actor): string | null =>
   actor._tag === "user" ? actor.userId : actor._tag === "agent" ? actor.onBehalfOf : null
 
-export const membersIn = (s: State, ledgerId: string): ReadonlyArray<Member> =>
-  s.members.filter((m) => m.ledgerId === ledgerId)
+export const membersIn = (s: State, spaceId: string | undefined): ReadonlyArray<Member> =>
+  s.members.filter((m) => m.spaceId === spaceId)
+
+// The space whose books a ledger keeps; undefined for a ledger that does not
+// exist.
+export const spaceOf = (s: State, ledgerId: string): string | undefined =>
+  s.ledgers.find((l) => l.id === ledgerId)?.spaceId
+
+export const ledgerOf = (s: State, spaceId: string): string | undefined =>
+  s.ledgers.find((l) => l.spaceId === spaceId)?.id
 
 export const entriesIn = (s: State, ledgerId: string): ReadonlyArray<Entry> =>
   s.entries.filter((e) => e.ledgerId === ledgerId)

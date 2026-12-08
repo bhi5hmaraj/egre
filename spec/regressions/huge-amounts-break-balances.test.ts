@@ -51,7 +51,7 @@ layer(commandsTestServers)("regression: accepted entries keep the balances reada
         const { ledger, member } = yield* createRetreat()
         const other = yield* (yield* Dispatcher).dispatch(
           "member.add",
-          { ledgerId: ledger.id, handle: "ravi", displayName: "Ravi", email: null },
+          { spaceId: ledger.spaceId, handle: "ravi", displayName: "Ravi", email: null },
           asha,
         )
         const line = (m: typeof member) => ({ member: ref(m), amount: Paise.make(maxPostingPaise) })

@@ -33,11 +33,18 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an invite cannot
     Effect.gen(function* () {
       // Given Asha's retreat with a member link each for Ravi, Meera and Dev.
       const asha = yield* Scenario.signUp("Asha")
-      const { ledger } = yield* asha.api.events.create({
+      // Invites are the space's: the retreat needs no books for them.
+      const { space } = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("coorg-2026"), name: "Coorg retreat", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("coorg-2026"),
+          name: "Coorg retreat",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
-      const params = { ledgerId: ledger.id }
+      const params = { spaceId: space.id }
       const linkFor = (handle: string) =>
         Effect.gen(function* () {
           const member = yield* asha.api.members.add({

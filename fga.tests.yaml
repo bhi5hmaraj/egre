@@ -11,6 +11,7 @@ tuples:
   # participates, Ravi and Meera participate.
   - { user: org:sangha, relation: org, object: space:coorg }
   - { user: space:coorg, relation: space, object: ledger:coorg }
+  - { user: ledger:coorg, relation: ledger, object: space:coorg }
   - { user: user:asha, relation: treasurer, object: ledger:coorg }
   - { user: user:asha, relation: participant, object: space:coorg }
   - { user: user:dev, relation: organizer, object: space:coorg }
@@ -40,8 +41,11 @@ tuples:
   - { user: ledger:coorg, relation: ledger, object: bank_import:coorg-jan }
   - { user: user:asha, relation: uploader, object: bank_import:coorg-jan }
 
-  # Group: flatmates, outside any org, with the group default policy
+  # Group: flatmates, outside any org, with the group default policy. Its
+  # participants see each other.
   - { user: space:flat, relation: space, object: ledger:flat }
+  - { user: ledger:flat, relation: ledger, object: space:flat }
+  - { user: 'space:flat#participant', relation: member_viewer, object: space:flat }
   - { user: user:bob, relation: owner, object: space:flat }
   - { user: user:bob, relation: participant, object: space:flat }
   - { user: user:alice, relation: participant, object: space:flat }
@@ -64,6 +68,7 @@ tuples:
 
   # Event: Hampi Retreat, outside the org. Meera runs it; Asha only attends (D50).
   - { user: space:hampi, relation: space, object: ledger:hampi }
+  - { user: ledger:hampi, relation: ledger, object: space:hampi }
   - { user: user:meera, relation: owner, object: space:hampi }
   - { user: user:meera, relation: treasurer, object: ledger:hampi }
   - { user: user:asha, relation: participant, object: space:hampi }
@@ -247,3 +252,51 @@ tests:
       # Its roles reach no other space's ledger.
       - { user: user:dev, object: ledger:flat, assertions: { organizer: false, can_approve_expense: false } }
       - { user: user:alice, object: ledger:coorg, assertions: { participant: false, can_view_summary: false } }
+
+  # The app's admin (D46): an admin organizes the space, and keeps the books
+  # of its ledger, whenever the ledger is opened.
+  - name: an admin organizes the space and is the treasurer of its ledger
+    tuples:
+      - { user: user:nina, relation: admin, object: space:coorg }
+      - { user: user:nina, relation: admin, object: space:picnic }
+    check:
+      - user: user:nina
+        object: space:coorg
+        assertions: { admin: true, organizer: true, treasurer: true, can_manage_members: true, can_manage_roles: false, can_manage_modules: false }
+      - { user: user:nina, object: ledger:coorg, assertions: { treasurer: true, organizer: true, can_record_money: true, can_change_visibility: false } }
+      - { user: user:nina, object: space:picnic, assertions: { admin: true, organizer: true, treasurer: false } }
+      - { user: user:nina, object: ledger:flat, assertions: { treasurer: false } }
+      - { user: user:tara, object: space:coorg, assertions: { admin: true, can_manage_modules: true } }
+      - { user: user:bob, object: space:flat, assertions: { admin: true, can_manage_modules: true } }
+      - { user: user:dev, object: space:coorg, assertions: { admin: false } }
+
+  - name: a space reads its ledger's roles, and a space without a ledger has none of them
+    check:
+      - { user: user:asha, object: space:coorg, assertions: { treasurer: true, auditor: false } }
+      - { user: user:kiran, object: space:coorg, assertions: { auditor: true, treasurer: false } }
+      - { user: user:meera, object: space:hampi, assertions: { treasurer: true } }
+      - { user: user:asha, object: space:hampi, assertions: { treasurer: false } }
+      - { user: user:dev, object: space:coorg, assertions: { treasurer: false } }
+      - { user: user:bob, object: space:picnic, assertions: { treasurer: false, auditor: false } }
+      - user: user:sponsor
+        object: space:coorg
+        context: { current_time: '2027-02-10T00:00:00Z' }
+        assertions: { auditor: true }
+      - user: user:sponsor
+        object: space:coorg
+        context: { current_time: '2027-03-02T00:00:00Z' }
+        assertions: { auditor: false }
+
+  - name: an event's members and history are for its organizers and the org's finance people; a group's participants see them too
+    check:
+      - { user: user:dev, object: space:coorg, assertions: { can_view_members: true, can_view_history: true } }
+      - { user: user:tara, object: space:coorg, assertions: { can_view_members: true, can_view_history: true } }
+      - { user: user:kiran, object: space:coorg, assertions: { can_view_members: true, can_view_history: true, can_manage_members: false } }
+      - { user: user:ravi, object: space:coorg, assertions: { can_view_members: false, can_view_history: false } }
+      - { user: user:lena, object: space:coorg, assertions: { can_view_members: false } }
+      # A treasurer named on the ledger alone does not organize the space.
+      - { user: user:asha, object: space:coorg, assertions: { can_view_members: false, can_view_history: false } }
+      - { user: user:alice, object: space:flat, assertions: { can_view_members: true, can_view_history: true, can_manage_members: false } }
+      - { user: user:stranger, object: space:flat, assertions: { can_view_members: false } }
+      - { user: user:alice, object: space:picnic, assertions: { can_view_members: false } }
+      - { user: user:bob, object: space:picnic, assertions: { can_view_members: true, can_manage_modules: true } }

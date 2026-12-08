@@ -3,9 +3,11 @@
 import type { AnyCommand } from "@egre/commands"
 import type { AccountingCommandName } from "../catalog.ts"
 import { entryList, entryRecord, entryReverse } from "./entries.ts"
+import { ledgerOpen } from "./ledgers.ts"
 import { balancesGet, ledgerExport } from "./reports.ts"
 
 export const accountingRegistry = {
+  "ledger.open": ledgerOpen,
   "entry.record": entryRecord,
   "entry.reverse": entryReverse,
   "entry.list": entryList,
@@ -13,4 +15,4 @@ export const accountingRegistry = {
   "ledger.export": ledgerExport,
 } as const satisfies { readonly [N in AccountingCommandName]: AnyCommand & { readonly name: N } }
 
-export { balancesGet, entryList, entryRecord, entryReverse, ledgerExport }
+export { balancesGet, entryList, entryRecord, entryReverse, ledgerExport, ledgerOpen }

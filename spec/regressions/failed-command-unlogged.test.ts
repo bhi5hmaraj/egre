@@ -16,10 +16,10 @@ layer(commandsTestServers)("regression: every failed write is logged", (it) => {
   it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("member.add with a NUL in the display name is refused as InvalidInput, not a defect", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
+        const { space } = yield* createRetreat()
         const dispatcher = yield* Dispatcher
         const exit = yield* dispatcher
-          .run(memberAdd, { ledgerId: ledger.id, handle: Handle.make("ravi"), displayName: "Ra\u0000vi", email: null }, asha)
+          .run(memberAdd, { spaceId: space.id, handle: Handle.make("ravi"), displayName: "Ra\u0000vi", email: null }, asha)
           .pipe(Effect.exit)
         const rows = yield* commandLogRows("member.add")
         console.log("exit:", String(exit).slice(0, 300), "member.add log rows:", rows.length)

@@ -18,7 +18,7 @@ const reverse = (ledgerId: LedgerId, entryId: EntryId, reason = "Wrong amount") 
       const books = yield* Books
       return yield* books.reverse(ledgerId, entryId, reversal(reason))
     }),
-    { name: "entry.reverse", ledgerId },
+    { name: "entry.reverse", module: "accounting" },
   )
 
 // The postings of spend(100), negated.

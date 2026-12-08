@@ -1,7 +1,7 @@
-import { AccountingObj, AccountingRelations } from "@egre/accounting"
+import { AccountingObj, AccountingRelations, AccountingTuples } from "@egre/accounting"
 import {
   Authz,
-  ConditionalRelations,
+  conditionalRelationsOf,
   CoreRelations,
   ensureModel,
   FgaConfig,
@@ -17,7 +17,7 @@ import { assert, layer } from "@effect/vitest"
 import { DateTime, Effect, Layer, Option } from "effect"
 import { TestClock } from "effect/testing"
 import { Grantee, Obj, Tuples } from "@egre/authz"
-import { entries, ledgers, members, scopes, spaces, users } from "./fixtures.ts"
+import { entries, ledgers, members, spaces, users } from "./fixtures.ts"
 
 // Type-level guards: the typed API rejects what the model does not allow.
 // Never called; `pnpm typecheck` checks it.
@@ -25,17 +25,19 @@ export const rejectedByTypes = (authz: Authz["Service"]) => [
   // @ts-expect-error an entry has no can_record_money
   authz.check(users.ravi, "can_record_money", AccountingObj.entry(entries.coorgHomestay)),
   // @ts-expect-error a ledger has no can_void
-  authz.require(users.ravi, "can_void", Obj.ledger(ledgers.coorg)),
+  authz.require(users.ravi, "can_void", AccountingObj.ledger(ledgers.coorg)),
   // @ts-expect-error a ledger has no can_manage_roles: its space has
-  authz.check(users.ravi, "can_manage_roles", Obj.ledger(ledgers.coorg)),
+  authz.check(users.ravi, "can_manage_roles", AccountingObj.ledger(ledgers.coorg)),
   // @ts-expect-error owners and admins must be users, not members
-  Tuples.role(scopes.coorg, "admin", Grantee.member(members.coorgLena)),
+  Tuples.role(spaces.coorg, "admin", Grantee.member(members.coorgLena)),
   // @ts-expect-error a member id is not a ledger id
-  Obj.ledger(members.coorgLena),
+  AccountingObj.ledger(members.coorgLena),
   // @ts-expect-error a ledger id is not a space id
   Obj.space(ledgers.coorg),
+  // @ts-expect-error a space id is not a ledger id: roles are given on spaces
+  Tuples.role(ledgers.coorg, "participant", Grantee.user(users.ravi)),
   // A participant may be a member.
-  Tuples.role(scopes.coorg, "participant", Grantee.member(members.coorgLena)),
+  Tuples.role(spaces.coorg, "participant", Grantee.member(members.coorgLena)),
 ]
 
 layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (it) => {
@@ -43,7 +45,7 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
     Effect.gen(function* () {
       const a = yield* Effect.scoped(Effect.gen(function* () {
         const authz = yield* Authz
-        yield* authz.grantRole(scopes.coorg, "participant", { _tag: "user", userId: users.ravi })
+        yield* authz.grantRole(spaces.coorg, "participant", { _tag: "user", userId: users.ravi })
         assert.isTrue(yield* authz.check(users.ravi, "participant", Obj.space(spaces.coorg)))
         return authz.storeId
       }).pipe(Effect.provide(OpenFgaTest.store)))
@@ -82,7 +84,7 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
         Layer.succeed(FgaConfig, { apiUrl: fga.apiUrl, apiToken: Option.none(), storeId, modelId })
       const useIt = Effect.gen(function* () {
         const authz = yield* Authz
-        yield* authz.grantRole(scopes.coorg, "owner", Grantee.user(users.tara))
+        yield* authz.grantRole(spaces.coorg, "owner", Grantee.user(users.tara))
         assert.isTrue(yield* authz.check(users.tara, "can_close", Obj.space(spaces.coorg)))
         return authz.modelId
       })
@@ -137,18 +139,17 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
           return conditional.length === 0 ? [] : [[def.type, conditional]]
         }),
       )
-      const fromTs = Object.fromEntries(
-        Object.entries(ConditionalRelations).map(([k, v]) => [k, [...(v as ReadonlyArray<string>)].sort()]),
-      )
-      assert.deepStrictEqual(fromTs, fromModel)
+      // The app reads them from the model; only accounting's auditor has one.
+      assert.deepStrictEqual(Object.fromEntries(conditionalRelationsOf(model)), fromModel)
+      assert.deepStrictEqual(fromModel, { ledger: ["auditor"] })
     }))
 
   it.layer(Authz.layerTest, { buildPerTest: true })((it) => {
     it.effect("writes and deletes are idempotent, and large changes go in pieces", () =>
       Effect.gen(function* () {
         const authz = yield* Authz
-        // An admin is organizer on the space and treasurer on the ledger.
-        const tuples = Tuples.role(scopes.coorg, "admin", { _tag: "user", userId: users.dev })
+        // A space and its ledger link both ways (D74).
+        const tuples = AccountingTuples.ledgerInSpace(ledgers.coorg, spaces.coorg)
         yield* authz.write(tuples)
         yield* authz.write(tuples)
         assert.lengthOf([
@@ -162,20 +163,20 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
           ...(yield* authz.read({ object: `ledger:${ledgers.coorg}` })),
         ], 0)
 
-        yield* authz.write(Tuples.ledgerInSpace(ledgers.flat, spaces.flat))
+        yield* authz.write(AccountingTuples.ledgerInSpace(ledgers.flat, spaces.flat))
         const many = Array.from({ length: 250 }, (_, i) =>
-          Tuples.role(scopes.flat, "participant", { _tag: "user", userId: `p${i}` as typeof users.bob }),
+          Tuples.role(spaces.flat, "participant", { _tag: "user", userId: `p${i}` as typeof users.bob }),
         ).flat()
         yield* authz.write(many)
-        assert.lengthOf(yield* authz.read({ object: `space:${spaces.flat}` }), 250)
-        assert.isTrue(yield* authz.check(`p249` as typeof users.bob, "can_submit_expense", Obj.ledger(ledgers.flat)))
+        assert.lengthOf(yield* authz.read({ object: `space:${spaces.flat}` }), 251)
+        assert.isTrue(yield* authz.check(`p249` as typeof users.bob, "can_submit_expense", AccountingObj.ledger(ledgers.flat)))
       }))
 
     it.effect("a write replaces a stored condition, and a key both deleted and written ends written", () =>
       Effect.gen(function* () {
         const authz = yield* Authz
-        const ledger = Obj.ledger(ledgers.coorg)
-        const until = (iso: string) => Tuples.auditor(ledgers.coorg, users.sponsor, DateTime.makeUnsafe(iso))
+        const ledger = AccountingObj.ledger(ledgers.coorg)
+        const until = (iso: string) => AccountingTuples.auditor(ledgers.coorg, users.sponsor, DateTime.makeUnsafe(iso))
         yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2027-03-01T00:00:00Z")))
 
         // The same end date twice: one tuple, as written.
@@ -185,16 +186,16 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
         assert.isFalse(yield* authz.check(users.sponsor, "auditor", ledger))
 
         // The end date removed: the auditor keeps access.
-        yield* authz.write(Tuples.auditor(ledgers.coorg, users.sponsor))
-        assert.deepStrictEqual(yield* authz.read({ object: `ledger:${ledgers.coorg}` }), Tuples.auditor(ledgers.coorg, users.sponsor))
+        yield* authz.write(AccountingTuples.auditor(ledgers.coorg, users.sponsor))
+        assert.deepStrictEqual(yield* authz.read({ object: `ledger:${ledgers.coorg}` }), AccountingTuples.auditor(ledgers.coorg, users.sponsor))
         assert.isTrue(yield* authz.check(users.sponsor, "auditor", ledger))
 
         // A key in both deletes and writes ends written, at any size.
-        const dev = Tuples.ledgerRole(ledgers.coorg, "treasurer", Grantee.user(users.dev))
+        const dev = AccountingTuples.ledgerRole(ledgers.coorg, "treasurer", Grantee.user(users.dev))
         yield* authz.apply({ deletes: dev, writes: dev })
         assert.isTrue(yield* authz.check(users.dev, "treasurer", ledger))
         const many = Array.from({ length: 150 }, (_, i) =>
-          Tuples.role(scopes.flat, "participant", { _tag: "user", userId: `q${i}` as typeof users.bob })).flat()
+          Tuples.role(spaces.flat, "participant", { _tag: "user", userId: `q${i}` as typeof users.bob })).flat()
         yield* authz.apply({ deletes: [...dev, ...many], writes: [...dev, ...many] })
         assert.isTrue(yield* authz.check(users.dev, "treasurer", ledger))
         assert.lengthOf(yield* authz.read({ object: `space:${spaces.flat}` }), 150)

@@ -1,11 +1,14 @@
 // Accounting's commands: names, inputs and outputs (D70, D76). The bodies
 // are in src/commands/. The app composes this catalog with the core's.
-import { Limit, OnLedger } from "@egre/commands"
-import { EntryId, MemberId } from "@egre/domain"
+import { Limit, OnSpace } from "@egre/commands"
+import { EntryId, LedgerId, MemberId } from "@egre/domain"
 import { Schema } from "effect"
 import { EntryForm } from "./forms.ts"
-import { AccountBalance, Entry, MemberBalance } from "./records.ts"
+import { AccountBalance, Entry, Ledger, MemberBalance } from "./records.ts"
 import { EntrySeq, Paise } from "./values.ts"
+
+// The input field of a command on one ledger.
+export const OnLedger = { ledgerId: LedgerId }
 
 // A suggested transfer that clears balances (D61).
 export class Settlement extends Schema.Class<Settlement>("Settlement")({
@@ -15,6 +18,12 @@ export class Settlement extends Schema.Class<Settlement>("Settlement")({
 }) {}
 
 export const AccountingCatalog = {
+  // Turns accounting on in a space: opens the space's books (D74, D76).
+  "ledger.open": {
+    effects: ["admin"],
+    input: Schema.Struct(OnSpace),
+    success: Ledger,
+  },
   // Posts money from a form. The ledger core builds the postings (D61).
   "entry.record": {
     effects: ["post"],

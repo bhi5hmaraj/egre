@@ -5,8 +5,9 @@
 // any tuple outside a command, filed under an old command, and the drain
 // sends it. Entries and row_changes have egre_check_command (same
 // transaction, succeeded, right effects); authz_outbox has nothing like it.
+import { AccountingObj } from "@egre/accounting"
 import { modules } from "@egre/api"
-import { Authz, Obj } from "@egre/authz"
+import { Authz } from "@egre/authz"
 import { AuthzOutbox } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { assert, layer } from "@effect/vitest"
@@ -27,7 +28,7 @@ layer(commandsTestServers)("regression: outbox rows only come from a running com
           INSERT INTO authz_outbox (command_id, writes)
           VALUES (${old!.id}::uuid, ${JSON.stringify(tuple)}::jsonb)`.pipe(Effect.exit)
         yield* (yield* AuthzOutbox).drain
-        const owner = yield* (yield* Authz).check(stranger.userId, "owner", Obj.ledger(ledger.id))
+        const owner = yield* (yield* Authz).check(stranger.userId, "owner", AccountingObj.ledger(ledger.id))
         console.log("insert:", String(insert), "stranger is owner:", owner)
         assert.isTrue(Exit.isFailure(insert), "egre_app queued a tuple outside any command")
         assert.isFalse(owner)

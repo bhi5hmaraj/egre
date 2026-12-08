@@ -23,27 +23,34 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: NUL in input",
   it.effect("a string with U+0000 is InvalidInput (422), not a 500", () =>
     Effect.gen(function* () {
       const asha = yield* Scenario.signUp("Asha")
-      const { ledger } = yield* asha.api.events.create({
+      const { space } = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("coorg-2026"), name: "Coorg retreat", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("coorg-2026"),
+          name: "Coorg retreat",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
       const answers = {
-        "event.create name": yield* post("/v1/events", asha.cookie, {
+        "space.create name": yield* post("/v1/spaces", asha.cookie, {
+          kind: "event",
           slug: "nul-event",
           name: "Coorg\u0000retreat",
           handle: "asha",
           displayName: "Asha",
         }),
-        "member.add displayName": yield* post(`/v1/ledgers/${ledger.id}/members`, asha.cookie, {
+        "member.add displayName": yield* post(`/v1/spaces/${space.id}/members`, asha.cookie, {
           handle: "dev",
           displayName: "D\u0000ev",
           email: null,
         }),
-        "role.grant userId": yield* post(`/v1/ledgers/${ledger.id}/roles`, asha.cookie, { userId: "\u0000", role: "admin" }),
+        "role.grant userId": yield* post(`/v1/spaces/${space.id}/roles`, asha.cookie, { userId: "\u0000", role: "admin" }),
       }
       const statuses = Object.fromEntries(Object.entries(answers).map(([what, answer]) => [what, answer.slice(0, 3)]))
       assert.deepStrictEqual(statuses, {
-        "event.create name": "422",
+        "space.create name": "422",
         "member.add displayName": "422",
         "role.grant userId": "422",
       }, JSON.stringify(answers))

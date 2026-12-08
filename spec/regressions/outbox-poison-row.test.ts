@@ -11,8 +11,9 @@
 // and skipped. With the brand fixed no command can queue such a row, so the
 // second test queues the same tuple inside a logged command, as a row from
 // before the fix, or any other row OpenFGA refuses, would be.
+import { AccountingObj } from "@egre/accounting"
 import { modules } from "@egre/api"
-import { Authz, Obj, TupleKey } from "@egre/authz"
+import { Authz, TupleKey } from "@egre/authz"
 import { AuthzOutbox, Dispatcher } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { asCommand } from "@egre/db/testing"
@@ -29,9 +30,9 @@ layer(commandsTestServers)("regression: one refused outbox row blocks every late
     it.effect("a UserId too long for OpenFGA in bytes is refused at the boundary", () =>
       Effect.gen(function* () {
         assert.isTrue(Exit.isFailure(Schema.decodeUnknownExit(UserId)(longId)), "the brand accepts 513 bytes as user:<id>")
-        const { ledger } = yield* createRetreat()
+        const { space } = yield* createRetreat()
         const grant = yield* (yield* Dispatcher)
-          .dispatch("role.grant", { ledgerId: ledger.id, userId: longId, role: "participant" }, asha)
+          .dispatch("role.grant", { spaceId: space.id, userId: longId, role: "participant" }, asha)
           .pipe(Effect.flip)
         assert.strictEqual((grant as { _tag?: string })._tag, "InvalidInput")
         assert.strictEqual(yield* unsentOutboxRows, 0)
@@ -39,24 +40,24 @@ layer(commandsTestServers)("regression: one refused outbox row blocks every late
 
     it.effect("a row OpenFGA refuses does not stop another person's new event from working", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
+        const { space } = yield* createRetreat()
         const outbox = yield* AuthzOutbox
         // The tuple the over-long grant queued before the brand was fixed.
         yield* asCommand(
           outbox.enqueue({
-            writes: [new TupleKey({ user: `user:${longId}`, relation: "participant", object: `ledger:${ledger.id}` })],
+            writes: [new TupleKey({ user: `user:${longId}`, relation: "participant", object: `space:${space.id}` })],
           }),
-          { name: "role.grant", ledgerId: ledger.id, actor: asha, effects: ["admin"] },
+          { name: "role.grant", spaceId: space.id, actor: asha, effects: ["admin"] },
         )
 
         // Meera, who has nothing to do with Asha's event, creates her own.
         const mine = yield* createRetreat(meera, "meeras-trip")
         const authz = yield* Authz
-        const owner = yield* authz.check(meera.userId, "owner", Obj.ledger(mine.ledger.id))
+        const owner = yield* authz.check(meera.userId, "owner", AccountingObj.ledger(mine.ledger.id))
         const drain = yield* outbox.drain.pipe(Effect.exit)
         console.log("unsent rows:", yield* unsentOutboxRows, "drain:", String(drain).slice(0, 400))
         // D31: the database says Meera owns her event, so OpenFGA must too.
-        assert.isTrue(owner, "Meera's event.create tuples never reached OpenFGA")
+        assert.isTrue(owner, "Meera's space.create tuples never reached OpenFGA")
         assert.strictEqual(yield* unsentOutboxRows, 0)
         // The refused row is kept, marked failed, with OpenFGA's answer.
         const failed = yield* (yield* SqlClient.SqlClient)<{ error: { status: number } }>`

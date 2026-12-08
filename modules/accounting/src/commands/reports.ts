@@ -1,21 +1,21 @@
-import { Obj } from "@egre/authz"
 import { check } from "@egre/commands"
 import { Spaces } from "@egre/db"
 import { Conflict, type MemberId, NotFound } from "@egre/domain"
 import { Effect } from "effect"
+import { AccountingObj } from "../authz.ts"
 import { Settlement } from "../catalog.ts"
 import { BooksReader, defineAccountingCommand } from "../contract.ts"
 import { exportJournal, isMemberAccount, suggestSettlements } from "../ledger/index.ts"
 import { Ledgers } from "../Ledgers.ts"
 import type { Paise } from "../values.ts"
-import { type In, shapeOf } from "./shared.ts"
+import { type In, onLedger, shapeOf } from "./shared.ts"
 
 export const balancesGet = defineAccountingCommand({
   ...shapeOf("balances.get"),
   doc: "The balance of every account and every member in an event, and the transfers between members that would clear their balances (D61). Shows each member's position, so it needs the right to see member detail. Conflict: a balance is too large to show exactly.",
   errors: [Conflict],
-  ledgerOf: (input) => input.ledgerId,
-  permission: check("can_view_member_detail", (input: In<"balances.get">) => Obj.ledger(input.ledgerId)),
+  scopeOf: onLedger,
+  permission: check("can_view_member_detail", (input: In<"balances.get">) => AccountingObj.ledger(input.ledgerId)),
   run: Effect.fn("balances.get")(function* (input: In<"balances.get">) {
     const books = yield* BooksReader
     const accounts = yield* books.accountBalances(input.ledgerId)
@@ -34,8 +34,8 @@ export const ledgerExport = defineAccountingCommand({
   ...shapeOf("ledger.export"),
   doc: "The full books of an event as a journal that hledger and GNU Ledger read (D8).",
   errors: [NotFound],
-  ledgerOf: (input) => input.ledgerId,
-  permission: check("can_export_full", (input: In<"ledger.export">) => Obj.ledger(input.ledgerId)),
+  scopeOf: onLedger,
+  permission: check("can_export_full", (input: In<"ledger.export">) => AccountingObj.ledger(input.ledgerId)),
   run: Effect.fn("ledger.export")(function* (input: In<"ledger.export">) {
     const ledgers = yield* Ledgers
     const spaces = yield* Spaces

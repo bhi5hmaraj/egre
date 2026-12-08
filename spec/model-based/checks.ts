@@ -1,15 +1,15 @@
 // The checks after every step (docs/testing.md, "Checks after every step").
 // They read what Egre holds, as egre_app and through OpenFGA, and compare it
 // with the model, or check an invariant that holds whatever the model says.
-import { AccountingObj } from "@egre/accounting"
-import { Authz, Obj, scopeOfLedger, spaceOfLedger } from "@egre/authz"
-import type { EntryId, LedgerId, UserId } from "@egre/domain"
+import { AccountingObj, accountingRoles } from "@egre/accounting"
+import { Authz, heldRolesWith, Obj } from "@egre/authz"
+import type { EntryId, LedgerId, SpaceId, UserId } from "@egre/domain"
 import { assert } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
-import { type Call, cmp, entryView, logView, memberView, type Step } from "../model/model.ts"
-import { entryRelations, heldBy, isWrite, ledgerRelations, rolesOf } from "../model/permissions.ts"
-import { entriesIn, type State, userOf } from "../model/state.ts"
+import { type Call, cmp, entryView, ledgerView, logView, memberView, spaceView, type Step } from "../model/model.ts"
+import { entryRelations, isWrite, ledgerRelations, rolesOf, spaceRelations } from "../model/permissions.ts"
+import { entriesIn, ledgerOf, spaceOf, type State, userOf } from "../model/state.ts"
 import { people } from "./generators.ts"
 
 type Json = any
@@ -22,13 +22,15 @@ const snapshot = Effect.gen(function* () {
   const rows = yield* sql<{ readonly state: Json }>`
     SELECT json_build_object(
       'log', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'name', name, 'ledgerId', ledger_id, 'actor', actor, 'roles', roles, 'status', status,
+          'id', id, 'name', name, 'module', module, 'spaceId', space_id, 'actor', actor, 'roles', roles, 'status', status,
           'error', error ->> '_tag', 'selfApproved', self_approved) ORDER BY recorded_at, id), '[]')
         FROM command_log),
+      'spaces', (SELECT coalesce(json_agg(json_build_object(
+          'id', id, 'kind', kind, 'slug', slug, 'name', name, 'status', status) ORDER BY id), '[]')
+        FROM spaces),
       'ledgers', (SELECT coalesce(json_agg(json_build_object(
-          'id', l.id, 'spaceId', l.space_id, 'slug', s.slug, 'name', s.name, 'kind', s.kind, 'status', l.status)
-          ORDER BY l.id), '[]')
-        FROM accounting.ledgers l JOIN spaces s ON s.id = l.space_id),
+          'id', id, 'spaceId', space_id, 'currency', currency, 'status', status) ORDER BY id), '[]')
+        FROM accounting.ledgers),
       'members', (SELECT coalesce(json_agg(json_build_object(
           'id', id, 'spaceId', space_id, 'handle', handle, 'displayName', display_name, 'email', email,
           'userId', user_id) ORDER BY id), '[]')
@@ -46,9 +48,9 @@ const snapshot = Effect.gen(function* () {
         FROM (SELECT ledger_id, account, sum(amount) AS amount FROM accounting.postings
               GROUP BY ledger_id, account HAVING sum(amount) <> 0) b),
       'invites', (SELECT coalesce(json_agg(json_build_object(
-          'id', i.id, 'ledgerId', l.id, 'kind', i.kind, 'memberId', i.member_id, 'email', i.email,
-          'expiresAt', i.expires_at, 'revoked', i.revoked_at IS NOT NULL, 'claimedBy', i.claimed_by) ORDER BY i.id), '[]')
-        FROM invites i JOIN accounting.ledgers l ON l.space_id = i.space_id),
+          'id', id, 'spaceId', space_id, 'kind', kind, 'memberId', member_id, 'email', email,
+          'expiresAt', expires_at, 'revoked', revoked_at IS NOT NULL, 'claimedBy', claimed_by) ORDER BY id), '[]')
+        FROM invites),
       'lastChanges', (SELECT coalesce(json_agg(json_build_object(
           'table', table_name, 'op', op, 'rowId', row_id) ORDER BY id), '[]')
         FROM row_changes WHERE command_id = (SELECT id FROM command_log ORDER BY recorded_at DESC, id DESC LIMIT 1)),
@@ -86,7 +88,7 @@ const noneBroken = {
 }
 
 // The database agrees with the model: the command log, the last command's
-// row changes, ledgers, members, entries, balances and invites.
+// row changes, spaces, ledgers, members, entries, balances and invites.
 const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
   Effect.gen(function* () {
     const db = yield* snapshot
@@ -94,7 +96,8 @@ const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
     same(db.log.map(({ id: _, ...row }: Json) => row), s.log.map(logView), "the command log")
     if (isWrite(call.name)) same(db.lastChanges, changes, "the row changes of the command")
     const byId = <T extends { readonly id: string }>(list: ReadonlyArray<T>) => [...list].sort((a, b) => cmp(a.id, b.id))
-    same(db.ledgers, byId(s.ledgers).map((l) => ({ ...l, kind: "event", status: "open" })), "the ledgers")
+    same(db.spaces, byId(s.spaces).map(spaceView), "the spaces")
+    same(db.ledgers, byId(s.ledgers).map(ledgerView), "the ledgers")
     same(db.members, byId(s.members).map(memberView), "the members")
     same(
       db.entries,
@@ -118,34 +121,42 @@ const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
   })
 
 // OpenFGA agrees with the model's reading of the permission model: on one
-// ledger, its space and one entry, for the step's actor and one other person
-// in turn (D7, D47). Until S5 the space has the ledger's id (spaceOfLedger).
+// space, its ledger if it has one, and one entry, for the step's actor and
+// one other person in turn (D7, D47).
 const ledgerChecks = [
   "can_view_expenses",
   "can_view_member_detail",
   "can_record_money",
   "can_export_full",
 ] as const
-const spaceChecks = ["can_manage_members", "can_manage_roles"] as const
+const spaceChecks = [
+  "can_manage_members",
+  "can_manage_roles",
+  "can_manage_modules",
+  "can_view_members",
+  "can_view_history",
+] as const
 const entryChecks = ["can_view", "can_reverse"] as const
+const heldRoles = heldRolesWith(accountingRoles)
 
-const checkPermissions = (s: State, users: ReadonlyArray<UserId>, ledgerId?: string, entryId?: string) =>
+const checkPermissions = (s: State, users: ReadonlyArray<UserId>, spaceId?: string, entryId?: string) =>
   Effect.gen(function* () {
     const authz = yield* Authz
     const entry = s.entries.find((e) => e.id === entryId)
+    const ledgerId = spaceId === undefined ? undefined : ledgerOf(s, spaceId)
     const checks = users.flatMap((user) => [
-      ...(ledgerId === undefined ? [] : [
-        Effect.map(authz.roles(user, scopeOfLedger(ledgerId as LedgerId)), (held) =>
-          same(held, rolesOf(s, user, ledgerId), `the roles of ${user} in ${ledgerId}`)),
-        ...ledgerChecks.map((relation) =>
-          Effect.map(authz.check(user, relation, Obj.ledger(ledgerId as LedgerId)), (allowed) =>
-            same(allowed, ledgerRelations(heldBy(s, user, ledgerId))[relation], `${user} ${relation} on ${ledgerId}`))
-        ),
+      ...(spaceId === undefined ? [] : [
+        Effect.map(authz.roles(user, spaceId as SpaceId, heldRoles), (held) =>
+          same(held, rolesOf(s, user, spaceId), `the roles of ${user} in ${spaceId}`)),
         ...spaceChecks.map((relation) =>
-          Effect.map(authz.check(user, relation, Obj.space(spaceOfLedger(ledgerId as LedgerId))), (allowed) =>
-            same(allowed, ledgerRelations(heldBy(s, user, ledgerId))[relation], `${user} ${relation} on the space of ${ledgerId}`))
+          Effect.map(authz.check(user, relation, Obj.space(spaceId as SpaceId)), (allowed) =>
+            same(allowed, spaceRelations(s, user, spaceId)[relation], `${user} ${relation} on ${spaceId}`))
         ),
       ]),
+      ...(ledgerId === undefined ? [] : ledgerChecks.map((relation) =>
+        Effect.map(authz.check(user, relation, AccountingObj.ledger(ledgerId as LedgerId)), (allowed) =>
+          same(allowed, ledgerRelations(s, user, ledgerId)[relation], `${user} ${relation} on ${ledgerId}`))
+      )),
       ...(entry === undefined ? [] : entryChecks.map((relation) =>
         Effect.map(authz.check(user, relation, AccountingObj.entry(entry.id as EntryId)), (allowed) =>
           same(allowed, entryRelations(s, user, entry)[relation], `${user} ${relation} on entry ${entry.seq} of ${entry.ledgerId}`))
@@ -158,12 +169,15 @@ const checkPermissions = (s: State, users: ReadonlyArray<UserId>, ledgerId?: str
 export const checkStep = (index: number, call: Call, expected: Step) =>
   Effect.gen(function* () {
     const s = expected.state
-    const input = call.input as { readonly ledgerId?: string; readonly entryId?: string }
-    const ledgerId = s.ledgers.some((l) => l.id === input.ledgerId) ? input.ledgerId : s.ledgers.at(-1)?.id
+    const input = call.input as { readonly spaceId?: string; readonly ledgerId?: string; readonly entryId?: string }
+    // The space the input names, or its ledger's; else the newest space.
+    const named = input.spaceId ?? (input.ledgerId === undefined ? undefined : spaceOf(s, input.ledgerId))
+    const spaceId = s.spaces.some((x) => x.id === named) ? named : s.spaces.at(-1)?.id
+    const ledgerId = spaceId === undefined ? undefined : ledgerOf(s, spaceId)
     const entryId = input.entryId ?? (ledgerId === undefined ? undefined : entriesIn(s, ledgerId).at(-1)?.id)
     const actor = userOf(call.actor)
     const other = people[index % people.length]!
     const users = actor === null || actor === other ? [other] : [actor as UserId, other]
     yield* checkDatabase(s, call, expected.changes)
-    yield* checkPermissions(s, users, ledgerId, entryId)
+    yield* checkPermissions(s, users, spaceId, entryId)
   }).pipe(Effect.orDie)

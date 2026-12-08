@@ -10,12 +10,18 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: admin invite e
   it.effect("an admin invite for meera@example.com is refused to ravi@example.com", () =>
     Effect.gen(function* () {
       const asha = yield* Scenario.signUp("Asha")
-      const { ledger } = yield* asha.api.events.create({
+      const { space } = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("coorg-2026"), name: "Coorg retreat", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("coorg-2026"),
+          name: "Coorg retreat",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
       const invite = yield* asha.api.invites.create({
-        params: { ledgerId: ledger.id },
+        params: { spaceId: space.id },
         headers: {},
         payload: { kind: "admin", memberId: null, email: Email.make("meera@example.com") },
       })
@@ -35,6 +41,6 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: admin invite e
       // app reads her address from Better Auth.
       const meera = yield* Scenario.signUp("Meera")
       const claimed = yield* meera.api.invites.claim({ headers: {}, payload: { token: invite.token } })
-      assert.strictEqual(claimed.ledgerId, ledger.id)
+      assert.strictEqual(claimed.spaceId, space.id)
     }))
 })

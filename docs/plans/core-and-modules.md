@@ -99,25 +99,19 @@
 
 ## S5. Catalog composition and the core commands on spaces
 
-- [ ] Depends on: S3 and S4.
-- [ ] Files: `packages/commands/src/*`, `modules/accounting/src/commands/*`, `spec/commands/*`.
-- [ ] Change:
-  - `space.create` replaces `event.create` and turns on the space's default modules. Accounting creates the space's ledger when it is turned on.
-  - `member.*`, `invite.*` and `role.*` take `spaceId`. A command of a module that is off in the space fails with `Forbidden`.
-  - `ledgerOf` becomes `scopeOf` (space or ledger) for the command log.
-  - Delete the S4 bridge, listed below.
-- [ ] The S4 bridge. S4 moved members and invites to spaces but kept the commands' inputs and outputs. These pieces hold the two together, and S5 deletes each one:
-  - `packages/commands/src/bridge.ts`: the `LedgerSpaces` service and the `EventLedger` record, and their export from `index.ts`.
-  - `LedgerSpaces` in `Base` (`contract.ts`) and in `BodyServices`, and `spaceOfLedger` (`dispatch.ts`). The command log's `space_id` then comes from `scopeOf`.
-  - `ledgerSpacesLayer` in `modules/accounting/src/Ledgers.ts`, and `LedgerSpaces` in `accountingModule`'s layer and type.
-  - The `spaceOf`, `ledgerOf` and `open` calls in `event.create`, `member.add`, `member.list`, `invite.create`, `invite.claim` and `invite.revoke`.
-  - `command_log.ledger_id`, `CommandLogRecord.ledgerId` and `CommandLog.listForLedger`, once `scopeOf` names the scope.
-  - The `LedgerSpaces` lookup in the read-only test of `spec/commands/dispatch.test.ts`.
-  - For S6 and S7: `spaceId` beside `ledgerId` in the fake dispatcher's state, `Member.ledgerId` in the model, and the join from invites to `accounting.ledgers` in `spec/model-based/checks.ts`.
-- [ ] Result: the commands work as before. The catalog is the core's commands plus accounting's.
-- [ ] Verify:
+- [x] Depends on: S3 and S4.
+- [x] Files: `packages/commands/src/*`, `modules/accounting/src/commands/*`, `spec/commands/*`.
+- [x] Change:
+  - `space.create` replaces `event.create` and makes only the space. Accounting is turned on by its own command, `ledger.open`, which only an owner may run (`can_manage_modules`). Default modules and a list of modules per space are left for later (TD28).
+  - `member.*`, `invite.*` and `role.*` take `spaceId`. A money command in a space with no ledger fails with `Forbidden`.
+  - `ledgerOf` became `scopeOf`: the space a command acts in, read from its input (a money command looks up its ledger's space) or from its result.
+  - The app's admin is a relation on the space. A ledger's treasurers are its space's admins, so the core never writes a ledger tuple.
+  - The S4 bridge is deleted: the bridge service and record in `@egre/commands`, its layer in accounting, the command log's ledger column, and the ledger lookups in the commands, the tests, the fake dispatcher and the model.
+  - Accounting owns its permission helpers (`AccountingObj`, `AccountingTuples`, the visibility policy and the ledger roles). `EgreModule` has `authz` and `roles`, and composing checks that `fga.mod` lists every module's file. `CoreServices` gives modules `Spaces` and `Members`.
+- [x] Result: the commands work as before. The catalog is the core's commands plus accounting's.
+- [x] Verify:
   - `pnpm vitest run spec/commands` passes, and so does the catalog structural test.
-  - A new test: a second module with a clashing name fails to compose.
+  - A second module with a clashing name fails to compose, and so does one whose `.fga` file is not in `fga.mod`.
 
 ## S6. The edge from the composed catalog
 

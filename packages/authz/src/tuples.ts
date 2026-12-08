@@ -5,14 +5,14 @@
 // and the outbox (D31) can store them as they are, since `TupleKey` is a
 // schema. A module builds the tuples of its own types the same way, with
 // `tuple` and `Grantee` (D76).
-import { type LedgerId, type MemberId, type OrgId, type Role, SpaceId, type UserId } from "@egre/domain"
-import { DateTime, Schema } from "effect"
-import type { HeldRole, LedgerRole, OrgRole, RelationTable, Relations, SpaceRole } from "./model.ts"
+import type { MemberId, OrgId, Role, SpaceId, SpaceKind, UserId } from "@egre/domain"
+import { Schema } from "effect"
+import type { OrgRole, RelationTable, Relations, SpaceRole } from "./model.ts"
 
 // The relations an object has, carried in its type only. No value has it.
 declare const relations: unique symbol
 
-// An object in the model, such as ledger:<id>, typed with the relations its
+// An object in the model, such as space:<id>, typed with the relations its
 // type has, so that a check or a tuple can only name one of them.
 export interface FgaObject<T extends string = string, R extends string = string> {
   readonly type: T
@@ -33,7 +33,6 @@ export const Obj = {
   org: (id: OrgId): CoreObject<"org"> => ({ type: "org", id }),
   space: (id: SpaceId): CoreObject<"space"> => ({ type: "space", id }),
   member: (id: MemberId): CoreObject<"member"> => ({ type: "member", id }),
-  ledger: (id: LedgerId): CoreObject<"ledger"> => ({ type: "ledger", id }),
 } as const
 
 export const renderObject = (o: FgaObject): string => `${o.type}:${o.id}`
@@ -77,66 +76,10 @@ export const tuple = <O extends FgaObject>(
       : { user, relation, object: renderObject(object), condition },
   )
 
-// Where roles are held: a space, and its ledger when it keeps books (D74).
-export interface RoleScope {
-  readonly space: SpaceId
-  readonly ledger?: LedgerId | undefined
-}
-
-// The bridge (docs/tech-debt.md TD1) until S5 of docs/plans/core-and-modules.md. The database has no
-// spaces yet: a ledger stands for its event, and the event's space has the
-// ledger's id. event.create links the two, and the core commands, which
-// still take a ledger id, find the space here. S5 deletes both functions,
-// when spaces get their own rows and the commands take a space id.
-export const spaceOfLedger = (ledger: LedgerId): SpaceId => SpaceId.make(ledger)
-export const scopeOfLedger = (ledger: LedgerId): RoleScope => ({ space: spaceOfLedger(ledger), ledger })
-
-// What each app role (D46) is in the model: a role on the space, and for an
-// admin also treasurer on the ledger, when there is one.
-const relationsOfRole = (role: Role): { readonly space: SpaceRole; readonly ledger?: LedgerRole } => {
-  switch (role) {
-    case "owner":
-      return { space: "owner" }
-    case "admin":
-      return { space: "organizer", ledger: "treasurer" }
-    case "participant":
-      return { space: "participant" }
-  }
-}
-
-// The app roles (D46) that a set of held roles amounts to: what a screen
-// shows. An owner is not listed as admin as well.
-export const appRolesOf = (held: ReadonlyArray<HeldRole>): ReadonlyArray<Role> => [
-  ...(held.includes("owner")
-    ? ["owner" as const]
-    : held.includes("organizer") && held.includes("treasurer")
-    ? ["admin" as const]
-    : []),
-  ...(held.includes("participant") ? ["participant" as const] : []),
-]
-
 // Owners and admins must be people with accounts: the model only allows
 // participant to name a member.
-export type GranteeFor<R extends Role | HeldRole> = R extends "participant" ? Grantee
+export type GranteeFor<R extends SpaceRole> = R extends "participant" ? Grantee
   : Grantee & { readonly _tag: "user" }
-
-// Visibility switches the owner turns on by writing a tuple (docs/authz.md).
-export const VisibilityGrant = Schema.Literals([
-  // Totals only, without the expense lines (D16, D6).
-  "participants_see_summary",
-  "participants_see_expenses",
-  "participants_see_member_detail",
-  "organizers_see_member_detail",
-  "public_summary",
-])
-export type VisibilityGrant = typeof VisibilityGrant.Type
-
-export const VisibilityPolicy = {
-  // Participants see expenses but not member detail (D16, D6).
-  event: ["participants_see_expenses"],
-  // Members of a group see each other's detail (D15).
-  group: ["participants_see_expenses", "participants_see_member_detail"],
-} as const satisfies Record<string, ReadonlyArray<VisibilityGrant>>
 
 // One role on a space.
 const spaceRole = <R extends SpaceRole>(space: SpaceId, role: R, grantee: GranteeFor<R>): ReadonlyArray<TupleKey> => [
@@ -155,17 +98,16 @@ export const Tuples = {
 
   // An app role (D46). Owner and admin need a user; participant may name a
   // member who has not signed up yet.
-  role: <R extends Role>(scope: RoleScope, role: R, grantee: GranteeFor<R>): ReadonlyArray<TupleKey> => {
-    const relations = relationsOfRole(role)
-    return [
-      ...spaceRole(scope.space, relations.space, grantee),
-      ...(relations.ledger === undefined || scope.ledger === undefined
-        ? []
-        : [tuple(Grantee.render(grantee), relations.ledger, Obj.ledger(scope.ledger))]),
-    ]
-  },
+  role: <R extends Role>(space: SpaceId, role: R, grantee: GranteeFor<R>): ReadonlyArray<TupleKey> =>
+    spaceRole(space, role, grantee),
 
+  // Any role on a space, such as organizer alone.
   spaceRole,
+
+  // Who sees a new space's members (core.fga, member_viewer): in a group,
+  // its participants; in an event, only its organizers, who always do.
+  memberVisibility: (space: SpaceId, kind: SpaceKind): ReadonlyArray<TupleKey> =>
+    kind === "group" ? [tuple(`space:${space}#participant`, "member_viewer", Obj.space(space))] : [],
 
   // A member record belongs to its space (D47).
   member: (space: SpaceId, member: MemberId): ReadonlyArray<TupleKey> => [
@@ -177,44 +119,4 @@ export const Tuples = {
   claim: (member: MemberId, user: UserId): ReadonlyArray<TupleKey> => [
     tuple(`user:${user}`, "user", Obj.member(member)),
   ],
-
-  // The ledger keeps the books of its space, and reads the space's roles.
-  ledgerInSpace: (ledger: LedgerId, space: SpaceId): ReadonlyArray<TupleKey> => [
-    tuple(`space:${space}`, "space", Obj.ledger(ledger)),
-  ],
-
-  // One role given on the ledger itself. Auditors with an end date use
-  // `auditor`.
-  ledgerRole: <R extends LedgerRole>(ledger: LedgerId, role: R, grantee: GranteeFor<R>): ReadonlyArray<TupleKey> => [
-    tuple(Grantee.render(grantee), role, Obj.ledger(ledger)),
-  ],
-
-  // An auditor whose access ends at `expiresAt`, if given.
-  auditor: (ledger: LedgerId, user: UserId, expiresAt?: DateTime.DateTime): ReadonlyArray<TupleKey> => [
-    tuple(
-      `user:${user}`,
-      "auditor",
-      Obj.ledger(ledger),
-      expiresAt === undefined
-        ? undefined
-        : new TupleCondition({ name: "before_expiry", context: { expires_at: DateTime.formatIso(expiresAt) } }),
-    ),
-  ],
-
-  visibility: (ledger: LedgerId, grants: ReadonlyArray<VisibilityGrant>): ReadonlyArray<TupleKey> =>
-    [...new Set(grants)].map((grant) => {
-      const object = Obj.ledger(ledger)
-      switch (grant) {
-        case "participants_see_summary":
-          return tuple(`ledger:${ledger}#participant`, "summary_viewer", object)
-        case "participants_see_expenses":
-          return tuple(`ledger:${ledger}#participant`, "expense_viewer", object)
-        case "participants_see_member_detail":
-          return tuple(`ledger:${ledger}#participant`, "member_detail_viewer", object)
-        case "organizers_see_member_detail":
-          return tuple(`ledger:${ledger}#organizer`, "member_detail_viewer", object)
-        case "public_summary":
-          return tuple("user:*", "summary_viewer", object)
-      }
-    }),
 } as const

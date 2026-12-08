@@ -26,82 +26,42 @@ export const CoreRelations = {
     "org",
     // Roles
     "owner",
+    "admin",
     "organizer",
     "participant",
+    "member_viewer",
     // Actions
     "can_manage_members",
     "can_manage_roles",
+    "can_manage_modules",
     "can_close",
+    "can_view_members",
+    "can_view_history",
   ],
   member: ["space", "user"],
 } as const satisfies RelationTable
 
-// The ledger of modules/accounting/accounting.fga. The core commands still
-// name ledgers until S5 of docs/plans/core-and-modules.md moves them onto
-// spaces; then this list moves to modules/accounting with them. The
-// accounting module lists it with the rest of its file.
-export const LedgerRelations = {
-  ledger: [
-    "space",
-    // Roles
-    "owner",
-    "organizer",
-    "participant",
-    "treasurer",
-    "auditor",
-    // Visibility
-    "summary_viewer",
-    "expense_viewer",
-    "member_detail_viewer",
-    // Actions
-    "can_view_summary",
-    "can_view_expenses",
-    "can_view_member_detail",
-    "can_submit_expense",
-    "can_approve_expense",
-    "can_record_money",
-    "can_change_visibility",
-    "can_issue_receipt",
-    "can_import_statement",
-    "can_export_full",
-  ],
-} as const satisfies RelationTable
-
-// Every type the core's TypeScript knows.
-export const Relations = { ...CoreRelations, ...LedgerRelations } as const satisfies RelationTable
-
-// The conditions the model defines, with their parameters.
-export const Conditions = {
-  before_expiry: ["current_time", "expires_at"],
-} as const satisfies Record<string, ReadonlyArray<string>>
+// Every type the core's TypeScript knows. A module lists its own types, and
+// the relations it adds to the core's, in a table of its own.
+export const Relations = CoreRelations
 
 export type FgaType = keyof typeof Relations
 export type RelationOf<T extends FgaType> = (typeof Relations)[T][number]
 
-// The relations whose tuples may carry a condition, by object type. Such a
-// tuple may be stored with another condition than the one being written,
-// and OpenFGA keeps one tuple per user, relation and object, so a write reads
-// it first (`Authz.apply`). spec/authz/harness.test.ts checks this list
-// against the model.
-export const ConditionalRelations: { readonly [T in FgaType]?: ReadonlyArray<RelationOf<T>> } = {
-  ledger: ["auditor"],
-}
-
-// The roles on a space (core.fga).
-export const SpaceRole = Schema.Literals(["owner", "organizer", "participant"])
+// The relations a role tuple names on a space (core.fga). An app role (D46,
+// `Role` in the domain) is one of them; organizer may also be given alone.
+export const SpaceRole = Schema.Literals(["owner", "admin", "organizer", "participant"])
 export type SpaceRole = typeof SpaceRole.Type
 
-// The roles given on a ledger itself (accounting.fga). It reads the others
-// from its space.
-export const LedgerRole = Schema.Literals(["treasurer", "auditor"])
-export type LedgerRole = typeof LedgerRole.Type
-
-// Every role a person can hold in a space and its ledger, in the order
-// `Authz.roles` lists them for the command log (D50). The app shows fewer
-// (`Role` in the domain, D46): owner, admin (organizer and treasurer) and
-// participant.
-export const HeldRole = Schema.Literals(["owner", "organizer", "treasurer", "auditor", "participant"])
-export type HeldRole = typeof HeldRole.Type
+// The roles the command log lists for a space (D50), in this order: the
+// core's owner and organizer, then the roles that modules add to a space
+// (accounting's treasurer and auditor), then participant.
+export const heldRolesWith = (moduleRoles: ReadonlyArray<string>): ReadonlyArray<string> => [
+  "owner",
+  "organizer",
+  ...moduleRoles,
+  "participant",
+]
 
 export const OrgRole = Schema.Literals(["owner", "admin", "finance", "member"])
 export type OrgRole = typeof OrgRole.Type
@@ -204,6 +164,25 @@ export const sameModel = (a: unknown, b: unknown): Effect.Effect<boolean> =>
         transformer.transformJSONToDSL(sortKeys(b) as ModelJson),
     catch: (cause) => new ModelInvalid({ cause }),
   }).pipe(Effect.orElseSucceed(() => false))
+
+// The relations whose tuples may carry a condition, by object type, as the
+// model defines them: in any file, such as accounting's auditor. Such a
+// tuple may be stored with another condition than the one being written, and
+// OpenFGA keeps one tuple per user, relation and object, so a write reads it
+// first (`Authz.apply`).
+export const conditionalRelationsOf = (model: AuthorizationModel): ReadonlyMap<string, ReadonlyArray<string>> => {
+  type Metadata = { relations?: Record<string, { directly_related_user_types?: Array<{ condition?: string }> }> }
+  return new Map(
+    model.type_definitions.flatMap((t) => {
+      const def = t as { type: string; metadata?: Metadata | null }
+      const conditional = Object.entries(def.metadata?.relations ?? {})
+        .filter(([, r]) => (r.directly_related_user_types ?? []).some((u) => (u.condition ?? "") !== ""))
+        .map(([name]) => name)
+        .sort()
+      return conditional.length === 0 ? [] : [[def.type, conditional] as const]
+    }),
+  )
+}
 
 export class ModelInvalid extends Schema.TaggedError<ModelInvalid>()("ModelInvalid", {
   cause: Schema.Defect(),

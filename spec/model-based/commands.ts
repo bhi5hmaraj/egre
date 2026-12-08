@@ -6,7 +6,7 @@ import type { CommandName } from "@egre/api"
 import { Email, EntryId, Handle, InviteId, Slug, UserActor } from "@egre/domain"
 import fc from "fast-check"
 import { type Call, emailOf } from "../model/model.ts"
-import type { Invite, State } from "../model/state.ts"
+import { type Invite, spaceOf, type State } from "../model/state.ts"
 import {
   type ActorPick,
   type Existing,
@@ -20,6 +20,9 @@ import {
   resolveForm,
   resolveLedger,
   resolveMember,
+  resolveSpace,
+  type SpacePick,
+  spacePick,
 } from "./generators.ts"
 
 export interface ModelCommand<N extends CommandName, A> {
@@ -32,22 +35,40 @@ export interface ModelCommand<N extends CommandName, A> {
   readonly resolve: (s: State, input: A, actor: ActorPick) => Call<N>
 }
 
+const hasSpace = (s: State) => s.spaces.length > 0
 const hasLedger = (s: State) => s.ledgers.length > 0
 const noId = "00000000-0000-0000-0000-000000000000"
 
 const pickKnown = <T>(list: ReadonlyArray<T>, pick: Existing): T | undefined =>
   pick._tag === "known" && list.length > 0 ? list[pick.n % list.length] : undefined
 
-// A call on one ledger, with an actor chosen for that ledger.
-const onLedger = <N extends CommandName, I extends { readonly ledgerId: string }>(
+// A call in one space, with an actor chosen for that space.
+const onSpace = <N extends CommandName>(
+  name: N,
+  s: State,
+  pick: SpacePick,
+  actor: ActorPick,
+  rest: (spaceId: string) => object,
+): Call<N> => {
+  const spaceId = resolveSpace(s, pick)
+  return { name, input: { spaceId, ...rest(spaceId) } as never, actor: resolveActor(s, actor, spaceId) }
+}
+
+// A call on one ledger, with an actor chosen for the ledger's space, where
+// the roles are.
+const onLedger = <N extends CommandName>(
   name: N,
   s: State,
   pick: LedgerPick,
   actor: ActorPick,
-  rest: (ledgerId: string) => Omit<I, "ledgerId">,
+  rest: (ledgerId: string) => object,
 ): Call<N> => {
   const ledgerId = resolveLedger(s, pick)
-  return { name, input: { ledgerId, ...rest(ledgerId) } as never, actor: resolveActor(s, actor, ledgerId) }
+  return {
+    name,
+    input: { ledgerId, ...rest(ledgerId) } as never,
+    actor: resolveActor(s, actor, spaceOf(s, ledgerId) ?? null),
+  }
 }
 
 // A value 1 time in 4, else null.
@@ -79,17 +100,19 @@ const pickInvite = (s: State, pick: InvitePick) => {
 const make = <N extends CommandName, A>(command: ModelCommand<N, A>) => command
 
 export const modelCommands = {
-  "event.create": make({
+  "space.create": make({
     weight: 3,
     input: fc.record({
+      kind: fc.constantFrom("event" as const, "event" as const, "group" as const),
       slug: fc.constantFrom("coorg", "hampi"),
       name: fc.constantFrom("Coorg retreat", "Hampi trip"),
       handle: fc.constantFrom(...handles),
     }),
-    ready: (s) => s.ledgers.length < 4,
+    ready: (s) => s.spaces.length < 4,
     resolve: (s, input, actor) => ({
-      name: "event.create",
+      name: "space.create",
       input: {
+        kind: input.kind,
         slug: Slug.make(input.slug),
         name: input.name,
         handle: Handle.make(input.handle),
@@ -99,12 +122,19 @@ export const modelCommands = {
     }),
   }),
 
+  "ledger.open": make({
+    weight: 2,
+    input: fc.record({ space: spacePick }),
+    ready: hasSpace,
+    resolve: (s, input, actor) => onSpace("ledger.open", s, input.space, actor, () => ({})),
+  }),
+
   "member.add": make({
     weight: 4,
-    input: fc.record({ ledger: ledgerPick, handle: fc.constantFrom(...handles), email: fc.boolean() }),
-    ready: hasLedger,
+    input: fc.record({ space: spacePick, handle: fc.constantFrom(...handles), email: fc.boolean() }),
+    ready: hasSpace,
     resolve: (s, input, actor) =>
-      onLedger("member.add", s, input.ledger, actor, () => ({
+      onSpace("member.add", s, input.space, actor, () => ({
         handle: Handle.make(input.handle),
         displayName: input.handle,
         email: input.email ? Email.make(`${input.handle}@example.com`) : null,
@@ -113,33 +143,33 @@ export const modelCommands = {
 
   "member.list": make({
     weight: 2,
-    input: fc.record({ ledger: ledgerPick }),
-    ready: hasLedger,
-    resolve: (s, input, actor) => onLedger("member.list", s, input.ledger, actor, () => ({})),
+    input: fc.record({ space: spacePick }),
+    ready: hasSpace,
+    resolve: (s, input, actor) => onSpace("member.list", s, input.space, actor, () => ({})),
   }),
 
   "role.grant": make({
     weight: 3,
     input: fc.record({
-      ledger: ledgerPick,
+      space: spacePick,
       user: fc.constantFrom(...people),
       role: fc.constantFrom("owner" as const, "admin" as const, "participant" as const),
     }),
-    ready: hasLedger,
+    ready: hasSpace,
     resolve: (s, input, actor) =>
-      onLedger("role.grant", s, input.ledger, actor, () => ({ userId: input.user, role: input.role })),
+      onSpace("role.grant", s, input.space, actor, () => ({ userId: input.user, role: input.role })),
   }),
 
   "role.revoke": make({
     weight: 2,
     input: fc.record({
-      ledger: ledgerPick,
+      space: spacePick,
       user: fc.constantFrom(...people),
       role: fc.constantFrom("owner" as const, "admin" as const, "participant" as const),
     }),
-    ready: hasLedger,
+    ready: hasSpace,
     resolve: (s, input, actor) =>
-      onLedger("role.revoke", s, input.ledger, actor, () => ({ userId: input.user, role: input.role })),
+      onSpace("role.revoke", s, input.space, actor, () => ({ userId: input.user, role: input.role })),
   }),
 
   "entry.record": make({
@@ -147,7 +177,9 @@ export const modelCommands = {
     input: fc.record({ ledger: ledgerPick, form: formPick }),
     ready: hasLedger,
     resolve: (s, input, actor) =>
-      onLedger("entry.record", s, input.ledger, actor, (ledgerId) => ({ form: resolveForm(s, ledgerId, input.form) })),
+      onLedger("entry.record", s, input.ledger, actor, (ledgerId) => ({
+        form: resolveForm(s, spaceOf(s, ledgerId), input.form),
+      })),
   }),
 
   "entry.reverse": make({
@@ -178,8 +210,9 @@ export const modelCommands = {
           entryId: entry?.id ?? EntryId.make(input.entry._tag === "unknown" ? input.entry.id : noId),
           reason: input.reason,
         },
-        // The actor is chosen for the entry's ledger, where the permission is.
-        actor: resolveActor(s, actor, entry?.ledgerId ?? ledgerId),
+        // The actor is chosen for the space of the entry's ledger, where the
+        // permission is.
+        actor: resolveActor(s, actor, spaceOf(s, entry?.ledgerId ?? ledgerId) ?? null),
       }
     },
   }),
@@ -216,10 +249,10 @@ export const modelCommands = {
   "invite.create": make({
     weight: 5,
     input: fc.record({
-      ledger: ledgerPick,
+      space: spacePick,
       // Open links are refused (D49); a few runs still ask for one.
       kind: fc.constantFrom("member" as const, "member" as const, "admin" as const, "admin" as const, "open" as const),
-      // Mostly a member of this ledger, sometimes of another; null 1 time in 6.
+      // Mostly a member of this space, sometimes of another; null 1 time in 6.
       member: fc.option(
         fc.record({
           from: fc.constantFrom("here", "here", "here", "here", "elsewhere"),
@@ -242,14 +275,14 @@ export const modelCommands = {
         { freq: 6 },
       ),
     }),
-    ready: hasLedger,
+    ready: hasSpace,
     resolve: (s, input, actor) =>
-      onLedger("invite.create", s, input.ledger, actor, (ledgerId) => ({
+      onSpace("invite.create", s, input.space, actor, (spaceId) => ({
         kind: input.kind,
         // Only a member link names a member, unless the pick says otherwise.
         memberId: input.member === null || (input.kind !== "member" && input.member.from === "here")
           ? null
-          : resolveMember(s, ledgerId, input.member).id,
+          : resolveMember(s, spaceId, input.member).id,
         email: input.email === null ? null : Email.make(input.email),
       })),
   }),
@@ -274,30 +307,30 @@ export const modelCommands = {
 
   "invite.revoke": make({
     weight: 4,
-    input: fc.record({ invite: inviteOrUsed, elsewhere: sometimes(ledgerPick) }),
+    input: fc.record({ invite: inviteOrUsed, elsewhere: sometimes(spacePick) }),
     ready: (s) => s.invites.length > 0,
     resolve: (s, input, actor) => {
       const invite = pickInvite(s, input.invite)
-      const ledgerId = input.elsewhere === null && invite !== undefined
-        ? invite.ledgerId
-        : resolveLedger(s, input.elsewhere ?? { _tag: "known", n: 0 })
+      const spaceId = input.elsewhere === null && invite !== undefined
+        ? invite.spaceId
+        : resolveSpace(s, input.elsewhere ?? { _tag: "known", n: 0 })
       return {
         name: "invite.revoke",
         input: {
-          ledgerId: ledgerId as never,
+          spaceId: spaceId as never,
           inviteId: InviteId.make(invite?.id ?? (input.invite._tag === "unknown" ? input.invite.id : noId)),
         },
-        actor: resolveActor(s, actor, ledgerId),
+        actor: resolveActor(s, actor, spaceId),
       }
     },
   }),
 
   "command.history": make({
     weight: 2,
-    input: fc.record({ ledger: ledgerPick, limit: fc.option(fc.integer({ min: 1, max: 5 }), { nil: undefined }) }),
-    ready: hasLedger,
+    input: fc.record({ space: spacePick, limit: fc.option(fc.integer({ min: 1, max: 5 }), { nil: undefined }) }),
+    ready: hasSpace,
     resolve: (s, input, actor) =>
-      onLedger("command.history", s, input.ledger, actor, () => (input.limit === undefined ? {} : { limit: input.limit })),
+      onSpace("command.history", s, input.space, actor, () => (input.limit === undefined ? {} : { limit: input.limit })),
   }),
   // biome-ignore lint: each command has its own input type
 } satisfies { readonly [N in CommandName]: ModelCommand<N, any> }

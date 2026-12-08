@@ -2,7 +2,7 @@
 // commands that read or draft, and its calls reach dispatch as an agent
 // acting for the person who made the token.
 import { assert, layer } from "@effect/vitest"
-import { AgentActor, Handle, LedgerId, NotFound, Slug } from "@egre/domain"
+import { AgentActor, Handle, NotFound, Slug, SpaceId } from "@egre/domain"
 import { Effect, Layer } from "effect"
 import { McpClient, McpProtocol } from "effect/ai"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
@@ -14,17 +14,24 @@ const password = "correct horse battery"
 // The commands whose effects are only read or draft, from the catalog.
 const agentTools = ["member.add", "member.list", "entry.list", "balances.get", "ledger.export", "command.history"]
 
-// An organizer with an event, and a personal token they made.
+// An organizer with an event and its books, and a personal token they made.
 const organizerWithToken = (n: number) =>
   Effect.gen(function* () {
     const { cookie, userId } = yield* EdgeTest.signUp(`organizer${n}@example.com`, password, `Organizer ${n}`)
     const client = yield* EdgeTest.client(cookie)
-    const { ledger } = yield* client.events.create({
+    const { space } = yield* client.spaces.create({
       headers: {},
-      payload: { slug: Slug.make(`retreat-${n}`), name: "Retreat", handle: Handle.make("asha"), displayName: "Asha" },
+      payload: {
+        kind: "event",
+        slug: Slug.make(`retreat-${n}`),
+        name: "Retreat",
+        handle: Handle.make("asha"),
+        displayName: "Asha",
+      },
     })
+    const ledger = yield* client.ledgers.open({ headers: {}, payload: { spaceId: space.id } })
     const token = yield* EdgeTest.createToken(cookie)
-    return { userId, ledger, token }
+    return { userId, space, ledger, token }
   })
 
 // Runs `use` with an MCP client that sends this token.
@@ -96,40 +103,40 @@ layer(EdgeTest.layer)("MCP edge", (it) => {
   it.effect("runs a tool through dispatch as an agent acting for the token's owner", () =>
     Effect.gen(function* () {
       const fake = yield* FakeDispatcher
-      const { userId, ledger, token } = yield* organizerWithToken(2)
+      const { userId, space, token } = yield* organizerWithToken(2)
       const result = yield* withMcp(token.key, (client) =>
         Effect.gen(function* () {
           const tools = yield* client.listTools()
           const memberList = tools.find((tool) => tool.name === "member.list")!
-          return yield* client.callTool({ tool: memberList, arguments: { ledgerId: ledger.id } })
+          return yield* client.callTool({ tool: memberList, arguments: { spaceId: space.id } })
         }))
       assert.isFalse(result.isError ?? false)
       assert.include(JSON.stringify(result.structuredContent ?? result.content), "asha")
 
       const call = (yield* fake.calls).at(-1)!
       assert.strictEqual(call.name, "member.list")
-      assert.deepStrictEqual(call.input, { ledgerId: ledger.id })
+      assert.deepStrictEqual(call.input, { spaceId: space.id })
       assert.deepStrictEqual(call.actor, new AgentActor({ agentId: token.id, onBehalfOf: userId }))
     }))
 
   it.effect("drafts through dispatch, and reports a command's failure as a tool error", () =>
     Effect.gen(function* () {
       const fake = yield* FakeDispatcher
-      const { ledger, token } = yield* organizerWithToken(3)
+      const { space, token } = yield* organizerWithToken(3)
       const [added, failed] = yield* withMcp(token.key, (client) =>
         Effect.gen(function* () {
           const tools = yield* client.listTools()
           const memberAdd = tools.find((tool) => tool.name === "member.add")!
           const added = yield* client.callTool({
             tool: memberAdd,
-            arguments: { ledgerId: ledger.id, handle: "ravi", displayName: "Ravi", email: null },
+            arguments: { spaceId: space.id, handle: "ravi", displayName: "Ravi", email: null },
           })
-          yield* fake.failNext(new NotFound({ resource: "ledger", id: "missing" }))
+          yield* fake.failNext(new NotFound({ resource: "space", id: "missing" }))
           const failed = yield* client
             .callTool({
               tool: memberAdd,
               arguments: {
-                ledgerId: LedgerId.make("00000000-0000-7000-8000-0000000000ff"),
+                spaceId: SpaceId.make("00000000-0000-7000-8000-0000000000ff"),
                 handle: "kiran",
                 displayName: "Kiran",
                 email: null,

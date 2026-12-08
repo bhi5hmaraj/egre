@@ -1,6 +1,7 @@
 // The first commands, each through dispatch, and the story they exist for:
 // the organizer of a past retreat reconciles its books (D49).
 import {
+  AccountingObj,
   AccountPath,
   balancesGet,
   type EntryForm,
@@ -8,9 +9,10 @@ import {
   entryReverse,
   EntrySeq,
   ledgerExport,
+  ledgerOpen,
 } from "@egre/accounting"
 import { modules } from "@egre/api"
-import { Authz, Obj } from "@egre/authz"
+import { Authz } from "@egre/authz"
 import {
   commandHistory,
   Dispatcher,
@@ -51,46 +53,52 @@ const tickets = (first: Member, ...rest: ReadonlyArray<Member>): EntryForm => ({
 
 layer(commandsTestServers)("commands", (it) => {
   it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
-    it.effect("event.create makes the ledger, the owner and the owner's member", () =>
+    it.effect("space.create makes the space, the owner and the owner's member; ledger.open its books", () =>
       Effect.gen(function* () {
-        const { ledger, member } = yield* createRetreat()
-        assert.strictEqual(ledger.slug, "coorg")
-        assert.strictEqual(ledger.kind, "event")
+        const { space, ledger, member } = yield* createRetreat()
+        assert.strictEqual(space.slug, "coorg")
+        assert.strictEqual(space.kind, "event")
         assert.strictEqual(member.handle, "asha")
         assert.strictEqual(member.userId, asha.userId)
+        assert.strictEqual(member.spaceId, space.id)
+        assert.strictEqual(ledger.spaceId, space.id)
         // Two events with the same slug are fine: each has its own org.
         const other = yield* createRetreat(asha, "coorg")
-        assert.notStrictEqual(other.ledger.orgId, ledger.orgId)
+        assert.notStrictEqual(other.space.orgId, space.orgId)
+        // A space keeps one set of books.
+        const dispatcher = yield* Dispatcher
+        const again = yield* dispatcher.run(ledgerOpen, { spaceId: space.id }, asha).pipe(Effect.flip)
+        assert.strictEqual(again._tag, "Conflict")
       }))
 
     it.effect("member.add and member.list", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
-        const ravi = yield* addMember(ledger.id, "ravi")
+        const { space } = yield* createRetreat()
+        const ravi = yield* addMember(space.id, "ravi")
         assert.isNull(ravi.userId)
         const dispatcher = yield* Dispatcher
-        const members = yield* dispatcher.run(memberList, { ledgerId: ledger.id }, asha)
+        const members = yield* dispatcher.run(memberList, { spaceId: space.id }, asha)
         assert.deepStrictEqual(members.map((m) => m.handle), ["asha", "ravi"])
-        const taken = yield* addMember(ledger.id, "ravi").pipe(Effect.flip)
+        const taken = yield* addMember(space.id, "ravi").pipe(Effect.flip)
         assert.strictEqual(taken._tag, "Conflict")
       }))
 
     it.effect("role.grant and role.revoke change what the user may do", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
+        const { space, ledger } = yield* createRetreat()
         const dispatcher = yield* Dispatcher
         const authz = yield* Authz
-        const input = { ledgerId: ledger.id, userId: meera.userId, role: "admin" as const }
+        const input = { spaceId: space.id, userId: meera.userId, role: "admin" as const }
         yield* dispatcher.run(roleGrant, input, asha)
-        assert.isTrue(yield* authz.check(meera.userId, "can_record_money", Obj.ledger(ledger.id)))
+        assert.isTrue(yield* authz.check(meera.userId, "can_record_money", AccountingObj.ledger(ledger.id)))
         yield* dispatcher.run(roleRevoke, input, asha)
-        assert.isFalse(yield* authz.check(meera.userId, "can_record_money", Obj.ledger(ledger.id)))
+        assert.isFalse(yield* authz.check(meera.userId, "can_record_money", AccountingObj.ledger(ledger.id)))
       }))
 
     it.effect("entry.record posts the form's postings and flags self-approval (D51)", () =>
       Effect.gen(function* () {
-        const { ledger, member: ashaMember } = yield* createRetreat()
-        const raviMember = yield* addMember(ledger.id, "ravi")
+        const { space, ledger, member: ashaMember } = yield* createRetreat()
+        const raviMember = yield* addMember(space.id, "ravi")
         const own = yield* record(ledger.id, frontedSpend(ashaMember, 12_000))
         assert.strictEqual(own.seq, 1)
         assert.deepStrictEqual(
@@ -140,49 +148,49 @@ layer(commandsTestServers)("commands", (it) => {
 
     it.effect("invite.create, invite.claim and invite.revoke", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
-        const raviMember = yield* addMember(ledger.id, "ravi")
+        const { space, ledger } = yield* createRetreat()
+        const raviMember = yield* addMember(space.id, "ravi")
         const dispatcher = yield* Dispatcher
         const authz = yield* Authz
         const link = yield* dispatcher.run(
           inviteCreate,
-          { ledgerId: ledger.id, kind: "member", memberId: raviMember.id, email: null },
+          { spaceId: space.id, kind: "member", memberId: raviMember.id, email: null },
           asha,
         )
         const claimed = yield* dispatcher.run(inviteClaim, { token: link.token }, ravi)
-        assert.deepStrictEqual(claimed, { ledgerId: ledger.id, memberId: raviMember.id })
+        assert.deepStrictEqual(claimed, { spaceId: space.id, memberId: raviMember.id })
         // Ravi is a participant through his member (D47).
-        assert.isTrue(yield* authz.check(ravi.userId, "participant", Obj.ledger(ledger.id)))
+        assert.isTrue(yield* authz.check(ravi.userId, "participant", AccountingObj.ledger(ledger.id)))
         const reused = yield* dispatcher.run(inviteClaim, { token: link.token }, meera).pipe(Effect.flip)
         assert.deepStrictEqual([reused._tag, (reused as { reason?: string }).reason], ["InviteUnusable", "claimed"])
 
         const admin = yield* dispatcher.run(
           inviteCreate,
-          { ledgerId: ledger.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
+          { spaceId: space.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
           asha,
         )
-        yield* dispatcher.run(inviteRevoke, { ledgerId: ledger.id, inviteId: admin.inviteId }, asha)
+        yield* dispatcher.run(inviteRevoke, { spaceId: space.id, inviteId: admin.inviteId }, asha)
         const revoked = yield* dispatcher.run(inviteClaim, { token: admin.token }, meera).pipe(Effect.flip)
         assert.deepStrictEqual([revoked._tag, (revoked as { reason?: string }).reason], ["InviteUnusable", "revoked"])
 
         const noMember = yield* dispatcher
-          .run(inviteCreate, { ledgerId: ledger.id, kind: "member", memberId: null, email: null }, asha)
+          .run(inviteCreate, { spaceId: space.id, kind: "member", memberId: null, email: null }, asha)
           .pipe(Effect.flip)
         assert.strictEqual(noMember._tag, "InvalidInput")
       }))
 
     it.effect("an admin invite makes the claimer an admin", () =>
       Effect.gen(function* () {
-        const { ledger } = yield* createRetreat()
+        const { space, ledger } = yield* createRetreat()
         const dispatcher = yield* Dispatcher
         const invite = yield* dispatcher.run(
           inviteCreate,
-          { ledgerId: ledger.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
+          { spaceId: space.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
           asha,
         )
         yield* dispatcher.run(inviteClaim, { token: invite.token }, meera)
         const authz = yield* Authz
-        assert.isTrue(yield* authz.check(meera.userId, "can_record_money", Obj.ledger(ledger.id)))
+        assert.isTrue(yield* authz.check(meera.userId, "can_record_money", AccountingObj.ledger(ledger.id)))
       }))
 
     it.effect("invite.revoke refuses an invite of another event", () =>
@@ -192,11 +200,11 @@ layer(commandsTestServers)("commands", (it) => {
         const dispatcher = yield* Dispatcher
         const invite = yield* dispatcher.run(
           inviteCreate,
-          { ledgerId: hampi.ledger.id, kind: "member", memberId: hampi.member.id, email: null },
+          { spaceId: hampi.space.id, kind: "member", memberId: hampi.member.id, email: null },
           asha,
         )
         const error = yield* dispatcher
-          .run(inviteRevoke, { ledgerId: coorg.ledger.id, inviteId: invite.inviteId }, asha)
+          .run(inviteRevoke, { spaceId: coorg.space.id, inviteId: invite.inviteId }, asha)
           .pipe(Effect.flip)
         assert.strictEqual(error._tag, "NotFound")
       }))
@@ -205,9 +213,9 @@ layer(commandsTestServers)("commands", (it) => {
       Effect.gen(function* () {
         const dispatcher = yield* Dispatcher
         // Asha kept the books and attended. Ravi and Meera attended.
-        const { ledger, member: ashaM } = yield* createRetreat()
-        const raviM = yield* addMember(ledger.id, "ravi")
-        const meeraM = yield* addMember(ledger.id, "meera")
+        const { space, ledger, member: ashaM } = yield* createRetreat()
+        const raviM = yield* addMember(space.id, "ravi")
+        const meeraM = yield* addMember(space.id, "meera")
 
         // A ₹5,000 ticket each. Ravi paid in full; Meera paid ₹4,000, which
         // was first typed as ₹3,000. Asha paid the ₹12,000 homestay herself.
@@ -243,22 +251,25 @@ layer(commandsTestServers)("commands", (it) => {
         // Ravi claims his member and sees he took part; the books stay closed to him.
         const link = yield* dispatcher.run(
           inviteCreate,
-          { ledgerId: ledger.id, kind: "member", memberId: raviM.id, email: null },
+          { spaceId: space.id, kind: "member", memberId: raviM.id, email: null },
           asha,
         )
         yield* dispatcher.run(inviteClaim, { token: link.token }, ravi)
         const authz = yield* Authz
-        assert.isTrue(yield* authz.check(ravi.userId, "can_view_expenses", Obj.ledger(ledger.id)))
+        assert.isTrue(yield* authz.check(ravi.userId, "can_view_expenses", AccountingObj.ledger(ledger.id)))
         const refused = yield* dispatcher.run(balancesGet, { ledgerId: ledger.id }, ravi).pipe(Effect.flip)
         assert.strictEqual(refused._tag, "Forbidden")
 
         // The history says who did what, newest first.
-        const history = yield* dispatcher.run(commandHistory, { ledgerId: ledger.id }, asha)
+        const history = yield* dispatcher.run(commandHistory, { spaceId: space.id }, asha)
         assert.deepStrictEqual(
           history.map((h) => h.name).reverse(),
           [
-            // event.create and invite.claim name the ledger in their result (D40).
-            "event.create",
+            // space.create and invite.claim name the space in their result
+            // (D40). The money commands are in the history of the ledger's
+            // space.
+            "space.create",
+            "ledger.open",
             "member.add",
             "member.add",
             "entry.record",

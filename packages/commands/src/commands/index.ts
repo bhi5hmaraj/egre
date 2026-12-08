@@ -3,14 +3,14 @@
 // catalog, or a command under another name does not compile (D69).
 import type { CoreCommandName } from "../catalog.ts"
 import type { AnyCommand } from "../contract.ts"
-import { eventCreate } from "./events.ts"
+import { spaceCreate } from "./spaces.ts"
 import { commandHistory } from "./history.ts"
 import { inviteClaim, inviteCreate, inviteRevoke } from "./invites.ts"
 import { memberAdd, memberList } from "./members.ts"
 import { roleGrant, roleRevoke } from "./roles.ts"
 
 export const coreRegistry = {
-  "event.create": eventCreate,
+  "space.create": spaceCreate,
   "member.add": memberAdd,
   "member.list": memberList,
   "role.grant": roleGrant,
@@ -21,4 +21,4 @@ export const coreRegistry = {
   "command.history": commandHistory,
 } as const satisfies { readonly [N in CoreCommandName]: AnyCommand & { readonly name: N } }
 
-export { commandHistory, eventCreate, inviteClaim, inviteCreate, inviteRevoke, memberAdd, memberList, roleGrant, roleRevoke }
+export { commandHistory, inviteClaim, inviteCreate, inviteRevoke, memberAdd, memberList, roleGrant, roleRevoke, spaceCreate }

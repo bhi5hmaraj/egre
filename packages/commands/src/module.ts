@@ -3,16 +3,19 @@
 // modules; the core never imports a module, and a module never imports
 // another module (spec/structure/dependencies.test.ts).
 //
-// The fields that exist today: the module's id, its commands, its migrations
-// and the layer of services they use. The permission model file and the HTTP
-// group join the contract when the core can use them (plan S3, S5, S6).
+// The HTTP group joins the contract with the edge (plan S6).
+import { modFilePath, readModFile } from "@egre/authz"
+import type { Members, Spaces } from "@egre/db"
 import type { Ids } from "@egre/domain"
 import { Effect, type Layer, Schema } from "effect"
 import type { SqlClient } from "effect/sql"
+import * as Path from "node:path"
+import { fileURLToPath } from "node:url"
 import type { AnyCommand } from "./contract.ts"
 
-// What the core gives a module's layer to build on.
-export type CoreServices = SqlClient.SqlClient | Ids
+// What the core gives a module's layer to build on: the database, ids, and
+// the core's spaces and members, which a module's records hang on (D74).
+export type CoreServices = SqlClient.SqlClient | Ids | Spaces | Members
 
 // A Layer is contravariant in what it provides, so EgreModule, with the
 // default `never`, is the type of any module.
@@ -27,6 +30,12 @@ export interface EgreModule<Services = never> {
   // its tables (packages/db/migrations/0001_init.sql, "Attaching the core's
   // guards").
   readonly migrations: URL
+  // Its OpenFGA module file (schema 1.2). fga.mod must list it: composing
+  // the app checks that (`checkModelFiles`).
+  readonly authz: URL
+  // The roles its model file adds to a space, which the command log lists
+  // with the core's (D50), such as accounting's treasurer.
+  readonly roles: ReadonlyArray<string>
   // The services its commands use, built over the core's. dispatch gives a
   // command only those its effect tags allow (D37, D55).
   readonly layer: Layer.Layer<Services, never, CoreServices>
@@ -55,4 +64,27 @@ export const composeCatalog = (
       }
     }
     return catalog
+  })
+
+// A module's permission model file is not in fga.mod, so its types are not in
+// the model OpenFGA checks against.
+export class ModelFileMissing extends Schema.TaggedError<ModelFileMissing>()("ModelFileMissing", {
+  module: Schema.String,
+  file: Schema.String,
+}) {}
+
+// Every module's .fga file is listed in fga.mod (D76).
+export const checkModelFiles = (
+  modules: ReadonlyArray<EgreModule>,
+): Effect.Effect<void, ModelFileMissing> =>
+  Effect.gen(function* () {
+    const { files } = yield* readModFile()
+    const root = Path.dirname(modFilePath)
+    const listed = new Set(files.map((f) => Path.resolve(root, f.name)))
+    for (const module of modules) {
+      const file = fileURLToPath(module.authz)
+      if (!listed.has(Path.resolve(file))) {
+        return yield* new ModelFileMissing({ module: module.id, file: Path.relative(root, file) })
+      }
+    }
   })

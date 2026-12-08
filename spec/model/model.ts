@@ -22,10 +22,14 @@ import {
   entriesIn,
   type Grant,
   type Invite,
+  type Ledger,
+  ledgerOf,
   type LogRow,
   type Member,
   membersIn,
   type RowChange,
+  type Space,
+  spaceOf,
   type State,
   userOf,
 } from "./state.ts"
@@ -100,9 +104,14 @@ export const entryView = (e: Entry) => ({
   selfApproved: e.selfApproved,
 })
 
+export const spaceView = (x: Space) => ({ id: x.id, kind: x.kind, slug: x.slug, name: x.name, status: "open" })
+
+export const ledgerView = (l: Ledger) => ({ id: l.id, spaceId: l.spaceId, currency: "INR", status: "open" })
+
 export const logView = (row: LogRow) => ({
   name: row.name,
-  ledgerId: row.ledgerId,
+  module: row.module,
+  spaceId: row.spaceId,
   actor: actorJson(row.actor),
   roles: row.roles,
   status: row.status,
@@ -161,15 +170,16 @@ interface Context {
 type Body<N extends CommandName> = (s: State, input: In<N>, ctx: Context) => Fail | Done
 
 const ledgerExists = (s: State, id: string) => s.ledgers.some((l) => l.id === id)
+const spaceExists = (s: State, id: string) => s.spaces.some((x) => x.id === id)
 
 // D51: the person posting has their own member among the postings.
 const selfApproved = (s: State, ledgerId: string, user: string | null, postings: ReadonlyArray<Posting>) => {
-  const own = s.members.find((m) => m.ledgerId === ledgerId && m.userId === user && user !== null)
+  const own = membersIn(s, spaceOf(s, ledgerId)).find((m) => m.userId === user && user !== null)
   return own !== undefined && postings.some((p) => p.memberId === own.id)
 }
 
 const withGrant = (s: State, grant: Grant): State =>
-  s.grants.some((g) => g.ledgerId === grant.ledgerId && g.userId === grant.userId && g.role === grant.role)
+  s.grants.some((g) => g.spaceId === grant.spaceId && g.userId === grant.userId && g.role === grant.role)
     ? s
     : { ...s, grants: [...s.grants, grant] }
 
@@ -189,70 +199,71 @@ const post = (s: State, ledgerId: string, user: string | null, fresh: Fresh, mad
 }
 
 const bodies: { readonly [N in CommandName]: Body<N> } = {
-  "event.create": (s, input, { user, fresh }) => {
-    const ledger = { id: fresh.ledgerId ?? "", spaceId: fresh.spaceId ?? "", slug: input.slug, name: input.name }
+  "space.create": (s, input, { user, fresh }) => {
+    const space: Space = { id: fresh.spaceId ?? "", kind: input.kind, slug: input.slug, name: input.name }
     const member: Member = {
       id: fresh.memberId ?? "",
-      ledgerId: ledger.id,
-      spaceId: ledger.spaceId,
+      spaceId: space.id,
       handle: input.handle,
       displayName: input.displayName,
       email: null,
       userId: user,
     }
     const next = withGrant(
-      { ...s, ledgers: [...s.ledgers, ledger], members: [...s.members, member] },
-      { ledgerId: ledger.id, userId: user ?? "", role: "owner" },
+      { ...s, spaces: [...s.spaces, space], members: [...s.members, member] },
+      { spaceId: space.id, userId: user ?? "", role: "owner" },
     )
-    return done(
-      {
-        ledger: { id: ledger.id, slug: ledger.slug, name: ledger.name, kind: "event", currency: "INR", status: "open" },
-        member: memberView(member),
-      },
-      next,
-      {
-        changes: [
-          { table: "spaces", op: "INSERT", rowId: ledger.spaceId },
-          { table: "accounting.ledgers", op: "INSERT", rowId: ledger.id },
-          { table: "members", op: "INSERT", rowId: member.id },
-          { table: "members", op: "UPDATE", rowId: member.id },
-        ],
-      },
-    )
+    return done({ space: spaceView(space), member: memberView(member) }, next, {
+      changes: [
+        { table: "spaces", op: "INSERT", rowId: space.id },
+        { table: "members", op: "INSERT", rowId: member.id },
+        { table: "members", op: "UPDATE", rowId: member.id },
+      ],
+    })
+  },
+
+  "ledger.open": (s, input, { fresh }) => {
+    if (!spaceExists(s, input.spaceId)) return fail("NotFound")
+    // A space keeps one set of books.
+    if (ledgerOf(s, input.spaceId) !== undefined) return fail("Conflict")
+    const ledger: Ledger = { id: fresh.ledgerId ?? "", spaceId: input.spaceId }
+    return done(ledgerView(ledger), { ...s, ledgers: [...s.ledgers, ledger] }, {
+      changes: [{ table: "accounting.ledgers", op: "INSERT", rowId: ledger.id }],
+    })
   },
 
   "member.add": (s, input, { fresh }) => {
-    if (membersIn(s, input.ledgerId).some((m) => m.handle === input.handle)) return fail("Conflict")
-    if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
-    const spaceId = s.ledgers.find((l) => l.id === input.ledgerId)?.spaceId ?? ""
-    const member: Member = { ...input, spaceId, id: fresh.memberId ?? "", userId: null }
+    if (membersIn(s, input.spaceId).some((m) => m.handle === input.handle)) return fail("Conflict")
+    if (!spaceExists(s, input.spaceId)) return fail("NotFound")
+    const member: Member = { ...input, id: fresh.memberId ?? "", userId: null }
     return done(memberView(member), { ...s, members: [...s.members, member] }, {
       changes: [{ table: "members", op: "INSERT", rowId: member.id }],
     })
   },
 
   "member.list": (s, input) =>
-    done([...membersIn(s, input.ledgerId)].sort((a, b) => cmp(a.handle, b.handle)).map(memberView), s),
+    done([...membersIn(s, input.spaceId)].sort((a, b) => cmp(a.handle, b.handle)).map(memberView), s),
 
-  "role.grant": (s, input) => done(null, withGrant(s, { ledgerId: input.ledgerId, userId: input.userId, role: input.role })),
+  "role.grant": (s, input) => done(null, withGrant(s, { spaceId: input.spaceId, userId: input.userId, role: input.role })),
 
   "role.revoke": (s, input) => {
-    // D46: an event always keeps an owner.
+    // D46: a space always keeps an owner.
     const others = s.grants.filter((g) =>
-      g.ledgerId === input.ledgerId && g.role === "owner" && g.userId !== input.userId
+      g.spaceId === input.spaceId && g.role === "owner" && g.userId !== input.userId
     )
     if (input.role === "owner" && others.length === 0) return fail("Conflict")
     return done(null, {
       ...s,
       grants: s.grants.filter((g) =>
-        !(g.ledgerId === input.ledgerId && g.userId === input.userId && g.role === input.role)
+        !(g.spaceId === input.spaceId && g.userId === input.userId && g.role === input.role)
       ),
     })
   },
 
   "entry.record": (s, input, { user, fresh }) => {
-    // Every member the form names is a member of this ledger, by that handle.
-    const handleOf = new Map(membersIn(s, input.ledgerId).map((m) => [m.id, m.handle]))
+    // Every member the form names is a member of this ledger's space, by
+    // that handle.
+    const handleOf = new Map(membersIn(s, spaceOf(s, input.ledgerId)).map((m) => [m.id, m.handle]))
     if (membersOf(input.form).some((ref) => handleOf.get(ref.id) !== ref.handle)) return fail("InvalidEntry")
     const built = buildEntry(input.form)
     if (Result.isFailure(built)) return fail(built.failure._tag)
@@ -297,9 +308,9 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
   },
 
   "ledger.export": (s, input) => {
-    const ledger = s.ledgers.find((l) => l.id === input.ledgerId)
-    if (ledger === undefined) return fail("NotFound")
-    return done({ journal: exportJournal(entriesIn(s, input.ledgerId), { header: [ledger.name] }) }, s)
+    const space = s.spaces.find((x) => x.id === spaceOf(s, input.ledgerId))
+    if (space === undefined) return fail("NotFound")
+    return done({ journal: exportJournal(entriesIn(s, input.ledgerId), { header: [space.name] }) }, s)
   },
 
   "invite.create": (s, input, { fresh }) => {
@@ -307,13 +318,13 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
     if (input.kind === "admin" && input.email === null) return fail("InvalidInput")
     // Open join links are off (D48, D49).
     if (input.kind === "open") return fail("InvalidInput")
-    if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
-    if (input.memberId !== null && !membersIn(s, input.ledgerId).some((m) => m.id === input.memberId)) {
+    if (!spaceExists(s, input.spaceId)) return fail("NotFound")
+    if (input.memberId !== null && !membersIn(s, input.spaceId).some((m) => m.id === input.memberId)) {
       return fail("NotFound")
     }
     const invite: Invite = {
       id: fresh.inviteId ?? "",
-      ledgerId: input.ledgerId,
+      spaceId: input.spaceId,
       kind: input.kind,
       memberId: input.memberId,
       email: input.email,
@@ -339,22 +350,22 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
     if (invite.email !== null && invite.email.toLowerCase() !== emailOf(userId).toLowerCase()) {
       return fail("Forbidden")
     }
-    const result = { ledgerId: invite.ledgerId, memberId: invite.kind === "member" ? invite.memberId : null }
+    const result = { spaceId: invite.spaceId, memberId: invite.kind === "member" ? invite.memberId : null }
     switch (invite.kind) {
       // Many people use an open link, so it is never marked claimed.
       case "open":
-        return done(result, withGrant(s, { ledgerId: invite.ledgerId, userId, role: "participant" }))
+        return done(result, withGrant(s, { spaceId: invite.spaceId, userId, role: "participant" }))
       case "admin": {
         const claimed = { ...s, invites: replace(s.invites, { ...invite, claimedBy: userId }) }
-        return done(result, withGrant(claimed, { ledgerId: invite.ledgerId, userId, role: "admin" }), {
+        return done(result, withGrant(claimed, { spaceId: invite.spaceId, userId, role: "admin" }), {
           changes: [{ table: "invites", op: "UPDATE", rowId: invite.id }],
         })
       }
       case "member": {
         const member = s.members.find((m) => m.id === invite.memberId)!
-        // One member per user in each ledger (D50), and one user per member.
+        // One member per user in each space (D50), and one user per member.
         if (member.userId !== null && member.userId !== userId) return fail("Conflict")
-        if (membersIn(s, invite.ledgerId).some((m) => m.userId === userId && m.id !== member.id)) {
+        if (membersIn(s, invite.spaceId).some((m) => m.userId === userId && m.id !== member.id)) {
           return fail("Conflict")
         }
         const linked = member.userId === null
@@ -377,7 +388,7 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
   },
 
   "invite.revoke": (s, input) => {
-    const invite = s.invites.find((i) => i.id === input.inviteId && i.ledgerId === input.ledgerId)
+    const invite = s.invites.find((i) => i.id === input.inviteId && i.spaceId === input.spaceId)
     if (invite === undefined) return fail("NotFound")
     if (invite.claimedBy !== null) return fail("Conflict")
     // Revoking twice is the same as once.
@@ -389,7 +400,7 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
 
   "command.history": (s, input) =>
     done(
-      s.log.filter((row) => row.ledgerId === input.ledgerId).reverse().slice(0, input.limit ?? 100).map(logView),
+      s.log.filter((row) => row.spaceId === input.spaceId).reverse().slice(0, input.limit ?? 100).map(logView),
       s,
     ),
 }
@@ -397,41 +408,50 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
 // ---------------------------------------------------------------------------
 // One step
 
-const inputLedger = (call: Call): string | null =>
-  rules[call.name].ledger === "input" ? (call.input as { readonly ledgerId: string }).ledgerId : null
+// The space or the ledger the input names. A money command acts in its
+// ledger's space; one whose ledger does not exist, in none.
+const inputTarget = (call: Call) => call.input as { readonly spaceId?: string; readonly ledgerId?: string }
+const inputSpace = (s: State, call: Call): string | null => {
+  if (rules[call.name].space === "result") return null
+  const { spaceId, ledgerId } = inputTarget(call)
+  return spaceId ?? (ledgerId === undefined ? null : spaceOf(s, ledgerId) ?? null)
+}
 
-// The ledger a successful command names in its result.
-const resultLedger = (call: Call, value: unknown): string | null =>
-  call.name === "event.create"
-    ? (value as { readonly ledger: { readonly id: string } }).ledger.id
+// The space a successful command names in its result.
+const resultSpace = (call: Call, value: unknown): string | null =>
+  call.name === "space.create"
+    ? (value as { readonly space: { readonly id: string } }).space.id
     : call.name === "invite.claim"
-    ? (value as { readonly ledgerId: string }).ledgerId
+    ? (value as { readonly spaceId: string }).spaceId
     : null
 
 // Runs one command in the model: permission first, then the command's own
 // rules. A write command leaves one log row, whether it succeeded or not.
 export const step = (s: State, call: Call, fresh: Fresh): Step => {
   const user = userOf(call.actor)
-  const ledgerId = inputLedger(call)
+  const spaceId = inputSpace(s, call)
+  const { spaceId: namedSpace, ledgerId } = inputTarget(call)
   const entryId = call.name === "entry.reverse" ? (call.input as In<"entry.reverse">).entryId : undefined
   const refused = refusal(s, call.name, call.actor, {
-    ...(ledgerId === null ? {} : { ledgerId }),
+    ...(namedSpace === undefined ? {} : { spaceId: namedSpace }),
+    ...(ledgerId === undefined ? {} : { ledgerId }),
     ...(entryId === undefined ? {} : { entryId }),
   })
   const body = bodies[call.name] as Body<CommandName>
   const result: Fail | Done = refused !== undefined ? fail(refused) : body(s, call.input as never, { user, fresh })
   const after = result._tag === "done" ? result.state : s
-  // A ledger known only from the result is logged with the roles the
+  // A space known only from the result is logged with the roles the
   // command left the person with there (D50).
-  const fromResult = rules[call.name].ledger === "result"
-  const logLedger = !fromResult ? ledgerId : result._tag === "done" ? resultLedger(call, result.value) : null
+  const fromResult = rules[call.name].space === "result"
+  const logSpace = !fromResult ? spaceId : result._tag === "done" ? resultSpace(call, result.value) : null
   const row: LogRow | undefined = isWrite(call.name)
     ? {
       name: call.name,
-      ledgerId: logLedger,
+      module: rules[call.name].module,
+      spaceId: logSpace,
       actor: call.actor,
       // D50: the roles held when the command ran.
-      roles: user !== null && logLedger !== null ? rolesOf(fromResult ? after : s, user, logLedger) : [],
+      roles: user !== null && logSpace !== null ? rolesOf(fromResult ? after : s, user, logSpace) : [],
       status: result._tag === "done" ? "succeeded" : "failed",
       error: result._tag === "done" ? null : result.error,
       selfApproved: result._tag === "done" ? result.selfApproved ?? false : false,

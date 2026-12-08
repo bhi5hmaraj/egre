@@ -23,12 +23,18 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: long Idempoten
     Effect.gen(function* () {
       const app = yield* App
       const asha = yield* Scenario.signUp("Asha")
-      const { ledger } = yield* asha.api.events.create({
+      const { space } = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("coorg-2026"), name: "Coorg retreat", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("coorg-2026"),
+          name: "Coorg retreat",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
       const response = yield* Effect.promise(() =>
-        fetch(`${app.origin}/v1/ledgers/${ledger.id}/members`, {
+        fetch(`${app.origin}/v1/spaces/${space.id}/members`, {
           method: "POST",
           headers: { "content-type": "application/json", cookie: asha.cookie, "idempotency-key": longKey(9000) },
           body: JSON.stringify({ handle: Handle.make("kiran"), displayName: "Kiran", email: null }),

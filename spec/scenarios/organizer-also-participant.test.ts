@@ -25,17 +25,25 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: the organizer is
       // books and Kiran as a second admin.
       const asha = yield* Scenario.signUp("Asha")
       const kiran = yield* Scenario.signUp("Kiran")
-      const { ledger, member: ashaMember } = yield* asha.api.events.create({
+      const { space: weekend, member: ashaMember } = yield* asha.api.spaces.create({
         headers: {},
-        payload: { slug: Slug.make("wayanad-2026"), name: "Wayanad weekend", handle: Handle.make("asha"), displayName: "Asha" },
+        payload: {
+          kind: "event",
+          slug: Slug.make("wayanad-2026"),
+          name: "Wayanad weekend",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        },
       })
+      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: weekend.id } })
+      const space = { spaceId: weekend.id }
       const params = { ledgerId: ledger.id }
       const meera = yield* asha.api.members.add({
-        params,
+        params: space,
         headers: {},
         payload: { handle: Handle.make("meera"), displayName: "Meera", email: null },
       })
-      yield* asha.api.roles.grant({ params, headers: {}, payload: { userId: kiran.userId, role: "admin" } })
+      yield* asha.api.roles.grant({ params: space, headers: {}, payload: { userId: kiran.userId, role: "admin" } })
 
       const record = (by: typeof asha, form: EntryForm) =>
         Effect.map(by.api.entries.record({ params, headers: {}, payload: { form } }), (entry) => entry.selfApproved)
@@ -97,7 +105,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: the organizer is
 
       // And the command log flags the same commands, and records that Asha
       // held both the owner's and the participant's roles when she did (D50).
-      const history = yield* asha.api.ledgers.history({ params, query: {} })
+      const history = yield* asha.api.spaces.history({ params: space, query: {} })
       const recorded = history.filter((row) => row.name === "entry.record").reverse()
       assert.deepStrictEqual(
         recorded.map((row) => [row.actor._tag === "user" ? row.actor.userId : null, row.selfApproved]),
