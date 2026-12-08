@@ -19,6 +19,10 @@ const minRuns = Number(process.env.EGRE_MODEL_RUNS ?? (nightly ? 500 : 30))
 const maxRuns = Math.max(minRuns, nightly ? 1000 : 200)
 const maxCommands = nightly ? 80 : 50
 const batch = 10
+// A failing run is shrunk for at most this long; then the shortest sequence
+// found so far is printed. Each shrinking step replays a whole sequence on a
+// fresh database, so shrinking is slow.
+const shrinkFor = Number(process.env.EGRE_MODEL_SHRINK_MS ?? 5 * 60_000)
 const seed = process.env.EGRE_MODEL_SEED === undefined
   ? Math.floor(Math.random() * 2 ** 31)
   : Number(process.env.EGRE_MODEL_SEED)
@@ -34,7 +38,11 @@ layer(commandsTestServers, { timeout: "2 minutes" })("model-based", (it) => {
         const started = Date.now()
         let runs = 0
         while (runs < minRuns || (coverage.missing().length > 0 && runs < maxRuns)) {
-          const parameters = { seed: seed + runs / batch, numRuns: batch }
+          const parameters = {
+            seed: seed + runs / batch,
+            numRuns: batch,
+            plugins: [fc.interruptAfterTimeLimit(shrinkFor)],
+          }
           yield* Effect.promise(() => fc.assert(modelProperty(servers, coverage, { maxCommands }), parameters))
           runs += batch
         }
