@@ -218,6 +218,9 @@ export class Books extends Context.Service<Books, {
               Effect.catchIf(isForeignKeyViolation("postings_member_fk"), () =>
                 Effect.fail(new InvalidEntry({ message: "A posting names a member that is not in this ledger" })),
               ),
+              Effect.catchIf(isCheckViolation("postings_member_account"), () =>
+                Effect.fail(new InvalidEntry({ message: "A posting on a member's account names another member" })),
+              ),
             )
             return new Entry({
               id,

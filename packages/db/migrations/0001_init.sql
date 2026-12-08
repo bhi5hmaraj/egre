@@ -6,6 +6,9 @@
 -- Guards that live here:
 --   * the postings of an entry sum to zero, with at least two postings,
 --     checked at commit by a deferred constraint trigger (D61);
+--   * postings are written in the transaction of their entry, so a posted
+--     entry never gains one (D3);
+--   * a member or custody account posting names that member (D47);
 --   * entries, postings, snapshots, command_log and row_changes are
 --     insert-only for the app (D3, D41, D43);
 --   * entry numbers have no gaps and no repeats in a ledger: a trigger
@@ -188,6 +191,8 @@ CREATE TABLE entries (
   command_id    uuid NOT NULL DEFAULT egre_command_id(),
   self_approved boolean NOT NULL DEFAULT false,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  -- The transaction that wrote the entry. The app cannot set it.
+  txid          bigint NOT NULL DEFAULT txid_current(),
   CONSTRAINT entries_ledger_fk FOREIGN KEY (ledger_id) REFERENCES ledgers (id),
   CONSTRAINT entries_seq_unique UNIQUE (ledger_id, seq),
   CONSTRAINT entries_id_ledger_unique UNIQUE (id, ledger_id),
@@ -250,13 +255,45 @@ CREATE TABLE postings (
             CHECK (account ~ '^(Assets|Liabilities|Income|Expenses|Equity)(:[A-Za-z0-9][A-Za-z0-9-]*)+$'),
   -- Paise (D26).
   amount    bigint NOT NULL,
+  -- A member or custody account names its member, and no other account does.
   member_id uuid NULL,
   PRIMARY KEY (entry_id, position),
+  CONSTRAINT postings_member_account CHECK (
+    CASE WHEN account ~ '^Assets:(Members|Custody):'
+      THEN account ~ '^Assets:(Members|Custody):[^:]+$' AND member_id IS NOT NULL
+      ELSE member_id IS NULL
+    END
+  ),
   CONSTRAINT postings_entry_fk FOREIGN KEY (entry_id, ledger_id) REFERENCES entries (id, ledger_id),
   CONSTRAINT postings_member_fk FOREIGN KEY (member_id, ledger_id) REFERENCES members (id, ledger_id)
 );
 CREATE INDEX postings_ledger_account ON postings (ledger_id, account);
 CREATE INDEX postings_ledger_member ON postings (ledger_id, member_id) WHERE member_id IS NOT NULL;
+
+-- The handle in Assets:Members:<handle> or Assets:Custody:<handle> is the
+-- posting member's handle (D47). Handles never change (the app has no
+-- UPDATE on them), so checking at insert is enough. A member of another
+-- ledger is left to postings_member_fk.
+CREATE FUNCTION egre_posting_member() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  member_handle text;
+BEGIN
+  IF NEW.member_id IS NOT NULL THEN
+    SELECT handle INTO member_handle FROM members WHERE id = NEW.member_id AND ledger_id = NEW.ledger_id;
+    IF FOUND AND split_part(NEW.account, ':', 3) <> member_handle THEN
+      RAISE EXCEPTION 'a posting on % names member %, whose handle is %', NEW.account, NEW.member_id, member_handle
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'postings_member_account';
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER postings_member BEFORE INSERT ON postings
+  FOR EACH ROW EXECUTE FUNCTION egre_posting_member();
 
 -- Checks one entry: at least two postings, summing to zero (D61).
 CREATE FUNCTION egre_check_entry_balanced(p_entry_id uuid) RETURNS void
@@ -307,6 +344,28 @@ CREATE CONSTRAINT TRIGGER postings_balanced
   AFTER INSERT ON postings
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION egre_entry_balanced_trigger();
+
+-- A posting is written in the transaction that wrote its entry, so a posted
+-- entry never gains a posting, even a balanced pair (D3). entries.txid comes
+-- only from its default. Checked at commit, after postings_balanced (deferred
+-- triggers on one row fire in name order).
+CREATE FUNCTION egre_posting_with_entry() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM entries WHERE id = NEW.entry_id AND txid = txid_current()) THEN
+    RAISE EXCEPTION 'entry % was posted in an earlier transaction; its postings cannot change', NEW.entry_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'postings_with_entry';
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+CREATE CONSTRAINT TRIGGER postings_with_entry
+  AFTER INSERT ON postings
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION egre_posting_with_entry();
 
 -- ---------------------------------------------------------------------------
 -- Drafts and snapshots
@@ -433,7 +492,11 @@ CREATE TRIGGER drafts_row_changes AFTER INSERT OR UPDATE OR DELETE ON drafts
 -- ---------------------------------------------------------------------------
 -- Grants for the app role (D41). Nothing else is granted.
 
-GRANT SELECT, INSERT ON entries, postings, command_log, snapshots TO egre_app;
+GRANT SELECT, INSERT ON postings, command_log, snapshots TO egre_app;
+-- Not command_id, created_at or txid: they come from their defaults (D36, D40).
+GRANT SELECT ON entries TO egre_app;
+GRANT INSERT (id, ledger_id, seq, date, kind, payee, memo, reverses_id, reason, source, source_ref, self_approved)
+  ON entries TO egre_app;
 GRANT SELECT ON row_changes TO egre_app;
 
 -- Not next_seq: only egre_entry_number() moves it (D3).
