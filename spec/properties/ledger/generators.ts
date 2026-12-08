@@ -46,7 +46,7 @@ export const weights: Arbitrary.Arbitrary<ReadonlyArray<ShareWeight>> = Arbitrar
   maxLength: 15,
 }).pipe(Arbitrary.filter((ws) => ws.some((w) => w > 0)))
 
-/** A valid calendar date. The CalendarDate pattern alone allows 31 February. */
+/** A calendar date from 2020 to 2030, so that ledgers look real. */
 export const date: Arbitrary.Arbitrary<CalendarDate> = Arbitrary.all([
   intBetween(2020, 2030),
   intBetween(1, 12),

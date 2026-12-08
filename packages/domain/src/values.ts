@@ -32,9 +32,23 @@ export const AccountPath = Schema.String.pipe(
 )
 export type AccountPath = typeof AccountPath.Type
 
-// A calendar date in the ledger's time zone, as YYYY-MM-DD (D32).
+const isLeapYear = (year: number): boolean => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+
+// Whether a YYYY-MM-DD string names a day that exists: year 1 or later, and a
+// day the month has.
+const isRealDay = (text: string): boolean => {
+  const [year, month, day] = text.split("-").map(Number) as [number, number, number]
+  const daysInMonth = month === 2 ? (isLeapYear(year) ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31
+  return year >= 1 && day <= daysInMonth
+}
+
+// A calendar date in the ledger's time zone, as YYYY-MM-DD (D32). Only days
+// that exist: not 2027-02-31, not year 0000.
 export const CalendarDate = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/)),
+  Schema.check(
+    Schema.isPattern(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+    Schema.makeFilter(isRealDay, { expected: "a day that exists" }),
+  ),
   Schema.brand("CalendarDate"),
 )
 export type CalendarDate = typeof CalendarDate.Type
