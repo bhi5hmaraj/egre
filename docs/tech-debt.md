@@ -37,6 +37,7 @@ Real problems, known and accepted for now.
 | TD20 | **meld is emulated** with git worktrees and background workers | Install the real plugin before a session starts |
 
 | TD35 | **The web app's API types are written by hand** (`apps/web/ui/api.ts`), not derived from `apps/api/src/Api.ts` | A route that changes shape breaks the app at run time, not at compile time; `pnpm test:e2e` catches the main journeys | Derive the JSON types from the catalog schemas (`Schema.Codec["Encoded"]`) in a browser-safe package, or use `HttpApiClient` if its bundle size is acceptable |
+| TD37 | **The web app has no dark theme.** The Insights charts carry dark steps of their colours, validated on a dark surface, but they apply only under `data-theme="dark"`, which nothing sets (`apps/web/ui/style.css`) | A person whose phone is in dark mode sees the light app, charts included | Add a dark theme to the whole app (surfaces, text, inputs), set by `prefers-color-scheme` and a toggle, and scope the chart tokens to it |
 | TD36 | **`pnpm test:e2e` is not in CI.** It needs the web build and a Chromium that Playwright finds on the machine (`NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`); Playwright is not a dependency of the repo | A change can break the web journeys without CI noticing | Add `playwright` as a dev dependency with its browser install step in CI, and run `pnpm test:e2e` there |
 
 ## 3. Needs a person
