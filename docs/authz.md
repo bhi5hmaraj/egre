@@ -54,6 +54,7 @@ Defaults:
 | To | Write or delete |
 |---|---|
 | Let participants see expenses | `ledger:x#participant` as `expense_viewer` of `ledger:x` |
+| Let participants see only the totals | `ledger:x#participant` as `summary_viewer` of `ledger:x` |
 | Let organizers see member detail | `ledger:x#organizer` as `member_detail_viewer` of `ledger:x` |
 | Make the summary public | `user:*` as `summary_viewer` of `ledger:x` |
 
