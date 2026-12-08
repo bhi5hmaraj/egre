@@ -4,6 +4,10 @@
 import {
   accountBalances,
   buildEntry,
+  formOfDraft,
+  pdfBytes,
+  sha256Of,
+  suggestFields,
   EntrySeq,
   exportJournal,
   memberBalances,
@@ -14,12 +18,14 @@ import {
   suggestSettlements,
 } from "@egre/accounting"
 import { type Catalog, type CommandName, defaultModules, modules as composedModules } from "@egre/api"
-import { type Actor, EntryId } from "@egre/domain"
+import { type Actor, EntryId, type Member as DomainMember } from "@egre/domain"
 import { Result } from "effect"
 import { isWrite, refusal, rolesOf, rules } from "./permissions.ts"
 import {
+  type Draft,
   type Entry,
   entriesIn,
+  type Import,
   type Grant,
   type Invite,
   type Ledger,
@@ -52,6 +58,9 @@ export interface Fresh {
   readonly entryId?: string
   readonly inviteId?: string
   readonly token?: string
+  readonly importId?: string
+  // One for each row of an import.finish, in order.
+  readonly draftIds?: ReadonlyArray<string>
 }
 
 export type Outcome =
@@ -124,6 +133,31 @@ export const logView = (row: LogRow) => ({
   selfApproved: row.selfApproved,
   nested: row.nested,
 })
+
+export const importView = (i: Import) => ({
+  id: i.id,
+  ledgerId: i.ledgerId,
+  filename: i.filename,
+  sha256: i.sha256,
+  uploadedBy: i.uploadedBy,
+  status: i.status,
+  error: i.error,
+  droppedRows: i.droppedRows,
+})
+
+export const draftView = (d: Draft) => ({
+  id: d.id,
+  ledgerId: d.ledgerId,
+  importId: d.importId,
+  status: d.status,
+  version: d.version,
+  fields: { ...d.fields, among: [...d.fields.among] },
+  counterparty: d.counterparty,
+  confidence: d.confidence,
+  entryId: d.entryId,
+})
+
+const byId = <T extends { readonly id: string }>(list: ReadonlyArray<T>) => [...list].sort((a, b) => cmp(a.id, b.id))
 
 export const actorJson = (actor: Actor) =>
   actor._tag === "user"
@@ -206,6 +240,17 @@ const post = (s: State, ledgerId: string, user: string | null, fresh: Fresh, mad
   }
   return done(entryView(entry), { ...s, entries: [...s.entries, entry] }, { selfApproved: entry.selfApproved })
 }
+
+// A pending draft of the ledger, or why there is none (D39).
+const pendingDraft = (s: State, ledgerId: string, draftId: string): Draft | Fail => {
+  const draft = s.drafts.find((d) => d.id === draftId && d.ledgerId === ledgerId)
+  if (draft === undefined) return fail("NotFound")
+  if (draft.status !== "pending") return fail("Conflict")
+  return draft
+}
+const isFail = (x: unknown): x is Fail => (x as Fail)._tag === "fail"
+
+const draftChanged = (d: Draft) => [{ table: "accounting.drafts", op: "UPDATE", rowId: d.id } as const]
 
 // Turns a module on in a space (D76): its row in space_modules, then its
 // enable command, run nested as the same actor. Accounting's opens the
@@ -467,6 +512,104 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
       s.log.filter((row) => row.spaceId === input.spaceId).reverse().slice(0, input.limit ?? 100).map(logView),
       s,
     ),
+
+  "import.create": (s, input, { user, fresh }) => {
+    // The extractor drafts for a person (D39); a job uploads nothing.
+    if (user === null) return fail("Unauthenticated")
+    if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
+    const sha256 = sha256Of(pdfBytes(input.content))
+    // The same file once per ledger.
+    if (s.imports.some((i) => i.ledgerId === input.ledgerId && i.sha256 === sha256)) return fail("Conflict")
+    const made: Import = {
+      id: fresh.importId ?? "",
+      ledgerId: input.ledgerId,
+      filename: input.filename.trim(),
+      sha256,
+      uploadedBy: user,
+      status: "pending",
+      error: null,
+      droppedRows: 0,
+    }
+    return done(importView(made), { ...s, imports: [...s.imports, made] }, {
+      changes: [{ table: "accounting.imports", op: "INSERT", rowId: made.id }],
+    })
+  },
+
+  "import.list": (s, input) => done(byId(s.imports.filter((i) => i.ledgerId === input.ledgerId)).map(importView), s),
+
+  "import.finish": (s, input, { fresh }) => {
+    const spaceId = spaceOf(s, input.ledgerId)
+    if (spaceId === undefined) return fail("NotFound")
+    const pending = s.imports.find((i) => i.id === input.importId && i.ledgerId === input.ledgerId)
+    if (pending === undefined) return fail("NotFound")
+    if (pending.status !== "pending") return fail("Conflict")
+    const outcome = input.outcome
+    const finished: Import = outcome._tag === "Extracted"
+      ? { ...pending, status: "ready", droppedRows: outcome.dropped }
+      : { ...pending, status: "failed", error: outcome.error }
+    const members = membersIn(s, spaceId) as ReadonlyArray<DomainMember>
+    const drafts: ReadonlyArray<Draft> = outcome._tag === "Failed" ? [] : outcome.rows.map((row, i) => ({
+      id: fresh.draftIds?.[i] ?? "",
+      ledgerId: input.ledgerId,
+      importId: pending.id,
+      status: "pending",
+      version: 1,
+      fields: suggestFields(row, members, pending.uploadedBy as never),
+      counterparty: row.counterparty.trim(),
+      confidence: row.confidence,
+      entryId: null,
+    }))
+    return done(
+      { import: importView(finished), drafts: drafts.map(draftView) },
+      { ...s, imports: replace(s.imports, finished), drafts: [...s.drafts, ...drafts] },
+      {
+        changes: [
+          { table: "accounting.imports", op: "UPDATE", rowId: finished.id },
+          ...drafts.map((d) => ({ table: "accounting.drafts", op: "INSERT", rowId: d.id }) as const),
+        ],
+      },
+    )
+  },
+
+  "draft.list": (s, input) =>
+    done(
+      byId(s.drafts.filter((d) =>
+        d.ledgerId === input.ledgerId && (input.importId === undefined || d.importId === input.importId)
+      )).map(draftView),
+      s,
+    ),
+
+  "draft.edit": (s, input) => {
+    const draft = pendingDraft(s, input.ledgerId, input.draftId)
+    if (isFail(draft)) return draft
+    if (draft.version !== input.version) return fail("StaleVersion")
+    const edited: Draft = { ...draft, fields: input.fields, version: draft.version + 1 }
+    return done(draftView(edited), { ...s, drafts: replace(s.drafts, edited) }, { changes: draftChanged(edited) })
+  },
+
+  "draft.accept": (s, input, { user, fresh }) => {
+    const draft = pendingDraft(s, input.ledgerId, input.draftId)
+    if (isFail(draft)) return draft
+    const form = formOfDraft(draft as never, membersIn(s, spaceOf(s, input.ledgerId)) as ReadonlyArray<DomainMember>)
+    if (typeof form === "string") return fail("InvalidEntry")
+    const built = buildEntry(form)
+    if (Result.isFailure(built)) return fail(built.failure._tag)
+    const posted = post(s, input.ledgerId, user, fresh, { ...built.success })
+    const entry = posted.state.entries.at(-1)!
+    const accepted: Draft = { ...draft, status: "approved", version: draft.version + 1, entryId: entry.id }
+    return done(
+      { draft: draftView(accepted), entry: posted.value },
+      { ...posted.state, drafts: replace(posted.state.drafts, accepted) },
+      { changes: draftChanged(accepted), selfApproved: entry.selfApproved },
+    )
+  },
+
+  "draft.discard": (s, input) => {
+    const draft = pendingDraft(s, input.ledgerId, input.draftId)
+    if (isFail(draft)) return draft
+    const discarded: Draft = { ...draft, status: "rejected", version: draft.version + 1 }
+    return done(draftView(discarded), { ...s, drafts: replace(s.drafts, discarded) }, { changes: draftChanged(discarded) })
+  },
 }
 
 // ---------------------------------------------------------------------------

@@ -79,6 +79,7 @@ export const ledgerRelations = (s: State, user: string, ledgerId: string) => {
     can_submit_expense: participant || organizer || treasurer,
     can_approve_expense: organizer || treasurer,
     can_record_money: treasurer,
+    can_import_statement: organizer || treasurer,
     can_export_full: expense_viewer && member_detail_viewer,
   } as const
 }
@@ -178,6 +179,13 @@ export const rules: { readonly [N in CommandName]: Rule } = {
   "entry.list": accounting(["read"], onLedger("can_export_full")),
   "balances.get": accounting(["read"], onLedger("can_view_member_detail")),
   "ledger.export": accounting(["read"], onLedger("can_export_full")),
+  "import.create": accounting(["draft"], onLedger("can_import_statement")),
+  "import.list": accounting(["read"], onLedger("can_import_statement")),
+  "import.finish": accounting(["draft"], onLedger("can_import_statement")),
+  "draft.list": accounting(["read"], onLedger("can_approve_expense")),
+  "draft.edit": accounting(["draft"], onLedger("can_approve_expense")),
+  "draft.accept": accounting(["post"], onLedger("can_approve_expense")),
+  "draft.discard": accounting(["draft"], onLedger("can_approve_expense")),
 }
 
 const refusedToAgents: ReadonlyArray<EffectTag> = ["post", "admin"]

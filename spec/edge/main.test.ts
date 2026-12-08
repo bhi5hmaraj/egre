@@ -162,8 +162,9 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
           ),
         )
         // Read and draft commands only: space.create and module.enable are
-        // admin commands, which agents never run (D39).
-        assert.strictEqual(tools.length, 6)
+        // admin commands, which agents never run (D39). Six of the core and
+        // accounting's money, six of the AI import.
+        assert.strictEqual(tools.length, 12)
 
         // SIGTERM: it stops serving, runs its finalizers and exits by itself,
         // with the code NodeRuntime.runMain gives an interrupted main.

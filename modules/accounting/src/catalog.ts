@@ -1,11 +1,12 @@
 // Accounting's commands: names, inputs and outputs (D70, D76). The bodies
 // are in src/commands/. The app composes this catalog with the core's.
 import { Limit, OnSpace } from "@egre/commands"
-import { EntryId, LedgerId, MemberId } from "@egre/domain"
+import { DraftId, EntryId, LedgerId, MemberId } from "@egre/domain"
 import { Schema } from "effect"
 import { EntryForm } from "./forms.ts"
+import { Draft, DraftFields, FileName, Import, ImportOutcome, PdfContent } from "./importing.ts"
 import { AccountBalance, Entry, Ledger, MemberBalance } from "./records.ts"
-import { EntrySeq, Paise } from "./values.ts"
+import { BankImportId, EntrySeq, Paise } from "./values.ts"
 
 // The input field of a command on one ledger.
 export const OnLedger = { ledgerId: LedgerId }
@@ -56,6 +57,57 @@ export const AccountingCatalog = {
     effects: ["read"],
     input: Schema.Struct(OnLedger),
     success: Schema.Struct({ journal: Schema.String }),
+  },
+  // AI import (D9, D39). Stores a PDF for the extractor, which reads it in
+  // the background and drafts its rows with import.finish.
+  "import.create": {
+    effects: ["draft"],
+    input: Schema.Struct({
+      ...OnLedger,
+      filename: FileName,
+      contentType: Schema.Literal("application/pdf"),
+      content: PdfContent,
+    }),
+    success: Import,
+  },
+  "import.list": {
+    effects: ["read"],
+    input: Schema.Struct(OnLedger),
+    success: Schema.Array(Import),
+  },
+  // What the extractor made of a pending import: one draft per row, or why
+  // it failed. Run by the extractor as an agent for the uploader (D39).
+  "import.finish": {
+    effects: ["draft"],
+    input: Schema.Struct({ ...OnLedger, importId: BankImportId, outcome: ImportOutcome }),
+    success: Schema.Struct({ import: Import, drafts: Schema.Array(Draft) }),
+  },
+  "draft.list": {
+    effects: ["read"],
+    input: Schema.Struct({ ...OnLedger, importId: Schema.optional(BankImportId) }),
+    success: Schema.Array(Draft),
+  },
+  // A person changes a pending draft's fields, at the version they read.
+  "draft.edit": {
+    effects: ["draft"],
+    input: Schema.Struct({
+      ...OnLedger,
+      draftId: DraftId,
+      version: Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1))),
+      fields: DraftFields,
+    }),
+    success: Draft,
+  },
+  // A person posts a pending draft, as entry.record posts a form (D39).
+  "draft.accept": {
+    effects: ["post"],
+    input: Schema.Struct({ ...OnLedger, draftId: DraftId }),
+    success: Schema.Struct({ draft: Draft, entry: Entry }),
+  },
+  "draft.discard": {
+    effects: ["draft"],
+    input: Schema.Struct({ ...OnLedger, draftId: DraftId }),
+    success: Draft,
   },
 } as const
 

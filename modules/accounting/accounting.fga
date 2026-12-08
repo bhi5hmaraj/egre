@@ -47,7 +47,8 @@ type ledger
     define can_record_money: treasurer
     define can_change_visibility: owner
     define can_issue_receipt: treasurer
-    define can_import_statement: treasurer
+    # Upload a statement, receipt or invoice for the AI import (D9).
+    define can_import_statement: organizer or treasurer
     define can_export_full: expense_viewer and member_detail_viewer
 
 # A journal entry. Every entry has a ledger. An entry that spends money or
