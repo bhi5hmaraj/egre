@@ -3,11 +3,12 @@
 // file. Change it only with the lead (D70).
 import type { FgaObject, FgaType, RelationOf } from "@egre/authz"
 import type { Books, Invites, Ledgers, Members } from "@egre/db"
-import type { Ids } from "@egre/db"
+
 import {
   type Actor,
   type CommandId,
   type EffectTag,
+  type Ids,
   Forbidden,
   type IdempotencyConflict,
   type InvalidInput,
