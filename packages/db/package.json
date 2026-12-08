@@ -10,11 +10,9 @@
   "dependencies": {
     "effect": "4.2.1",
     "@effect/sql-pg": "4.2.1",
-    "@egre/domain": "workspace:*",
-    "@egre/ledger": "workspace:*"
+    "@egre/domain": "workspace:*"
   },
   "devDependencies": {
-    "testcontainers": "12.2.2",
     "@testcontainers/postgresql": "12.2.2",
     "@types/node": "22.19.3"
   }

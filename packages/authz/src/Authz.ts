@@ -1,12 +1,13 @@
 // The Authz service: permission checks and relationship tuples, over OpenFGA
 // (D7). Every command checks its permission here (D45, invariant 5).
-import { type EntryId, Forbidden, type LedgerId, type MemberId, type Role, type UserId } from "@egre/domain"
+import { Forbidden, type LedgerId, type MemberId, type Role, type UserId } from "@egre/domain"
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
 import { type FgaType, loadModel, type RelationOf, sameModel } from "./model.ts"
 import { maxTuplesPerWrite, OpenFga, type ReadFilter } from "./OpenFga.ts"
 import {
+  type EntryTuples,
   type FgaObject,
   Grantee,
   type GranteeFor,
@@ -28,16 +29,6 @@ export interface CheckOptions {
 export interface TupleChanges {
   readonly writes?: ReadonlyArray<TupleKey>
   readonly deletes?: ReadonlyArray<TupleKey>
-}
-
-export interface EntryTuples {
-  readonly id: EntryId
-  readonly ledgerId: LedgerId
-  // Spends money or brings it in from outside, so expense viewers see it.
-  readonly spending: boolean
-  // The members with a posting on the entry.
-  readonly parties: ReadonlyArray<MemberId>
-  readonly submitter?: UserId | undefined
 }
 
 export class Authz extends Context.Service<

@@ -16,8 +16,8 @@ export const Actor = Schema.Union([UserActor, AgentActor, SystemActor])
 export type Actor = typeof Actor.Type
 
 // What a command does to the world (D37).
-export const Effect_ = Schema.Literals(["read", "draft", "post", "admin", "external", "spend"])
-export type EffectTag = typeof Effect_.Type
+export const EffectTag = Schema.Literals(["read", "draft", "post", "admin", "external", "spend"])
+export type EffectTag = typeof EffectTag.Type
 
 // Roles on a ledger, as the app shows them (D46). They map to relations in
 // the permission model: admin is organizer and treasurer.

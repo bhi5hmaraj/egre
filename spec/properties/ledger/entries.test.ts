@@ -2,17 +2,24 @@
 // (docs/testing.md, "Entries").
 
 import { describe, expect, it } from "@effect/vitest"
-import { AccountPath, InvalidEntry, NewEntry, type Paise, Posting, Unbalanced } from "@egre/domain"
+import {
+  AccountPath,
+  type EntryForm,
+  type Holder,
+  InvalidEntry,
+  type MemberRef,
+  NewEntry,
+  type PaidBy,
+  type Paise,
+  Posting,
+  Unbalanced,
+} from "@egre/domain"
 import {
   accountBalances,
   buildEntry,
   canonicalEntry,
   decodeCanonicalEntry,
-  type EntryForm,
-  type Holder,
-  type MemberRef,
   membersOf,
-  type PaidBy,
   reverse,
   splitByWeights,
   validateEntry,
@@ -81,6 +88,10 @@ const expectedDeltas = (form: EntryForm): Map<string, number> => {
       add(holderAccount(form.to), form.amount)
       add(holderAccount(form.from), -form.amount)
       break
+    case "settlement":
+      add(member(form.to), form.amount)
+      add(member(form.from), -form.amount)
+      break
   }
   for (const [k, v] of d) if (v === 0) d.delete(k)
   return d
@@ -104,6 +115,8 @@ const expectedProblem = (form: EntryForm): string | undefined => {
       return twice(form.lines.map((l) => l.member)) ? "charged twice" : undefined
     case "handover":
       return holderAccount(form.from) === holderAccount(form.to) ? "same holder" : undefined
+    case "settlement":
+      return form.from.id === form.to.id ? "same member" : undefined
     default:
       return undefined
   }

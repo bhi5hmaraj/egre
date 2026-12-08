@@ -1,6 +1,6 @@
 import { PgClient } from "@effect/sql-pg"
-import type { CommandId } from "@egre/domain"
-import { Cause, Config, Context, Effect, Layer, Redacted, Schedule, Schema, String } from "effect"
+import { type CommandId, Retry } from "@egre/domain"
+import { Cause, Config, Context, Effect, Layer, Redacted, Schema, String } from "effect"
 import { SqlClient } from "effect/sql"
 import { SqlError } from "effect/sql/SqlError"
 
@@ -39,12 +39,8 @@ export const PgLive: Layer.Layer<PgClient.PgClient | SqlClient.SqlClient, SqlErr
   }),
 )
 
-// D57: SerializationError and DeadlockError run the whole transaction again,
-// never one statement. Exponential from 20 ms, jittered, at most 5 retries.
-export const transientDb = Schedule.exponential("20 millis").pipe(Schedule.jittered, Schedule.upTo({ times: 5 }))
-
 // Whether a failure (typed or a defect) is a transient database error.
-export const isTransientSqlError = (u: unknown): u is SqlError =>
+const isTransientSqlError = (u: unknown): u is SqlError =>
   u instanceof SqlError && (u.reason._tag === "SerializationError" || u.reason._tag === "DeadlockError")
 
 // Internal marker: an attempt failed for a reason that a retry may fix. It is
@@ -101,7 +97,7 @@ export class Db extends Context.Service<Db, {
                 ? Effect.fail(new TransientDbFailure({ cause: defect }))
                 : Effect.failCause(Cause.die(defect)),
             ),
-            Effect.retry({ schedule: transientDb, while: isTransientFailure }),
+            Effect.retry({ schedule: Retry.transientDb, while: isTransientFailure }),
             Effect.catchIf(isTransientFailure, (e) => Effect.die(e.cause)),
           ) as Effect.Effect<A, Exclude<E, SqlError>, R>
         })

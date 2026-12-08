@@ -1,12 +1,11 @@
-import { Conflict, type Email, type LedgerId, Member, MemberId, NotFound, type Slug, type UserId } from "@egre/domain"
+import { Conflict, type Email, type Handle, Ids, type LedgerId, Member, MemberId, NotFound, type UserId } from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { Ids } from "./Ids.ts"
 import { firstRow, isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
 
 export interface NewMember {
   readonly ledgerId: LedgerId
-  readonly handle: Slug
+  readonly handle: Handle
   readonly displayName: string
   readonly email: Email | null
 }
@@ -22,7 +21,7 @@ export class Members extends Context.Service<Members, {
   readonly create: (input: NewMember) => Effect.Effect<Member, Conflict | NotFound>
   readonly get: (id: MemberId) => Effect.Effect<Member, NotFound>
   readonly list: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<Member>>
-  readonly findByHandle: (ledgerId: LedgerId, handle: Slug) => Effect.Effect<Member, NotFound>
+  readonly findByHandle: (ledgerId: LedgerId, handle: Handle) => Effect.Effect<Member, NotFound>
   readonly findByUser: (ledgerId: LedgerId, userId: UserId) => Effect.Effect<Member, NotFound>
   readonly update: (id: MemberId, changes: MemberChanges) => Effect.Effect<Member, NotFound>
   // Links the member to a user (D47). Linking again to the same user does
@@ -66,7 +65,7 @@ export class Members extends Context.Service<Members, {
         return yield* decodeAll(rows)
       }, Effect.orDie)
 
-      const findByHandle = Effect.fn("Members.findByHandle")(function* (ledgerId: LedgerId, handle: Slug) {
+      const findByHandle = Effect.fn("Members.findByHandle")(function* (ledgerId: LedgerId, handle: Handle) {
         const rows = yield* Effect.orDie(
           sql`SELECT ${columns} FROM members WHERE ledger_id = ${ledgerId} AND handle = ${handle}`,
         )

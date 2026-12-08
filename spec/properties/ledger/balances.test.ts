@@ -1,17 +1,18 @@
 // Balances and who owes whom (docs/testing.md, "Balances").
 
 import { describe, expect, it } from "@effect/vitest"
-import type { AccountPath, MemberId, Paise } from "@egre/domain"
+import type { AccountPath, Amount, CalendarDate, MemberId, Paise } from "@egre/domain"
 import {
   accountBalances,
   addBalances,
   applyTransfers,
+  buildEntry,
   custodyBalances,
   memberBalances,
   suggestSettlements,
   totalOf,
 } from "@egre/ledger"
-import { Arbitrary, Schema } from "effect"
+import { Arbitrary, Result, Schema } from "effect"
 import { groupLedger, ledger, memberBalanceList, runs } from "./generators.ts"
 
 const options = { arbitrary: { runs: runs(200), size: 30 } }
@@ -138,4 +139,28 @@ describe("who owes whom", () => {
     expect(residual.size).toBe(0)
     expect(applyTransfers(balances, transfers).size).toBe(0)
   }, options)
+
+  it.prop(
+    "in a group, posting the suggested transfers as settlement entries clears every member",
+    [groupLedger],
+    ([{ entries, members }]) => {
+      const byId = new Map(members.map((m) => [m.id, m]))
+      const { transfers } = suggestSettlements(memberBalances(entries))
+      const settlements = transfers.map((t) =>
+        Result.getOrThrow(buildEntry({
+          _tag: "settlement",
+          date: "2026-01-31" as CalendarDate,
+          payee: "Settle up",
+          memo: "",
+          source: "manual",
+          sourceRef: null,
+          from: byId.get(t.from)!,
+          to: byId.get(t.to)!,
+          amount: t.amount as Amount,
+        }))
+      )
+      expect(memberBalances([...entries, ...settlements]).size).toBe(0)
+    },
+    options,
+  )
 })

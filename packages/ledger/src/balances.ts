@@ -1,4 +1,4 @@
-import { type AccountPath, AccountBalance, type MemberId, type Paise } from "@egre/domain"
+import type { AccountPath, MemberId, Paise } from "@egre/domain"
 import { compareAccounts, isCustodyAccount, isMemberAccount } from "./accounts.ts"
 
 // Balances are sums of postings (docs/accounting.md). Every function here
@@ -40,9 +40,6 @@ export const accountBalances = (entries: Iterable<HasPostings>): Balances => {
   return sortedNonZero(totals, compareAccounts)
 }
 
-/** The balance of one account: 0 if it has none. */
-export const balanceOf = (balances: Balances, account: AccountPath): Paise => balances.get(account) ?? (0 as Paise)
-
 /** The sum of two sets of balances. */
 export const addBalances = (a: Balances, b: Balances): Balances => {
   const totals = new Map<AccountPath, number>(a)
@@ -56,10 +53,6 @@ export const totalOf = (balances: ReadonlyMap<unknown, Paise>): Paise => {
   for (const amount of balances.values()) total = safe(total + amount)
   return total as Paise
 }
-
-/** Balances as domain records, in chart order. */
-export const toAccountBalances = (balances: Balances): ReadonlyArray<AccountBalance> =>
-  [...balances].map(([account, amount]) => new AccountBalance({ account, amount }))
 
 /** A posting that may belong to a member. Domain postings fit. */
 export interface MemberAmountAt extends AmountAt {

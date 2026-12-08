@@ -1,22 +1,36 @@
 // Round trips through the database services, against the real schema.
-import {
-  Books,
-  CommandLog,
-  CommandLogRecord,
-  Db,
-  hashInviteToken,
-  Invites,
-  Ledgers,
-  Members,
-  ReversalInput,
-} from "@egre/db"
+import { Books, CommandLog, Db, hashInviteToken, Invites, Ledgers, Members } from "@egre/db"
 import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
-import { AgentActor, CalendarDate, CommandId, Email, Ledger, Member, Slug, UserId } from "@egre/domain"
+import {
+  AgentActor,
+  CalendarDate,
+  CommandId,
+  CommandLogRecord,
+  Email,
+  EntryKind,
+  Handle,
+  Ledger,
+  Member,
+  ReversalInput,
+  Slug,
+  UserId,
+} from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Option, Ref } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
-import { append, makeLedger, makeMember, newEntry, orgId, posting, rawId, spend } from "./fixtures.ts"
+import {
+  append,
+  makeLedger,
+  makeMember,
+  newEntry,
+  orgId,
+  pgError,
+  posting,
+  rawCommand,
+  rawId,
+  spend,
+} from "./fixtures.ts"
 
 layer(PgTestServer.layer)("database services", (it) => {
   it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
@@ -54,7 +68,7 @@ layer(PgTestServer.layer)("database services", (it) => {
           ["asha", "dev"],
         )
         const taken = yield* asCommand(
-          members.create({ ledgerId: ledger.id, handle: Slug.make("asha"), displayName: "Asha 2", email: null }),
+          members.create({ ledgerId: ledger.id, handle: Handle.make("asha"), displayName: "Asha 2", email: null }),
         ).pipe(Effect.flip)
         assert.strictEqual(taken._tag, "Conflict")
         const updated = yield* asCommand(
@@ -71,6 +85,25 @@ layer(PgTestServer.layer)("database services", (it) => {
         assert.strictEqual(twice._tag, "Conflict")
         const other = yield* asCommand(members.linkUser(asha.id, UserId.make("someone-else"))).pipe(Effect.flip)
         assert.strictEqual(other._tag, "Conflict")
+      }))
+
+    it.effect("the database refuses the reserved handle \"others\"", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const ledger = yield* makeLedger()
+        const error = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* rawCommand(rawId())
+              yield* sql`
+                INSERT INTO members (id, ledger_id, handle, display_name)
+                VALUES (${rawId()}, ${ledger.id}, 'others', 'Everyone else')`
+            }),
+          )
+          .pipe(Effect.flip)
+        const pg = pgError(error)
+        assert.strictEqual(pg.code, "23514")
+        assert.strictEqual(pg.constraint, "members_handle_check")
       }))
 
     it.effect("Invites: the token is stored only as a hash and claims once", () =>
@@ -240,6 +273,17 @@ layer(PgTestServer.layer)("database services", (it) => {
           byMember.filter((b) => b.memberId === memberId).map((b) => [b.account, b.amount])
         assert.deepStrictEqual(amountOf(asha.id), [["Assets:Members:asha", 2_250]])
         assert.deepStrictEqual(amountOf(dev.id), [["Assets:Members:dev", -2_250]])
+      }))
+
+    it.effect("Books: stores an entry of every kind the domain names", () =>
+      Effect.gen(function* () {
+        const ledger = yield* makeLedger()
+        // Reversals need an entry to reverse; spec/guards/reversals.test.ts has them.
+        for (const kind of EntryKind.literals.filter((k) => k !== "reversal")) {
+          const postings = [posting("Expenses:Food", 100), posting("Assets:Bank:main", -100)]
+          const entry = yield* append(ledger.id, newEntry(postings, { kind }))
+          assert.strictEqual(entry.kind, kind)
+        }
       }))
 
     it.effect("Books: an entry records its command and self-approval", () =>

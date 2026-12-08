@@ -1,8 +1,7 @@
 import { PgClient } from "@effect/sql-pg"
-import { Actor, type CommandId, IdempotencyConflict, type LedgerId, NotFound } from "@egre/domain"
+import { Actor, type CommandId, CommandLogRecord, IdempotencyConflict, type LedgerId, NotFound, RowChange } from "@egre/domain"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { firstRow, isUniqueViolation } from "./internal.ts"
-import { CommandLogRecord, RowChange } from "./schemas.ts"
 
 // The command log and the row changes: who did what, and what exactly
 // changed (D40). Both tables are insert-only for the app (D41); row changes

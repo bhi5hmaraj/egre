@@ -20,12 +20,8 @@ import { ledger, runs } from "./generators.ts"
 const options = { arbitrary: { runs: runs(50), size: 30 }, timeout: 120_000 }
 
 const run = (tool: string, args: ReadonlyArray<string>, journal: string): string => {
-  // hledger reads its input in the locale's encoding, so it needs a UTF-8 locale.
-  const result = spawnSync(tool, args, {
-    input: journal,
-    encoding: "utf8",
-    env: { ...process.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
-  })
+  // hledger needs a UTF-8 locale; vitest.config.ts sets one for every test.
+  const result = spawnSync(tool, args, { input: journal, encoding: "utf8" })
   if (result.error !== undefined) throw result.error
   if (result.status !== 0 || result.stderr.trim() !== "") {
     throw new Error(`${tool} ${args.join(" ")} failed (${result.status}):\n${result.stderr}\n--- journal ---\n${journal}`)

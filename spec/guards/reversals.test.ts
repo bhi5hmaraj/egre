@@ -1,8 +1,8 @@
 // D3, D40, invariant 2: a correction is a reversal with a reason. An entry is
 // reversed at most once, by an entry of its own ledger.
-import { Books, ReversalInput } from "@egre/db"
+import { Books } from "@egre/db"
 import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
-import { CalendarDate, type EntryId, type LedgerId } from "@egre/domain"
+import { CalendarDate, type EntryId, type LedgerId, ReversalInput } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"

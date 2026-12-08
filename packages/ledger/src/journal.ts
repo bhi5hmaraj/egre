@@ -23,7 +23,7 @@ export interface JournalTransaction {
 }
 
 /** The tags an export may write. Each is declared, for `ledger --pedantic`. */
-export const EXPORT_TAGS = ["egre-entry", "egre-kind", "egre-links", "egre-covers"] as const
+const EXPORT_TAGS = ["egre-entry", "egre-kind", "egre-links", "egre-covers"] as const
 
 /**
  * Entries as journal transactions, in the given order. A reversal and the

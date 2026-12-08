@@ -78,7 +78,7 @@ These are aggregates. What any one person gave is visible only to that person an
 
 ## Rounding
 
-₹100 split 3 ways is 3333, 3333 and 3334 paise. Egre splits by the largest remainder: each share is rounded down, and the paise left over go one at a time to the largest remainders. Ties go by a fixed order (weight, then person ID). The same input always gives the same split, and the split always sums to the total.
+₹100 split 3 ways is 3333, 3333 and 3334 paise. Egre splits by the largest remainder: each share is rounded down, and the paise left over go one at a time to the largest remainders. Ties go to the person listed first in the split (D61). The same input always gives the same split, and the split always sums to the total.
 
 ## Closing
 

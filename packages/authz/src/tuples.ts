@@ -4,19 +4,9 @@
 // Egre, such as granting a role or posting an entry. The service writes them,
 // and the outbox (D31) can store them as they are, since `TupleKey` is a
 // schema.
-import type { EntryId, LedgerId, MemberId, OrgId, Role, UserId } from "@egre/domain"
+import type { BankImportId, EntryId, LedgerId, MemberId, OrgId, ReceiptId, Role, UserId } from "@egre/domain"
 import { DateTime, Schema } from "effect"
 import type { FgaType, LedgerRole, OrgRole, RelationOf } from "./model.ts"
-
-// Receipts and bank imports have no id in the domain yet. Promote these when
-// they do.
-const Uuid = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)),
-)
-export const ReceiptId = Uuid.pipe(Schema.brand("ReceiptId"))
-export type ReceiptId = typeof ReceiptId.Type
-export const BankImportId = Uuid.pipe(Schema.brand("BankImportId"))
-export type BankImportId = typeof BankImportId.Type
 
 // The id type of each object type.
 export interface IdOf {
@@ -117,6 +107,17 @@ export const VisibilityPolicy = {
   group: ["participants_see_expenses", "participants_see_member_detail"],
 } as const satisfies Record<string, ReadonlyArray<VisibilityGrant>>
 
+// What the tuples of a posted entry need.
+export interface EntryTuples {
+  readonly id: EntryId
+  readonly ledgerId: LedgerId
+  // Spends money or brings it in from outside, so expense viewers see it.
+  readonly spending: boolean
+  // The members with a posting on the entry.
+  readonly parties: ReadonlyArray<MemberId>
+  readonly submitter?: UserId | undefined
+}
+
 export const Tuples = {
   // The ledger belongs to an org, so org roles reach into it.
   ledgerInOrg: (ledger: LedgerId, org: OrgId): ReadonlyArray<TupleKey> => [
@@ -161,16 +162,8 @@ export const Tuples = {
     tuple(`user:${user}`, "user", Obj.member(member)),
   ],
 
-  // The tuples for a posted entry. `spending` is true for an entry that
-  // spends money or brings it in from outside, which expense viewers may see.
-  // Parties are the members with a posting on the entry.
-  entry: (entry: {
-    readonly id: EntryId
-    readonly ledgerId: LedgerId
-    readonly spending: boolean
-    readonly parties: ReadonlyArray<MemberId>
-    readonly submitter?: UserId | undefined
-  }): ReadonlyArray<TupleKey> => {
+  // The tuples for a posted entry.
+  entry: (entry: EntryTuples): ReadonlyArray<TupleKey> => {
     const object = Obj.entry(entry.id)
     const parties = [...new Set(entry.parties)]
     return [

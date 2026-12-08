@@ -57,7 +57,9 @@ CREATE TABLE ledgers (
 CREATE TABLE members (
   id           uuid PRIMARY KEY,
   ledger_id    uuid NOT NULL REFERENCES ledgers (id),
-  handle       text NOT NULL CHECK (handle ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
+  -- "others" is reserved: a participant's view sums everyone else into
+  -- Assets:Members:others.
+  handle       text NOT NULL CHECK (handle ~ '^[a-z0-9][a-z0-9-]{0,39}$' AND handle <> 'others'),
   display_name text NOT NULL CHECK (btrim(display_name) <> ''),
   email        text NULL,
   phone        text NULL,
@@ -157,7 +159,7 @@ CREATE TABLE entries (
   date          date NOT NULL,
   kind          text NOT NULL CHECK (kind IN (
                   'spend', 'split', 'spend+split', 'charge', 'payment', 'contribution',
-                  'donation', 'reimbursement', 'handover', 'reversal')),
+                  'donation', 'reimbursement', 'handover', 'settlement', 'reversal')),
   payee         text NOT NULL CHECK (btrim(payee) <> ''),
   memo          text NOT NULL DEFAULT '',
   reverses_id   uuid NULL,

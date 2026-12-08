@@ -1,7 +1,6 @@
 // Readable ids for the permission scenarios. Each test has its own store, so
 // fixed ids do not collide.
-import { EntryId, LedgerId, MemberId, OrgId, UserId } from "@egre/domain"
-import { BankImportId, ReceiptId } from "@egre/authz"
+import { BankImportId, EntryId, LedgerId, MemberId, OrgId, ReceiptId, UserId } from "@egre/domain"
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
 

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Pinned, not ubuntu-latest, so that the apt versions below exist.
+    runs-on: ubuntu-24.04
+    env:
+      FGA_VERSION: "0.9.0"
+    steps:
+      - uses: actions/checkout@v4
+      # Takes the pnpm version from packageManager in package.json.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install hledger and ledger
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends hledger=1.30.1-1 ledger=3.3.2-1build4
+      - name: Install the fga CLI
+        run: |
+          curl -fsSL "https://github.com/openfga/cli/releases/download/v${FGA_VERSION}/fga_${FGA_VERSION}_linux_amd64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin fga
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm test:authz

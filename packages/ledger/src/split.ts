@@ -1,12 +1,4 @@
-import { type Paise, Weight } from "@egre/domain"
-import { Schema } from "effect"
-
-/**
- * A weight in a split: a positive Weight, or 0 for someone who is listed but
- * takes no share. A member with weight 0 always gets 0 (docs/testing.md).
- */
-export const ShareWeight = Schema.Union([Weight, Schema.Literal(0)])
-export type ShareWeight = typeof ShareWeight.Type
+import type { Paise, ShareWeight, Weight } from "@egre/domain"
 
 const toPaise = (n: bigint): Paise => {
   const value = Number(n)

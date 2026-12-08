@@ -1,12 +1,11 @@
 // A participant's view of the books (D6, docs/testing.md "Projections").
 
 import { describe, expect, it } from "@effect/vitest"
-import type { AccountPath } from "@egre/domain"
+import type { AccountPath, MemberRef } from "@egre/domain"
 import {
   accountBalances,
   type ExportEntry,
   isMemberAccount,
-  type MemberRef,
   participantCanSee,
   participantView,
 } from "@egre/ledger"
@@ -119,14 +118,14 @@ describe("a participant's view", () => {
   )
 
   it.prop(
-    "by default, a participant never sees another member's payment, contribution or reimbursement",
+    "by default, a participant never sees another member's payment, contribution, reimbursement or settlement",
     [ledger(), pick],
     ([l, k]) => {
       const viewer = viewerOf(l, k)
       const own = `Assets:Members:${viewer.handle}`
       const canSee = participantCanSee(viewer.handle)
       for (const e of l.entries) {
-        const private_ = ["payment", "contribution", "reimbursement"].includes(e.kind)
+        const private_ = ["payment", "contribution", "reimbursement", "settlement"].includes(e.kind)
         if (private_ && !e.postings.some((p) => p.account === own)) expect(canSee(e)).toBe(false)
       }
     },

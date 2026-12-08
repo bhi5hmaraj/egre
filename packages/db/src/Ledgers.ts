@@ -1,16 +1,16 @@
 import {
   Conflict,
+  Ids,
   Ledger,
-  LedgerId,
+  type LedgerId,
   type LedgerKind,
   type LedgerStatus,
   NotFound,
   type OrgId,
   type Slug,
 } from "@egre/domain"
-import { Context, Effect, Layer, Option, Schema } from "effect"
-import { SqlClient, SqlSchema } from "effect/sql"
-import { Ids } from "./Ids.ts"
+import { Context, Effect, Layer, Schema } from "effect"
+import { SqlClient } from "effect/sql"
 import { firstRow, isUniqueViolation } from "./internal.ts"
 
 export interface NewLedger {
@@ -36,15 +36,7 @@ export class Ledgers extends Context.Service<Ledgers, {
 
       const columns = sql.literal("id, org_id, kind, slug, name, currency, status")
 
-      const findById = SqlSchema.findOneOption({
-        Request: LedgerId,
-        Result: Ledger,
-        execute: (id) => sql`SELECT ${columns} FROM ledgers WHERE id = ${id}`,
-      })
-
       const notFound = (id: string) => new NotFound({ resource: "ledger", id })
-
-      const returning = (id: string) => (rows: ReadonlyArray<unknown>) => firstRow(Ledger, rows, () => notFound(id))
 
       const create = Effect.fn("Ledgers.create")(function* (input: NewLedger) {
         const id = yield* ids.next
@@ -60,25 +52,25 @@ export class Ledgers extends Context.Service<Ledgers, {
       })
 
       const get = Effect.fn("Ledgers.get")(function* (id: LedgerId) {
-        const found = yield* Effect.orDie(findById(id))
-        return yield* Option.match(found, { onNone: () => Effect.fail(notFound(id)), onSome: Effect.succeed })
+        const rows = yield* Effect.orDie(sql`SELECT ${columns} FROM ledgers WHERE id = ${id}`)
+        return yield* firstRow(Ledger, rows, () => notFound(id))
       })
 
       const findBySlug = Effect.fn("Ledgers.findBySlug")(function* (orgId: OrgId, slug: Slug) {
         const rows = yield* Effect.orDie(sql`SELECT ${columns} FROM ledgers WHERE org_id = ${orgId} AND slug = ${slug}`)
-        return yield* returning(slug)(rows)
+        return yield* firstRow(Ledger, rows, () => notFound(slug))
       })
 
       const rename = Effect.fn("Ledgers.rename")(function* (id: LedgerId, name: string) {
         const rows = yield* Effect.orDie(sql`UPDATE ledgers SET name = ${name} WHERE id = ${id} RETURNING ${columns}`)
-        return yield* returning(id)(rows)
+        return yield* firstRow(Ledger, rows, () => notFound(id))
       })
 
       const setStatus = Effect.fn("Ledgers.setStatus")(function* (id: LedgerId, status: LedgerStatus) {
         const rows = yield* Effect.orDie(
           sql`UPDATE ledgers SET status = ${status} WHERE id = ${id} RETURNING ${columns}`,
         )
-        return yield* returning(id)(rows)
+        return yield* firstRow(Ledger, rows, () => notFound(id))
       })
 
       return Ledgers.of({ create, get, findBySlug, rename, setStatus })

@@ -9,50 +9,42 @@
 //     })
 //   })
 //
-// The container starts once for each test file. When EGRE_OPENFGA_URL is set,
-// for example by ./globalSetup.ts or by a developer running OpenFGA by hand,
-// that server is used instead and no container starts.
-import { Config, Effect, Layer, Option, Schema } from "effect"
+// One OpenFGA container serves the whole run: spec/globalSetup.ts starts it
+// and sets EGRE_OPENFGA_URL. A developer may point that variable at an
+// OpenFGA they run by hand.
+import { Config, Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
-import { GenericContainer, type StartedTestContainer, Wait } from "testcontainers"
+import { GenericContainer, Wait } from "testcontainers"
 import { Authz } from "../Authz.ts"
 import { OpenFga } from "../OpenFga.ts"
 
-export const openFgaImage = "openfga/openfga:latest"
+// Pinned, so every run and CI test against the same server.
+export const openFgaImage = "openfga/openfga:v1.23.0"
 const apiPort = 8080
+const apiUrlVariable = "EGRE_OPENFGA_URL"
 
-export class ContainerFailed extends Schema.TaggedError<ContainerFailed>()("ContainerFailed", {
-  cause: Schema.Defect(),
-}) {}
-
-// Start OpenFGA with the in-memory datastore and return its HTTP address.
-// The container stops when the scope closes.
+// Starts OpenFGA with the in-memory datastore for the scope. Returns the
+// variable that OpenFgaTest.container reads, and its value.
 export const startOpenFga = Effect.acquireRelease(
-  Effect.tryPromise({
-    try: () =>
-      new GenericContainer(openFgaImage)
-        .withCommand(["run", "--datastore-engine", "memory"])
-        .withExposedPorts(apiPort)
-        .withWaitStrategy(Wait.forHttp("/healthz", apiPort).forStatusCode(200))
-        .withStartupTimeout(60_000)
-        .start(),
-    catch: (cause) => new ContainerFailed({ cause }),
-  }),
-  (container: StartedTestContainer) =>
-    Effect.tryPromise({ try: () => container.stop(), catch: (cause) => new ContainerFailed({ cause }) }).pipe(
-      Effect.ignore,
-    ),
+  Effect.tryPromise(() =>
+    new GenericContainer(openFgaImage)
+      .withCommand(["run", "--datastore-engine", "memory"])
+      .withExposedPorts(apiPort)
+      .withWaitStrategy(Wait.forHttp("/healthz", apiPort).forStatusCode(200))
+      .withStartupTimeout(60_000)
+      .start()
+  ),
+  (container) => Effect.promise(() => container.stop()),
 ).pipe(
-  Effect.map((container) => `http://${container.getHost()}:${container.getMappedPort(apiPort)}`),
+  Effect.map((container) => [apiUrlVariable, `http://${container.getHost()}:${container.getMappedPort(apiPort)}`] as const),
   Effect.orDie,
 )
 
 export const OpenFgaTest = {
-  // An OpenFga client for a server shared by the tests of one file.
+  // An OpenFga client for the run's server.
   container: Layer.unwrap(
     Effect.gen(function* () {
-      const given = yield* Config.option(Config.String("EGRE_OPENFGA_URL")).pipe(Effect.orDie)
-      const apiUrl = Option.isSome(given) ? given.value : yield* startOpenFga
+      const apiUrl = yield* Config.String(apiUrlVariable).pipe(Effect.orDie)
       return OpenFga.layerAt({ apiUrl })
     }),
   ).pipe(Layer.provide(FetchHttpClient.layer)),

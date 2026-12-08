@@ -2,17 +2,19 @@
 // schemas through effect/Arbitrary, then are bent towards realistic ledgers:
 // a small roster of members, a few banks and categories, valid dates.
 
-import { type CalendarDate, Category, type EntryId, type Paise, Slug } from "@egre/domain"
 import {
-  buildEntry,
+  type CalendarDate,
+  Category,
+  type EntryId,
   EntryForm,
-  type ExportEntry,
   type Holder,
   MemberRef,
   type PaidBy,
-  reverse,
+  type Paise,
   type ShareWeight,
-} from "@egre/ledger"
+  Slug,
+} from "@egre/domain"
+import { buildEntry, type ExportEntry, reverse } from "@egre/ledger"
 import { Arbitrary, Result, Schema } from "effect"
 
 /** Runs for each property: more at night (EGRE_NIGHTLY=1). */
@@ -44,7 +46,7 @@ export const weights: Arbitrary.Arbitrary<ReadonlyArray<ShareWeight>> = Arbitrar
   maxLength: 15,
 }).pipe(Arbitrary.filter((ws) => ws.some((w) => w > 0)))
 
-/** A valid calendar date. The CalendarDate pattern alone allows 31 February. */
+/** A calendar date from 2020 to 2030, so that ledgers look real. */
 export const date: Arbitrary.Arbitrary<CalendarDate> = Arbitrary.all([
   intBetween(2020, 2030),
   intBetween(1, 12),
@@ -138,6 +140,8 @@ export const fitForm = (
       return { ...base, member: member(base.member), paidFrom: holder(base.paidFrom) }
     case "handover":
       return { ...base, from: holder(base.from), to: holder(base.to) }
+    case "settlement":
+      return { ...base, from: member(base.from), to: member(base.to) }
   }
 }
 
@@ -196,21 +200,26 @@ export const ledger = (maxEntries = 25): Arbitrary.Arbitrary<GeneratedLedger> =>
   }).pipe(Arbitrary.map(({ dates, forms, members, reversals }) => numberEntries(members, forms, dates, reversals)))
 
 /**
- * A Splitwise-style group: only fronted spends split among members, so
- * member balances sum to zero.
+ * A Splitwise-style group: only fronted spends split among members, and
+ * settlements between members, so member balances sum to zero.
  */
 export const groupLedger: Arbitrary.Arbitrary<GeneratedLedger> = Arbitrary.all({
   members: roster,
-  forms: Arbitrary.array(Arbitrary.schema(EntryForm.cases["spend+split"]), { maxLength: 20 }),
+  forms: Arbitrary.array(
+    Arbitrary.schema(Schema.Union([EntryForm.cases["spend+split"], EntryForm.cases.settlement])),
+    { maxLength: 20 },
+  ),
   dates: Arbitrary.array(date, { minLength: 1, maxLength: 3 }),
 }).pipe(
   Arbitrary.map(({ dates, forms, members }) =>
     numberEntries(
       members,
-      forms.map((f) => ({
-        ...f,
-        paidBy: { _tag: "Fronted" as const, member: f.paidBy._tag === "Bank" ? f.among[0].member : f.paidBy.member },
-      })),
+      forms.map((f) =>
+        f._tag === "settlement" ? f : {
+          ...f,
+          paidBy: { _tag: "Fronted" as const, member: f.paidBy._tag === "Bank" ? f.among[0].member : f.paidBy.member },
+        }
+      ),
       dates,
       [],
     )

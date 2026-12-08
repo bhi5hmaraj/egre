@@ -1,12 +1,10 @@
-import { CalendarDate, Category, EntrySource, MemberId, Paise, Slug } from "@egre/domain"
 import { Schema } from "effect"
-import { ShareWeight } from "./split.ts"
+import { MemberId } from "./ids.ts"
+import { EntrySource } from "./records.ts"
+import { CalendarDate, Category, Handle, Paise, ShareWeight, Slug } from "./values.ts"
 
 // The inputs of the entry forms (docs/accounting.md, "Entry kinds"). The app
 // shows forms, not postings. Each form becomes one entry of one kind.
-//
-// These shapes are new. They live here until the commands need them, and
-// then belong in packages/domain.
 
 /** A positive amount in paise. */
 export const Amount = Paise.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
@@ -14,9 +12,9 @@ export type Amount = typeof Amount.Type
 
 /**
  * A member as the ledger core needs one: the id for the posting and the
- * handle for the account path. A domain Member has both fields.
+ * handle for the account path. A Member has both fields.
  */
-export const MemberRef = Schema.Struct({ id: MemberId, handle: Slug })
+export const MemberRef = Schema.Struct({ id: MemberId, handle: Handle })
 export type MemberRef = typeof MemberRef.Type
 
 /** Where ledger money is held: in a person's hands or in a bank account. */
@@ -85,24 +83,10 @@ export const EntryForm = Schema.TaggedUnion({
   },
   reimbursement: { ...EntryHeader, member: MemberRef, amount: Amount, paidFrom: Holder },
   handover: { ...EntryHeader, from: Holder, to: Holder, amount: Amount },
+  // In a group, `from` pays `to` directly, as a suggested Transfer says.
+  settlement: { ...EntryHeader, from: MemberRef, to: MemberRef, amount: Amount },
 })
 export type EntryForm = typeof EntryForm.Type
 
 export type SpendForm = typeof EntryForm.cases.spend.Type
-export type SplitForm = typeof EntryForm.cases.split.Type
 export type SpendSplitForm = (typeof EntryForm.cases)["spend+split"]["Type"]
-export type ChargeForm = typeof EntryForm.cases.charge.Type
-export type PaymentForm = typeof EntryForm.cases.payment.Type
-export type ContributionForm = typeof EntryForm.cases.contribution.Type
-export type DonationForm = typeof EntryForm.cases.donation.Type
-export type ReimbursementForm = typeof EntryForm.cases.reimbursement.Type
-export type HandoverForm = typeof EntryForm.cases.handover.Type
-
-/** The input of `reverse`. A reversal must carry a reason (D40). */
-export const ReversalInput = Schema.Struct({
-  date: CalendarDate,
-  reason: Schema.NonEmptyString,
-  source: EntrySource,
-  sourceRef: Schema.NullOr(Schema.String),
-})
-export type ReversalInput = typeof ReversalInput.Type

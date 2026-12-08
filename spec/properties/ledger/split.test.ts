@@ -1,8 +1,8 @@
 // Splitting by largest remainder (D61, docs/accounting.md "Rounding").
 
 import { describe, expect, it } from "@effect/vitest"
-import type { Paise, Weight } from "@egre/domain"
-import { type ShareWeight, splitByWeights, splitEqually } from "@egre/ledger"
+import type { Paise, ShareWeight, Weight } from "@egre/domain"
+import { splitByWeights, splitEqually } from "@egre/ledger"
 import { Arbitrary, Schema } from "effect"
 import { runs, shareWeight, total, weights } from "./generators.ts"
 

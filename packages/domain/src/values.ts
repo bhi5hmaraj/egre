@@ -8,6 +8,11 @@ export type Paise = typeof Paise.Type
 export const Weight = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.brand("Weight"))
 export type Weight = typeof Weight.Type
 
+// A weight in a split: a positive Weight, or 0 for someone who is listed but
+// takes no share. A member with weight 0 always gets 0 (docs/testing.md).
+export const ShareWeight = Schema.Union([Weight, Schema.Literal(0)])
+export type ShareWeight = typeof ShareWeight.Type
+
 // The number of an entry in its ledger: 1, 2, 3 and so on, with no gaps (D3).
 export const EntrySeq = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.brand("EntrySeq"))
 export type EntrySeq = typeof EntrySeq.Type
@@ -19,6 +24,22 @@ export const Slug = Schema.String.pipe(
 )
 export type Slug = typeof Slug.Type
 
+// A participant's view sums other people's member accounts into
+// Assets:Members:others (docs/accounting.md, "Ledger export"), so no member
+// may have this handle.
+export const OTHERS_HANDLE = "others"
+
+// A member's handle: the last segment of their accounts, such as "asha" in
+// "Assets:Members:asha". A Slug, but never "others".
+export const Handle = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,39}$/),
+    Schema.makeFilter((s: string) => s !== OTHERS_HANDLE, { expected: `a handle other than "${OTHERS_HANDLE}"` }),
+  ),
+  Schema.brand("Handle"),
+)
+export type Handle = typeof Handle.Type
+
 // An account path such as "Assets:Members:asha" or "Expenses:Accommodation".
 // Segments start with a letter or digit and hold letters, digits and "-".
 export const AccountPath = Schema.String.pipe(
@@ -27,9 +48,23 @@ export const AccountPath = Schema.String.pipe(
 )
 export type AccountPath = typeof AccountPath.Type
 
-// A calendar date in the ledger's time zone, as YYYY-MM-DD (D32).
+const isLeapYear = (year: number): boolean => year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+
+// Whether a YYYY-MM-DD string names a day that exists: year 1 or later, and a
+// day the month has.
+const isRealDay = (text: string): boolean => {
+  const [year, month, day] = text.split("-").map(Number) as [number, number, number]
+  const daysInMonth = month === 2 ? (isLeapYear(year) ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31
+  return year >= 1 && day <= daysInMonth
+}
+
+// A calendar date in the ledger's time zone, as YYYY-MM-DD (D32). Only days
+// that exist: not 2027-02-31, not year 0000.
 export const CalendarDate = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/)),
+  Schema.check(
+    Schema.isPattern(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/),
+    Schema.makeFilter(isRealDay, { expected: "a day that exists" }),
+  ),
   Schema.brand("CalendarDate"),
 )
 export type CalendarDate = typeof CalendarDate.Type

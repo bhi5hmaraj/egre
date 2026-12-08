@@ -1,4 +1,4 @@
-import type { CalendarDate, EntryKind, Paise, Slug } from "@egre/domain"
+import type { CalendarDate, EntryKind, Handle, Paise } from "@egre/domain"
 import { compareAccounts, handleOf, isMemberAccount, memberAccount, othersAccount } from "./accounts.ts"
 import type { AmountAt } from "./balances.ts"
 import { type ExportEntry, type JournalTransaction, renderJournal, type RenderOptions, toTransactions } from "./journal.ts"
@@ -14,7 +14,8 @@ import { type ExportEntry, type JournalTransaction, renderJournal, type RenderOp
 /**
  * Kinds a participant sees by default, even when they are not in the entry:
  * expense lines (D16), charges, donations and handovers. Payments,
- * contributions and reimbursements of other people are private (D6). A
+ * contributions, reimbursements and settlements of other people are private
+ * (D6). A
  * reversal is shown when it names no other member.
  */
 const PUBLIC_KINDS: ReadonlySet<EntryKind> = new Set(["spend", "split", "spend+split", "charge", "donation", "handover"])
@@ -25,14 +26,14 @@ const PUBLIC_KINDS: ReadonlySet<EntryKind> = new Set(["spend", "split", "spend+s
  * narrow this per ledger (D15 to D18); pass another predicate to
  * `participantView` for that.
  */
-export const participantCanSee = (viewer: Slug) => (entry: ExportEntry): boolean => {
+export const participantCanSee = (viewer: Handle) => (entry: ExportEntry): boolean => {
   const own = memberAccount(viewer)
   if (entry.postings.some((p) => p.account === own)) return true
   if (entry.kind === "reversal") return !entry.postings.some((p) => isMemberAccount(p.account))
   return PUBLIC_KINDS.has(entry.kind)
 }
 
-const isOther = (viewer: Slug, account: string): boolean =>
+const isOther = (viewer: Handle, account: string): boolean =>
   isMemberAccount(account) && handleOf(account) !== viewer
 
 /**
@@ -41,7 +42,7 @@ const isOther = (viewer: Slug, account: string): boolean =>
  * others posting take the place of the first member posting. Other postings
  * keep their place. A zero sum is left out.
  */
-const collapse = (viewer: Slug, postings: ReadonlyArray<AmountAt>): ReadonlyArray<AmountAt> => {
+const collapse = (viewer: Handle, postings: ReadonlyArray<AmountAt>): ReadonlyArray<AmountAt> => {
   const out: Array<AmountAt> = []
   let placed = false
   let others = 0
@@ -59,7 +60,7 @@ const collapse = (viewer: Slug, postings: ReadonlyArray<AmountAt>): ReadonlyArra
 }
 
 /** Sums postings by account, collapsing other members, in chart order, leaving out zeros. */
-const aggregate = (viewer: Slug, postings: ReadonlyArray<AmountAt>): ReadonlyArray<AmountAt> => {
+const aggregate = (viewer: Handle, postings: ReadonlyArray<AmountAt>): ReadonlyArray<AmountAt> => {
   const totals = new Map<string, number>()
   for (const p of postings) {
     const account = isOther(viewer, p.account) ? othersAccount : p.account
@@ -84,7 +85,7 @@ export interface ParticipantViewOptions {
  */
 export const participantView = (
   entries: ReadonlyArray<ExportEntry>,
-  viewer: Slug,
+  viewer: Handle,
   options: ParticipantViewOptions = {},
 ): ReadonlyArray<JournalTransaction> => {
   const canSee = options.canSee ?? participantCanSee(viewer)
@@ -137,6 +138,6 @@ export const participantView = (
 /** A participant's export: their view, as a journal. */
 export const exportParticipantJournal = (
   entries: ReadonlyArray<ExportEntry>,
-  viewer: Slug,
+  viewer: Handle,
   options: ParticipantViewOptions & RenderOptions = {},
 ): string => renderJournal(participantView(entries, viewer, options), options)
