@@ -6,7 +6,7 @@
 // a named policy (D57). Whatever is left, and every other failure, is a
 // defect: no caller can act on it (D54).
 import { Retry } from "@egre/domain"
-import { Cause, Context, Effect, Layer, Option, Redacted, Schedule, Schema, Semaphore } from "effect"
+import { Cause, Context, Effect, Layer, Option, Redacted, Schema, Semaphore } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
 import { AuthorizationModel } from "./model.ts"
@@ -163,18 +163,12 @@ export class OpenFga extends Context.Service<
     )
     const semaphore = yield* Semaphore.make(maxConcurrentCalls)
 
-    type Kind = keyof typeof Retry.openFgaTimeouts
-    const policies: Record<Kind, Schedule.Schedule<unknown, unknown>> = {
-      read: Retry.openFgaRead,
-      write: Retry.openFga,
-      setup: Retry.openFgaSetup,
-    }
 
     // One call: send, decode a 2xx body or fail with OpenFGA's error, then
     // time out, retry and die as the kind of call asks.
     const send = <S extends Schema.ConstraintDecoder<unknown>>(
       operation: string,
-      kind: Kind,
+      kind: keyof typeof Retry.openFga,
       request: HttpClientRequest.HttpClientRequest,
       schema: S,
     ): Effect.Effect<S["Type"]> =>
@@ -205,12 +199,12 @@ export class OpenFga extends Context.Service<
                 ),
               ),
         ),
-        Effect.timeout(Retry.openFgaTimeouts[kind].attempt),
+        Effect.timeout(Retry.openFga[kind].attempt),
         Effect.retry({
-          schedule: policies[kind],
+          schedule: Retry.openFga[kind].schedule,
           while: (e) => Cause.isTimeoutError(e) || e.transient,
         }),
-        Effect.timeout(Retry.openFgaTimeouts[kind].total),
+        Effect.timeout(Retry.openFga[kind].total),
         semaphore.withPermits(1),
         Effect.orDie,
       )

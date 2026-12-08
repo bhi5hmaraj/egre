@@ -107,6 +107,17 @@ export const VisibilityPolicy = {
   group: ["participants_see_expenses", "participants_see_member_detail"],
 } as const satisfies Record<string, ReadonlyArray<VisibilityGrant>>
 
+// What the tuples of a posted entry need.
+export interface EntryTuples {
+  readonly id: EntryId
+  readonly ledgerId: LedgerId
+  // Spends money or brings it in from outside, so expense viewers see it.
+  readonly spending: boolean
+  // The members with a posting on the entry.
+  readonly parties: ReadonlyArray<MemberId>
+  readonly submitter?: UserId | undefined
+}
+
 export const Tuples = {
   // The ledger belongs to an org, so org roles reach into it.
   ledgerInOrg: (ledger: LedgerId, org: OrgId): ReadonlyArray<TupleKey> => [
@@ -151,16 +162,8 @@ export const Tuples = {
     tuple(`user:${user}`, "user", Obj.member(member)),
   ],
 
-  // The tuples for a posted entry. `spending` is true for an entry that
-  // spends money or brings it in from outside, which expense viewers may see.
-  // Parties are the members with a posting on the entry.
-  entry: (entry: {
-    readonly id: EntryId
-    readonly ledgerId: LedgerId
-    readonly spending: boolean
-    readonly parties: ReadonlyArray<MemberId>
-    readonly submitter?: UserId | undefined
-  }): ReadonlyArray<TupleKey> => {
+  // The tuples for a posted entry.
+  entry: (entry: EntryTuples): ReadonlyArray<TupleKey> => {
     const object = Obj.entry(entry.id)
     const parties = [...new Set(entry.parties)]
     return [
