@@ -31,7 +31,7 @@ const migrations = Layer.unwrap(
 
 // What the commands run on (D55).
 const infraLayer = Layer.mergeAll(dbServicesLayer, Authz.layer).pipe(
-  Layer.provide(PgLive),
+  Layer.provideMerge(PgLive),
   Layer.provide(DbConfig.layer),
   Layer.provideMerge(Ids.layer),
 )
