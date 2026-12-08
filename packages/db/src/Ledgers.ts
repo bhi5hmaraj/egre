@@ -1,5 +1,6 @@
 import {
   Conflict,
+  Ids,
   Ledger,
   LedgerId,
   type LedgerKind,
@@ -10,7 +11,6 @@ import {
 } from "@egre/domain"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { SqlClient, SqlSchema } from "effect/sql"
-import { Ids } from "./Ids.ts"
 import { firstRow, isUniqueViolation } from "./internal.ts"
 
 export interface NewLedger {

@@ -1,15 +1,13 @@
-import { type Actor, CommandId, type LedgerId, SystemActor } from "@egre/domain"
+import { type Actor, CommandId, CommandLogRecord, type EffectTag, Ids, type LedgerId, SystemActor } from "@egre/domain"
 import { Clock, Effect } from "effect"
 import { CommandLog } from "../CommandLog.ts"
 import { Db } from "../Db.ts"
-import { Ids } from "../Ids.ts"
-import { CommandLogRecord } from "../schemas.ts"
 
 export interface AsCommandOptions {
   readonly name?: string
   readonly ledgerId?: LedgerId | null
   readonly actor?: Actor
-  readonly effects?: ReadonlyArray<"read" | "draft" | "post" | "admin" | "external" | "spend">
+  readonly effects?: ReadonlyArray<EffectTag>
 }
 
 // Runs `self` the way `dispatch` will: in one transaction under a new command

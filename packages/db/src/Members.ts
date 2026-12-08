@@ -1,7 +1,6 @@
-import { Conflict, type Email, type LedgerId, Member, MemberId, NotFound, type Slug, type UserId } from "@egre/domain"
+import { Conflict, type Email, Ids, type LedgerId, Member, MemberId, NotFound, type Slug, type UserId } from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { Ids } from "./Ids.ts"
 import { firstRow, isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
 
 export interface NewMember {

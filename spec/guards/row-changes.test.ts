@@ -1,8 +1,8 @@
 // D40: every change to a mutable table writes a row change, with the command
 // that made it. The trigger does it, so raw SQL is recorded too.
-import { CommandLog, Db, Invites, Members, RowChange } from "@egre/db"
+import { CommandLog, Db, Invites, Members } from "@egre/db"
 import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
-import { CommandId, Slug } from "@egre/domain"
+import { CommandId, RowChange, Slug } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"

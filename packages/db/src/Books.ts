@@ -9,21 +9,34 @@ import {
   EntryKind,
   EntrySeq,
   EntrySource,
+  Ids,
   InvalidEntry,
   LedgerId,
+  MemberBalance,
   MemberId,
   NewEntry,
   NotFound,
   Paise,
   PeriodClosed,
   Posting,
+  type ReversalInput,
   Unbalanced,
 } from "@egre/domain"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
 import { SqlClient } from "effect/sql"
-import { Ids } from "./Ids.ts"
 import { isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
-import { MemberBalance, PaiseFromBigInt, type ReversalInput } from "./schemas.ts"
+
+// Postgres bigint arrives from @effect/sql-pg 4.2.1 as a JS bigint (not a
+// string). Decode it to Paise with this schema, never with Number(...) by hand.
+export const PaiseFromBigInt = Schema.BigInt.pipe(
+  Schema.decodeTo(
+    Paise,
+    SchemaTransformation.transform({
+      decode: (amount: bigint) => Number(amount),
+      encode: (amount: number) => BigInt(amount),
+    }),
+  ),
+)
 
 export interface AppendOptions {
   // D51: the actor posted an entry in which their own member has a posting.

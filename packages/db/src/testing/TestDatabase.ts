@@ -1,9 +1,9 @@
 import { PgClient } from "@effect/sql-pg"
+import { Ids } from "@egre/domain"
 import { Context, Effect, Layer } from "effect"
 import type { SqlError } from "effect/sql/SqlError"
 import { randomUUID } from "node:crypto"
 import { pgClientOptions } from "../Db.ts"
-import { Ids } from "../Ids.ts"
 import { dbServicesLayer } from "../services.ts"
 import { type OwnerClient, PgTestServer, withOwnerClient } from "./PgTestServer.ts"
 

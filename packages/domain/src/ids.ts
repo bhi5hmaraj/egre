@@ -1,4 +1,5 @@
-import { Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
+import { uuidV7Unsafe } from "effect/crypto/SecureRandom"
 
 // Ids are UUIDv7 strings (D32). Each kind has its own brand so that ids of
 // different kinds cannot be mixed up (D59).
@@ -22,3 +23,28 @@ export const DraftId = Uuid.pipe(Schema.brand("DraftId"))
 export type DraftId = typeof DraftId.Type
 export const OrgId = Uuid.pipe(Schema.brand("OrgId"))
 export type OrgId = typeof OrgId.Type
+
+// UUIDv7 ids for new rows (D32, D55). Services take their ids from here, so
+// tests can make them predictable.
+export class Ids extends Context.Service<Ids, {
+  readonly next: Effect.Effect<string>
+}>()("egre/domain/Ids") {
+  static readonly layer = Layer.succeed(Ids, {
+    next: Effect.sync(() => uuidV7Unsafe()),
+  })
+
+  // Ids that count up from 1 in a fixed UUIDv7 shape:
+  // 00000000-0000-7000-8000-000000000001, ...002 and so on.
+  static readonly layerTest = Layer.effect(
+    Ids,
+    Effect.sync(() => {
+      let n = 0
+      return {
+        next: Effect.sync(() => {
+          n += 1
+          return `00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`
+        }),
+      }
+    }),
+  )
+}
