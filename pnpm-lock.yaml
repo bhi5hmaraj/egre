@@ -73,6 +73,24 @@ importers:
         specifier: 12.2.2
         version: 12.2.2(bare-buffer@3.7.4)
 
+  packages/commands:
+    dependencies:
+      '@egre/authz':
+        specifier: workspace:*
+        version: link:../authz
+      '@egre/db':
+        specifier: workspace:*
+        version: link:../db
+      '@egre/domain':
+        specifier: workspace:*
+        version: link:../domain
+      '@egre/ledger':
+        specifier: workspace:*
+        version: link:../ledger
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+
   packages/db:
     dependencies:
       '@effect/sql-pg':
