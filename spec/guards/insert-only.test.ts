@@ -1,14 +1,27 @@
 // D3, D41, D43, invariants 2 and 6: entries, postings, the command log, row
-// changes and shared snapshots only grow. The app's role has no UPDATE,
+// changes, shared snapshots and the modules a space turned on (D76) only grow. The app's role has no UPDATE,
 // DELETE or TRUNCATE on them, and a trigger refuses even the owner.
 import { accountingTestDatabase } from "@egre/accounting/testing"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Spaces } from "@egre/db"
+import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
+import { ModuleId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, pgError, spend } from "./fixtures.ts"
 
-const insertOnly = ["accounting.entries", "accounting.postings", "command_log", "row_changes", "accounting.snapshots"] as const
+const insertOnly = [
+  "accounting.entries",
+  "accounting.postings",
+  "command_log",
+  "row_changes",
+  "accounting.snapshots",
+  "space_modules",
+] as const
+
+// A column of the table to set to itself.
+const columnOf = (table: (typeof insertOnly)[number]) =>
+  table === "accounting.postings" ? "amount" : table === "row_changes" ? "op" : table === "space_modules" ? "module" : "id"
 
 layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
   it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
@@ -25,6 +38,13 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
             VALUES ('00000000-0000-7000-8000-0000000000c1', ${ledger.id}, 'statement', 'full', 1, '{}')`,
         )
         .pipe(Effect.orDie)
+      yield* asCommand(
+        Effect.gen(function* () {
+          const spaces = yield* Spaces
+          yield* spaces.enableModule(ledger.spaceId, ModuleId.make("accounting"))
+        }),
+        { name: "module.enable", spaceId: ledger.spaceId, effects: ["admin"] },
+      ).pipe(Effect.orDie)
       for (const table of insertOnly) {
         const rows = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM ${sql(table)}`
         assert.isAbove(rows[0]!.n, 0, `${table} has rows`)
@@ -36,7 +56,7 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
         Effect.gen(function* () {
           yield* seed
           const sql = yield* SqlClient.SqlClient
-          const column = table === "accounting.postings" ? "amount" : table === "row_changes" ? "op" : "id"
+          const column = columnOf(table)
           const error = yield* sql`UPDATE ${sql(table)} SET ${sql(column)} = ${sql(column)}`.pipe(Effect.flip)
           const pg = pgError(error)
           assert.strictEqual(pg.reason, "AuthorizationError")
@@ -64,7 +84,7 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
         Effect.gen(function* () {
           yield* seed
           const db = yield* TestDatabase
-          const column = table === "accounting.postings" ? "amount" : table === "row_changes" ? "op" : "id"
+          const column = columnOf(table)
           for (const statement of ["UPDATE", "DELETE"] as const) {
             const error = yield* db
               .asOwner((owner) =>
