@@ -1227,7 +1227,7 @@ Superseded by D75 · 2026-12-08
 
 ### D74. A space owns people; a ledger owns money
 
-Proposed · 2026-12-08
+Accepted · 2026-12-08
 
 **Context.** Today a ledger holds both the people (members, roles, invites) and the books. An event app would need the people without the books (D73).
 
@@ -1272,7 +1272,7 @@ Accepted · 2026-12-08 · Supersedes D73
 
 ### D76. The module contract
 
-Proposed · 2026-12-08
+Accepted · 2026-12-08
 
 **Context.** A module must plug into every part of the core that a command touches: the catalog, the database, the permission model, the HTTP and MCP edges, and the tests. If each module wires itself in by hand, the wiring differs and the guarantees of the core (D36 to D41) can be skipped.
 
