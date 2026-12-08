@@ -1,9 +1,17 @@
 // One handler per route. Each runs exactly one command through dispatch,
 // with the path, query and body put back together into the command's input.
-import { Layer } from "effect"
+// The core's routes are here; each module brings the handlers of its own
+// (`EgreModule.api`, D76), added below by their typed value so the API's
+// type knows every group has its handlers.
+import { accountingApi } from "@egre/accounting"
+import { CoreCatalog } from "@egre/commands"
+import { commandRunner, coreErrors } from "@egre/commands/edge"
+import { Effect, Layer } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
-import { Api } from "./Api.ts"
-import { runCommand } from "./runCommand.ts"
+import { Api, coreGroups } from "./Api.ts"
+import { modules } from "./catalog.ts"
+
+const runCommand = commandRunner(CoreCatalog, coreErrors)
 
 const spaces = HttpApiBuilder.group(Api, "spaces", (handlers) =>
   handlers
@@ -27,24 +35,6 @@ const roles = HttpApiBuilder.group(Api, "roles", (handlers) =>
     .handle("revoke", ({ params, headers }) => runCommand("role.revoke", params, headers["idempotency-key"])),
 )
 
-const entries = HttpApiBuilder.group(Api, "entries", (handlers) =>
-  handlers
-    .handle("record", ({ params, payload, headers }) =>
-      runCommand("entry.record", { ...params, ...payload }, headers["idempotency-key"]),
-    )
-    .handle("reverse", ({ params, payload, headers }) =>
-      runCommand("entry.reverse", { ...params, ...payload }, headers["idempotency-key"]),
-    )
-    .handle("list", ({ params, query }) => runCommand("entry.list", { ...params, ...query })),
-)
-
-const ledgers = HttpApiBuilder.group(Api, "ledgers", (handlers) =>
-  handlers
-    .handle("open", ({ payload, headers }) => runCommand("ledger.open", payload, headers["idempotency-key"]))
-    .handle("balances", ({ params }) => runCommand("balances.get", params))
-    .handle("journal", ({ params }) => runCommand("ledger.export", params)),
-)
-
 const invites = HttpApiBuilder.group(Api, "invites", (handlers) =>
   handlers
     .handle("create", ({ params, payload, headers }) =>
@@ -54,4 +44,31 @@ const invites = HttpApiBuilder.group(Api, "invites", (handlers) =>
     .handle("revoke", ({ params, headers }) => runCommand("invite.revoke", params, headers["idempotency-key"])),
 )
 
-export const handlersLayer = Layer.mergeAll(spaces, members, roles, entries, ledgers, invites)
+// The API and its handlers name each module by hand, and `modules` names
+// them for dispatch, migrations and the model. A module whose groups the API
+// lacks would have routes nobody serves, so the API holds exactly the core's
+// groups and every module's, or startup fails here.
+const checkGroups = Layer.effectDiscard(
+  Effect.suspend(() => {
+    const served = new Map<string, unknown>(Object.entries(Api.groups))
+    for (const group of modules.flatMap((module) => module.api.groups)) {
+      if (served.get(group.identifier) !== group) {
+        return Effect.die(new Error(`The API does not serve the group "${group.identifier}" of a module`))
+      }
+      served.delete(group.identifier)
+    }
+    for (const group of coreGroups) served.delete(group.identifier)
+    return served.size === 0
+      ? Effect.void
+      : Effect.die(new Error(`The API serves groups no module brings: ${[...served.keys()].join(", ")}`))
+  }),
+)
+
+export const handlersLayer = Layer.mergeAll(
+  spaces,
+  members,
+  roles,
+  invites,
+  checkGroups,
+  accountingApi.handlers,
+)

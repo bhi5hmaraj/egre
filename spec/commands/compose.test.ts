@@ -10,6 +10,7 @@ import {
   ModelFileMissing,
   signedIn,
 } from "@egre/commands"
+import { noApi } from "@egre/commands/edge"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 
@@ -33,6 +34,7 @@ const moduleOf = (id: string, names: ReadonlyArray<string>): EgreModule => ({
   authz: new URL(`file:///modules/${id}/${id}.fga`),
   roles: [],
   layer: Layer.empty,
+  api: noApi,
 })
 
 describe("composeCatalog", () => {

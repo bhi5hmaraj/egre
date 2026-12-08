@@ -2,8 +2,6 @@
 // that exports one EgreModule. The app composes the core with a list of
 // modules; the core never imports a module, and a module never imports
 // another module (spec/structure/dependencies.test.ts).
-//
-// The HTTP group joins the contract with the edge (plan S6).
 import { modFilePath, readModFile } from "@egre/authz"
 import type { Members, Spaces } from "@egre/db"
 import type { Ids } from "@egre/domain"
@@ -12,6 +10,7 @@ import type { SqlClient } from "effect/sql"
 import * as Path from "node:path"
 import { fileURLToPath } from "node:url"
 import type { AnyCommand } from "./contract.ts"
+import type { ModuleApi } from "./edge.ts"
 
 // What the core gives a module's layer to build on: the database, ids, and
 // the core's spaces and members, which a module's records hang on (D74).
@@ -39,6 +38,8 @@ export interface EgreModule<Services = never> {
   // The services its commands use, built over the core's. dispatch gives a
   // command only those its effect tags allow (D37, D55).
   readonly layer: Layer.Layer<Services, never, CoreServices>
+  // Its HTTP routes and the statuses of its own errors (`@egre/commands/edge`).
+  readonly api: ModuleApi
 }
 
 // Two commands of the composed catalog have the same name. `owner` is the

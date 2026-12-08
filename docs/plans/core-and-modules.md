@@ -115,13 +115,15 @@
 
 ## S6. The edge from the composed catalog
 
-- [ ] Depends on: S5.
-- [ ] Files: `apps/api/src/*`, `spec/edge/*`.
-- [ ] Change:
-  - The HttpApi is the core group plus each module's group. People routes move under `/v1/spaces/{spaceId}/...`, and money routes stay under `/v1/ledgers/{ledgerId}/...`.
-  - The MCP tools come from the composed catalog.
-- [ ] Result: `/openapi.json` shows every module's routes.
-- [ ] Verify:
+- [x] Depends on: S5.
+- [x] Files: `apps/api/src/*`, `packages/commands/src/edge.ts`, `modules/accounting/src/api.ts`, `spec/edge/*`.
+- [x] Change:
+  - The HttpApi is the core's groups plus each module's. People routes are under `/v1/spaces/{spaceId}/...`, and money routes stay under `/v1/ledgers/{ledgerId}/...`.
+  - `@egre/commands/edge` holds what every group shares: the session, its middleware, the core's errors and statuses, `served` (prefix and sign-in) and a typed command runner. `EgreModule.api` is a module's groups, the statuses of its own errors and its handlers. Accounting's `api.ts` has the money routes and maps `InvalidEntry`, `Unbalanced` and `PeriodClosed`; `apps/api` no longer imports them.
+  - The app adds each module's typed groups and handlers by hand, and startup fails when the API's groups are not exactly the core's and every module's in `modules`.
+  - The MCP tools come from the Dispatcher's catalog, and their failures from the core's errors plus every module's.
+- [x] Result: `/openapi.json` shows every module's routes. People routes no longer declare money errors; nothing else in it changed.
+- [x] Verify:
   - `pnpm vitest run spec/edge` passes.
   - `spec/edge/main.test.ts` drives the real process.
 

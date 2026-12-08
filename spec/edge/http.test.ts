@@ -153,6 +153,21 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         }
       }))
 
+    it.effect("maps the core's errors on a people route, where a module's error is a bug (D76)", () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeDispatcher
+        const cookie = yield* newUser
+        const spaceId = "00000000-0000-7000-8000-000000000004"
+        for (const [error, status] of cases) {
+          yield* fake.failNext(error)
+          const response = yield* rawGet(`/v1/spaces/${spaceId}/members`, cookie)
+          // A core command never fails with accounting's errors, so the
+          // people routes do not declare them.
+          const moneyError = error._tag === "InvalidEntry" || error._tag === "Unbalanced" || error._tag === "PeriodClosed"
+          assert.strictEqual(response.status, moneyError ? 500 : status, error._tag)
+        }
+      }))
+
     it.effect("turns any other failure into a 500 without detail", () =>
       Effect.gen(function* () {
         const fake = yield* FakeDispatcher

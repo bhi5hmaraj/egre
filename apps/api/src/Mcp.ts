@@ -4,51 +4,56 @@
 // is the command's name, its description the command's doc, and its input
 // and output the command's schemas. A call runs through dispatch as
 // AgentActor{agentId, onBehalfOf}, from the caller's personal token (D52).
-import { Dispatcher } from "@egre/commands"
+import { type AnyCommand, Dispatcher } from "@egre/commands"
+import { coreErrors, Session } from "@egre/commands/edge"
 import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth } from "./Auth.ts"
-import { Catalog, type CommandName, commandNames } from "./catalog.ts"
-import { domainErrors } from "./errors.ts"
-import { runCommand } from "./runCommand.ts"
-import { Session } from "./Session.ts"
+import { modules } from "./catalog.ts"
 
 export const mcpPath = "/mcp"
 
-// The commands an agent may run: those whose every effect is read or draft.
-export const agentCommands: ReadonlyArray<CommandName> = commandNames.filter((name) =>
-  Catalog[name].effects.every((effect) => effect === "read" || effect === "draft"),
-)
+// An agent may run a command whose every effect is read or draft.
+export const isAgentCommand = (command: AnyCommand): boolean =>
+  command.effects.every((effect) => effect === "read" || effect === "draft")
 
-const DomainFailure = Schema.Union(domainErrors)
+// What a tool reports as its failure: an error of the core or of a module,
+// with the statuses the HTTP edge gives them. Anything else is a bug and a
+// defect (D54).
+const failure = Schema.Union([...coreErrors, ...modules.flatMap((module) => module.api.errors)])
+const isExpected = Schema.is(failure)
 
-const toolFor = (name: CommandName, doc: string) =>
-  Tool.make(name, {
-    description: doc,
-    parameters: Catalog[name].input,
-    success: Catalog[name].success,
-    failure: DomainFailure,
+const toolFor = (command: AnyCommand) =>
+  Tool.make(command.name, {
+    description: command.doc,
+    parameters: command.input,
+    success: command.success,
+    failure,
     failureMode: "return",
     dependencies: [Session],
   })
 
-// The toolkit and its handlers. Descriptions come from the commands that
-// the Dispatcher runs, so they are read when the layer is built.
+// The toolkit and its handlers, one per agent command of the catalog that
+// the Dispatcher runs, the core's and every module's. Names, docs and
+// schemas are read when the layer is built.
 const toolsLayer = Layer.unwrap(
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher
-    const tools = agentCommands.map((name) => toolFor(name, dispatcher.catalog.get(name)?.doc ?? name))
-    const toolkit = Toolkit.make(...tools)
+    const commands = [...dispatcher.catalog.values()].filter(isAgentCommand)
+    const toolkit = Toolkit.make(...commands.map(toolFor))
     // The tools come from a list, so TypeScript cannot pair each name with
     // its own input type; the casts below stand for that pairing. It holds
-    // because each tool's parameters are its command's catalog input, which
+    // because each tool's parameters are its command's input schema, which
     // the toolkit decodes before it calls the handler of the same name.
     const handlers = Object.fromEntries(
-      agentCommands.map((name) => [
-        name,
+      commands.map((command) => [
+        command.name,
         (params: unknown) =>
-          runCommand(name, params as never).pipe(Effect.provideService(Dispatcher, dispatcher)),
+          Effect.gen(function* () {
+            const { actor } = yield* Session
+            return yield* dispatcher.run(command, params, actor)
+          }).pipe(Effect.catch((error) => (isExpected(error) ? Effect.fail(error) : Effect.die(error)))),
       ]),
     )
     return McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer(handlers as never)))

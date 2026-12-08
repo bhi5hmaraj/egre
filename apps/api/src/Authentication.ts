@@ -1,8 +1,7 @@
+import { Authentication, Session } from "@egre/commands/edge"
 import { Effect, Layer } from "effect"
 import { HttpServerRequest } from "effect/http"
-import { Authentication } from "./Api.ts"
 import { Auth } from "./Auth.ts"
-import { Session } from "./Session.ts"
 
 // The server side of the Authentication middleware: a Better Auth session
 // becomes UserActor{userId}. No session is Unauthenticated, a 401.

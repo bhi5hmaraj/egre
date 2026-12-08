@@ -2,6 +2,7 @@
 // it with the core.
 import type { EgreModule } from "@egre/commands"
 import { Layer } from "effect"
+import { accountingApi } from "./api.ts"
 import { accountingRoles } from "./authz.ts"
 import { Books } from "./Books.ts"
 import { accountingRegistry } from "./commands/index.ts"
@@ -18,4 +19,5 @@ export const accountingModule: EgreModule<Books | BooksReader | Ledgers> = {
   authz: new URL("../accounting.fga", import.meta.url),
   roles: accountingRoles,
   layer: accountingLayer,
+  api: accountingApi,
 }

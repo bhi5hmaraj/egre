@@ -11,15 +11,7 @@ Rules:
 
 Last reviewed: 2026-12-08, during the core and modules split ([plans/core-and-modules.md](plans/core-and-modules.md)).
 
-## 1. Code in the wrong place
-
-The core must know nothing about money (D75, D76).
-
-| # | What | Move to | When |
-|---|---|---|---|
-| TD8 | **The API hand-writes the money routes** (`EntriesGroup`, `LedgersGroup`) and maps money errors by importing them in `apps/api/src/errors.ts`. `EgreModule` has no `api` yet | Each module exports its own HttpApi group and error mapping (`ModuleApi`, D76) | S6 |
-
-## 2. Known gaps in behaviour
+## 1. Known gaps in behaviour
 
 Real problems, known and accepted for now.
 
@@ -34,7 +26,7 @@ Real problems, known and accepted for now.
 | TD28 | **Accounting is not on by default, and a space does not list its modules** (D74, D76). `space.create` makes only the space; the owner opens its books with `ledger.open`. A money command in a space with no ledger fails with `Forbidden`, as D76 asks, but because the ledger does not exist, not because a module list says so | A client must make two calls to start an event with books. Nothing records that a space turned a module off | A `space_modules` table written by `space.create` and by a `module.enable` command that runs the module's opening command through nested dispatch (D76) |
 | TD29 | **A treasurer or auditor named on the ledger alone cannot list the space's members or read its history.** Those reads are now the space's (`can_view_members`, `can_view_history`: organizers, the org's finance people, and in a group its participants). Before, they followed the ledger's member detail, which treasurers and auditors have. No command names a treasurer or auditor alone yet, and an admin is an organizer | A sponsor given audit access sees the books but not the member list or the audit trail | Let modules add viewers to the space (`extend type space`, `define member_viewer: ... or auditor`), once a command grants these roles |
 
-## 3. Testing and tooling
+## 2. Testing and tooling
 
 | # | What | Fix |
 |---|---|---|
@@ -43,7 +35,7 @@ Real problems, known and accepted for now.
 | TD19 | **Model-based shrinking is slow:** each attempt starts a fresh database and OpenFGA store | Reuse one store per run with a fresh id prefix, or reset tables instead of databases |
 | TD20 | **meld is emulated** with git worktrees and background workers | Install the real plugin before a session starts |
 
-## 4. Docs that drift
+## 3. Docs that drift
 
 | # | What | Fix |
 |---|---|---|
@@ -51,7 +43,7 @@ Real problems, known and accepted for now.
 | TD22 | `docs/spec.md`, `docs/accounting.md` and `docs/testing.md` describe ledgers as owning people | S7: rewrite around spaces (D74) |
 | TD23 | `docs/decisions.md` links to `authz/model.fga`, which no longer exists. Decisions are not edited in place | Add a note at the top of the file that the model now lives in `fga.mod` |
 
-## 5. Needs a person
+## 4. Needs a person
 
 | # | What |
 |---|---|
