@@ -6,6 +6,7 @@ import {
   CalendarDate,
   type EntryId,
   type EntryKind,
+  Handle,
   type LedgerId,
   type MemberId,
   NewEntry,
@@ -33,7 +34,7 @@ export const makeMember = (ledgerId: LedgerId, handle: string) =>
   asCommand(
     Effect.gen(function* () {
       const members = yield* Members
-      return yield* members.create({ ledgerId, handle: Slug.make(handle), displayName: handle, email: null })
+      return yield* members.create({ ledgerId, handle: Handle.make(handle), displayName: handle, email: null })
     }),
     { name: "member.add", ledgerId },
   ).pipe(Effect.orDie)

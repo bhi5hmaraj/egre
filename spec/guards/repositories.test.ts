@@ -7,6 +7,7 @@ import {
   CommandId,
   CommandLogRecord,
   Email,
+  Handle,
   Ledger,
   Member,
   ReversalInput,
@@ -17,7 +18,18 @@ import { assert, layer } from "@effect/vitest"
 import { Effect, Option, Ref } from "effect"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
-import { append, makeLedger, makeMember, newEntry, orgId, posting, rawId, spend } from "./fixtures.ts"
+import {
+  append,
+  makeLedger,
+  makeMember,
+  newEntry,
+  orgId,
+  pgError,
+  posting,
+  rawCommand,
+  rawId,
+  spend,
+} from "./fixtures.ts"
 
 layer(PgTestServer.layer)("database services", (it) => {
   it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
@@ -55,7 +67,7 @@ layer(PgTestServer.layer)("database services", (it) => {
           ["asha", "dev"],
         )
         const taken = yield* asCommand(
-          members.create({ ledgerId: ledger.id, handle: Slug.make("asha"), displayName: "Asha 2", email: null }),
+          members.create({ ledgerId: ledger.id, handle: Handle.make("asha"), displayName: "Asha 2", email: null }),
         ).pipe(Effect.flip)
         assert.strictEqual(taken._tag, "Conflict")
         const updated = yield* asCommand(
@@ -72,6 +84,25 @@ layer(PgTestServer.layer)("database services", (it) => {
         assert.strictEqual(twice._tag, "Conflict")
         const other = yield* asCommand(members.linkUser(asha.id, UserId.make("someone-else"))).pipe(Effect.flip)
         assert.strictEqual(other._tag, "Conflict")
+      }))
+
+    it.effect("the database refuses the reserved handle \"others\"", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const ledger = yield* makeLedger()
+        const error = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* rawCommand(rawId())
+              yield* sql`
+                INSERT INTO members (id, ledger_id, handle, display_name)
+                VALUES (${rawId()}, ${ledger.id}, 'others', 'Everyone else')`
+            }),
+          )
+          .pipe(Effect.flip)
+        const pg = pgError(error)
+        assert.strictEqual(pg.code, "23514")
+        assert.strictEqual(pg.constraint, "members_handle_check")
       }))
 
     it.effect("Invites: the token is stored only as a hash and claims once", () =>

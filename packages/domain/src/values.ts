@@ -24,6 +24,22 @@ export const Slug = Schema.String.pipe(
 )
 export type Slug = typeof Slug.Type
 
+// A participant's view sums other people's member accounts into
+// Assets:Members:others (docs/accounting.md, "Ledger export"), so no member
+// may have this handle.
+export const OTHERS_HANDLE = "others"
+
+// A member's handle: the last segment of their accounts, such as "asha" in
+// "Assets:Members:asha". A Slug, but never "others".
+export const Handle = Schema.String.pipe(
+  Schema.check(
+    Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,39}$/),
+    Schema.makeFilter((s: string) => s !== OTHERS_HANDLE, { expected: `a handle other than "${OTHERS_HANDLE}"` }),
+  ),
+  Schema.brand("Handle"),
+)
+export type Handle = typeof Handle.Type
+
 // An account path such as "Assets:Members:asha" or "Expenses:Accommodation".
 // Segments start with a letter or digit and hold letters, digits and "-".
 export const AccountPath = Schema.String.pipe(

@@ -2,7 +2,7 @@
 // allows (D59: parse at the boundary, then trust the type).
 
 import { describe, expect, it } from "@effect/vitest"
-import { CalendarDate, UserId } from "@egre/domain"
+import { CalendarDate, Handle, Slug, UserId } from "@egre/domain"
 import { Arbitrary, Schema } from "effect"
 import { runs } from "../ledger/generators.ts"
 
@@ -69,5 +69,19 @@ describe("UserId", () => {
     for (const text of ["tara", "user-asha", "aB3xY9kLmN0pQ", "0192f3a4-5b6c-7d8e-9f01-23456789abcd", "a.b_c@d"]) {
       expect(isUserId(text), text).toBe(true)
     }
+  })
+})
+
+describe("Handle", () => {
+  const isHandle = Schema.is(Handle)
+
+  it.prop("a handle is a slug other than \"others\"", [Arbitrary.schema(Slug)], ([slug]) => {
+    expect(isHandle(slug)).toBe(slug !== "others")
+  }, options)
+
+  it("refuses the handle a participant's view uses for everyone else", () => {
+    expect(isHandle("others")).toBe(false)
+    expect(isHandle("asha")).toBe(true)
+    expect(isHandle("others-2")).toBe(true)
   })
 })

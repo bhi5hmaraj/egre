@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { Model } from "effect/schema"
 import { Actor, EffectTag } from "./actors.ts"
 import { CommandId, EntryId, InviteId, LedgerId, MemberId, OrgId, UserId } from "./ids.ts"
-import { AccountPath, CalendarDate, Email, EntrySeq, Paise, Slug } from "./values.ts"
+import { AccountPath, CalendarDate, Email, EntrySeq, Handle, Paise, Slug } from "./values.ts"
 
 export const LedgerKind = Schema.Literals(["event", "group"])
 export type LedgerKind = typeof LedgerKind.Type
@@ -25,7 +25,7 @@ export class Ledger extends Schema.Class<Ledger>("Ledger")({
 export class Member extends Schema.Class<Member>("Member")({
   id: MemberId,
   ledgerId: LedgerId,
-  handle: Slug,
+  handle: Handle,
   displayName: Schema.NonEmptyString,
   email: Schema.NullOr(Email),
   userId: Schema.NullOr(UserId),

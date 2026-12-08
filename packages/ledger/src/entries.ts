@@ -18,8 +18,9 @@ import {
   Posting,
   type ReimbursementForm,
   type ReversalInput,
+  Handle,
+  OTHERS_HANDLE,
   type Share,
-  Slug,
   type SpendForm,
   type SpendSplitForm,
   type SplitForm,
@@ -38,11 +39,10 @@ import {
   incomeTickets,
   isValidAccountPath,
   memberAccount,
-  OTHERS_HANDLE,
 } from "./accounts.ts"
 import { splitByWeights } from "./split.ts"
 
-const isSlug = Schema.is(Slug)
+const isHandle = Schema.is(Handle)
 
 // ---------------------------------------------------------------------------
 // Validation
@@ -69,10 +69,10 @@ export const postingProblems = (postings: ReadonlyArray<Posting>): ReadonlyArray
     const handle = handleOf(p.account)
     const personal = p.account.startsWith("Assets:Members:") || p.account.startsWith("Assets:Custody:")
     if (personal) {
-      if (handle === undefined || !isSlug(handle)) {
-        problems.push(`${at}: ${p.account} does not end in a member handle`)
-      } else if (handle === OTHERS_HANDLE) {
+      if (handle === OTHERS_HANDLE) {
         problems.push(`${at}: the handle "${OTHERS_HANDLE}" is reserved for participant views`)
+      } else if (handle === undefined || !isHandle(handle)) {
+        problems.push(`${at}: ${p.account} does not end in a member handle`)
       } else if (p.memberId === null) {
         problems.push(`${at}: ${p.account} belongs to a member, but the posting has no member`)
       } else {
@@ -201,14 +201,13 @@ export const membersOf = (form: EntryForm): ReadonlyArray<MemberRef> => {
 
 /**
  * A problem with the members a form names, if any: one handle for two
- * members, two handles for one member, or the reserved handle "others".
+ * members, or two handles for one member.
  * Checked on the whole form, so the answer does not depend on rounding.
  */
 const memberProblem = (members: ReadonlyArray<MemberRef>): string | undefined => {
   const idOfHandle = new Map<string, string>()
   const handleOfId = new Map<string, string>()
   for (const m of members) {
-    if (m.handle === OTHERS_HANDLE) return `The handle "${OTHERS_HANDLE}" is reserved for participant views`
     const id = idOfHandle.get(m.handle)
     const handle = handleOfId.get(m.id)
     if (id !== undefined && id !== m.id) return `The handle ${m.handle} names two different members`

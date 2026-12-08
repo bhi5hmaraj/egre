@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { MemberId } from "./ids.ts"
 import { EntrySource } from "./records.ts"
-import { CalendarDate, Category, Paise, ShareWeight, Slug } from "./values.ts"
+import { CalendarDate, Category, Handle, Paise, ShareWeight, Slug } from "./values.ts"
 
 // The inputs of the entry forms (docs/accounting.md, "Entry kinds"). The app
 // shows forms, not postings. Each form becomes one entry of one kind.
@@ -14,7 +14,7 @@ export type Amount = typeof Amount.Type
  * A member as the ledger core needs one: the id for the posting and the
  * handle for the account path. A Member has both fields.
  */
-export const MemberRef = Schema.Struct({ id: MemberId, handle: Slug })
+export const MemberRef = Schema.Struct({ id: MemberId, handle: Handle })
 export type MemberRef = typeof MemberRef.Type
 
 /** Where ledger money is held: in a person's hands or in a bank account. */

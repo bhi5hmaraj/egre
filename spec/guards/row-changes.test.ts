@@ -2,7 +2,7 @@
 // that made it. The trigger does it, so raw SQL is recorded too.
 import { CommandLog, Db, Invites, Members } from "@egre/db"
 import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
-import { CommandId, RowChange, Slug } from "@egre/domain"
+import { CommandId, Handle, RowChange } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
@@ -54,7 +54,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         const log = yield* CommandLog
         const commandId = CommandId.make(rawId())
         const member = yield* db.withCommand(commandId)(
-          members.create({ ledgerId: ledger.id, handle: Slug.make("dev"), displayName: "Dev", email: null }),
+          members.create({ ledgerId: ledger.id, handle: Handle.make("dev"), displayName: "Dev", email: null }),
         )
         const changes = yield* log.rowChanges(commandId)
         assert.strictEqual(changes.length, 1)
