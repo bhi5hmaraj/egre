@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D76), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D77), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -424,7 +424,7 @@ Bills, generated receipts and uploaded statements are stored in Railway's bucket
 
 ### D30. Authentication with Better Auth
 
-Proposed · 2026-12-07
+Proposed · 2026-12-07 · Revisited by D77 (Clerk later)
 
 **Context.** Many participants join one event and rarely return, so a price per monthly active user adds up. Sign-in must work the same on the web and in a mobile app (D19). People need to be able to sign in with email and Google, and later with a phone number.
 
@@ -1305,6 +1305,18 @@ The app composes the core with a list of modules. The rules:
 **Cost.** Everything in a module goes through the contract, even when a direct call would be shorter.
 
 ---
+
+### D77. Keep sign-in minimal; move to Clerk later
+
+Accepted · 2026-12-08 · Revisits D30
+
+**Context.** Better Auth (D30) means we run sign-in ourselves: email verification, delivery, abuse protection. None of that helps reconcile the first retreat (D49).
+
+**Chosen.** Keep today's Better Auth email and password sign-in as it is, and do no more sign-in work on it: no email verification, no OTP, no Google. When real people outside the team sign in, move to Clerk.
+- Every Egre table keeps referring to our own user ids, and the edge turns a session into our user (`Session`), so the move touches only the edge.
+- Until then, no real invite is sent to an outside email (TD11).
+
+**Revisit if** Clerk's price per monthly active user becomes a real cost (D30's reason).
 
 ## How agents build Egre
 
