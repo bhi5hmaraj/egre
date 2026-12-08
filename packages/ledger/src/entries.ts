@@ -1,12 +1,8 @@
 import {
   type AccountPath,
-  type ChargeForm,
-  type ContributionForm,
-  type DonationForm,
   type Entry,
   type EntryForm,
   type EntryKind,
-  type HandoverForm,
   type Holder,
   InvalidEntry,
   type MemberId,
@@ -14,17 +10,13 @@ import {
   NewEntry,
   type PaidBy,
   type Paise,
-  type PaymentForm,
   Posting,
-  type ReimbursementForm,
   type ReversalInput,
   Handle,
   OTHERS_HANDLE,
-  type SettlementForm,
   type Share,
   type SpendForm,
   type SpendSplitForm,
-  type SplitForm,
   Unbalanced,
 } from "@egre/domain"
 import { Result, Schema } from "effect"
@@ -38,6 +30,8 @@ import {
   incomeDonations,
   incomeSponsorship,
   incomeTickets,
+  isCustodyAccount,
+  isMemberAccount,
   isValidAccountPath,
   memberAccount,
 } from "./accounts.ts"
@@ -53,7 +47,7 @@ const isHandle = Schema.is(Handle)
  * Every structural problem with a list of postings, as sentences. Empty when
  * there is none. Does not check the sum.
  */
-export const postingProblems = (postings: ReadonlyArray<Posting>): ReadonlyArray<string> => {
+const postingProblems = (postings: ReadonlyArray<Posting>): ReadonlyArray<string> => {
   const problems: Array<string> = []
   if (postings.length < 2) problems.push(`An entry needs at least 2 postings, not ${postings.length}`)
   // One handle names one member, and one member has one handle.
@@ -68,8 +62,7 @@ export const postingProblems = (postings: ReadonlyArray<Posting>): ReadonlyArray
       return
     }
     const handle = handleOf(p.account)
-    const personal = p.account.startsWith("Assets:Members:") || p.account.startsWith("Assets:Custody:")
-    if (personal) {
+    if (isMemberAccount(p.account) || isCustodyAccount(p.account)) {
       if (handle === OTHERS_HANDLE) {
         problems.push(`${at}: the handle "${OTHERS_HANDLE}" is reserved for participant views`)
       } else if (handle === undefined || !isHandle(handle)) {
@@ -221,12 +214,6 @@ const memberProblem = (members: ReadonlyArray<MemberRef>): string | undefined =>
   return undefined
 }
 
-const checked = <F extends EntryForm>(build: (form: F) => Result.Result<NewEntry, InvalidEntry>) =>
-(form: F): Result.Result<NewEntry, InvalidEntry> => {
-  const problem = memberProblem(membersOf(form))
-  return problem === undefined ? build(form) : invalid(problem)
-}
-
 /**
  * Makes the entry and checks it. A builder writes balanced postings by
  * construction, so `Unbalanced` here is a bug and is thrown as a defect.
@@ -281,104 +268,65 @@ const spendPostings = (form: SpendForm | SpendSplitForm): ReadonlyArray<Posting>
   holderPosting(form.paidBy, -form.amount),
 ]
 
-/** `spend`: Dr `Expenses:<category>[:<sub>]`, Cr the custody, bank or (fronted) member account that paid. */
-export const spend = checked((form: SpendForm) => finish(form, "spend", spendPostings(form)))
-
-/** `split`: Dr `Assets:Members:<each>` by weight, Cr `Income:CostRecovery`. */
-export const split = checked((form: SplitForm) =>
-  Result.flatMap(splitPostings(form.amount, form.among), (postings) => finish(form, "split", postings))
-)
-
-/** `spend+split`: the spend and the split of the same amount, in one entry. */
-export const spendAndSplit = checked((form: SpendSplitForm) =>
-  Result.flatMap(
-    splitPostings(form.amount, form.among),
-    (postings) => finish(form, "spend+split", [...spendPostings(form), ...postings]),
-  )
-)
-
-/** `charge`: Dr `Assets:Members:<each>` with their amount, Cr `Income:Tickets` with the total. */
-export const charge = checked((form: ChargeForm) => {
-  const dup = duplicateMember(form.lines.map((l) => l.member))
-  if (dup !== undefined) return invalid(`${dup.handle} is charged twice`)
-  const total = form.lines.reduce((s, l) => s + l.amount, 0)
-  if (!Number.isSafeInteger(total)) return invalid("The charges are too large to add up")
-  return finish(form, "charge", [
-    ...form.lines.map((l) => memberPosting(l.member, l.amount)),
-    posting(incomeTickets, -total),
-  ])
-})
-
-/** `payment`: a member pays what they owe. Dr the holder who received it, Cr `Assets:Members:<member>`. */
-export const payment = checked((form: PaymentForm) =>
-  finish(form, "payment", [holderPosting(form.receivedBy, form.amount), memberPosting(form.member, -form.amount)])
-)
-
-/**
- * `contribution`: a sliding-scale gift. It always posts through the member's
- * account, so their statement lists it: Dr `Assets:Members:<member>`, Cr
- * `Income:Contributions`; Dr the holder, Cr `Assets:Members:<member>`.
- */
-export const contribution = checked((form: ContributionForm) =>
-  finish(form, "contribution", [
-    memberPosting(form.member, form.amount),
-    posting(incomeContributions, -form.amount),
-    holderPosting(form.receivedBy, form.amount),
-    memberPosting(form.member, -form.amount),
-  ])
-)
-
-/** `donation`: a gift from outside. Dr the holder, Cr `Income:Donations` or `Income:Sponsorship`. */
-export const donation = checked((form: DonationForm) =>
-  finish(form, "donation", [
-    holderPosting(form.receivedBy, form.amount),
-    posting(form.income === "Sponsorship" ? incomeSponsorship : incomeDonations, -form.amount),
-  ])
-)
-
-/** `reimbursement`: the fund pays a member back. Dr `Assets:Members:<member>`, Cr the holder. */
-export const reimbursement = checked((form: ReimbursementForm) =>
-  finish(form, "reimbursement", [memberPosting(form.member, form.amount), holderPosting(form.paidFrom, -form.amount)])
-)
-
-/** `handover`: ledger money moves between holders. Dr the receiver, Cr the giver. */
-export const handover = checked((form: HandoverForm) =>
-  sameHolder(form.from, form.to)
-    ? invalid("A handover needs two different holders")
-    : finish(form, "handover", [holderPosting(form.to, form.amount), holderPosting(form.from, -form.amount)])
-)
-
-/** `settlement`: in a group, one member pays another directly. Dr `Assets:Members:<to>`, Cr `Assets:Members:<from>`. */
-export const settlement = checked((form: SettlementForm) =>
-  form.from.id === form.to.id
-    ? invalid("A settlement needs two different members")
-    : finish(form, "settlement", [memberPosting(form.to, form.amount), memberPosting(form.from, -form.amount)])
-)
-
-/** Builds the entry for any form, by its tag. */
-export const buildEntry = (form: EntryForm): Result.Result<NewEntry, InvalidEntry> => {
+/** The postings a form writes, as the table in docs/accounting.md lists them. */
+const postingsOf = (form: EntryForm): Result.Result<ReadonlyArray<Posting>, InvalidEntry> => {
   switch (form._tag) {
+    // Dr `Expenses:<category>[:<sub>]`, Cr the custody, bank or (fronted) member account that paid.
     case "spend":
-      return spend(form)
+      return Result.succeed(spendPostings(form))
     case "split":
-      return split(form)
+      return splitPostings(form.amount, form.among)
+    // The spend and the split of the same amount, in one entry.
     case "spend+split":
-      return spendAndSplit(form)
-    case "charge":
-      return charge(form)
+      return Result.map(splitPostings(form.amount, form.among), (split) => [...spendPostings(form), ...split])
+    // Dr `Assets:Members:<each>` with their amount, Cr `Income:Tickets` with the total.
+    case "charge": {
+      const dup = duplicateMember(form.lines.map((l) => l.member))
+      if (dup !== undefined) return invalid(`${dup.handle} is charged twice`)
+      const total = form.lines.reduce((s, l) => s + l.amount, 0)
+      if (!Number.isSafeInteger(total)) return invalid("The charges are too large to add up")
+      return Result.succeed([...form.lines.map((l) => memberPosting(l.member, l.amount)), posting(incomeTickets, -total)])
+    }
+    // A member pays what they owe: Dr the holder who received it, Cr `Assets:Members:<member>`.
     case "payment":
-      return payment(form)
+      return Result.succeed([holderPosting(form.receivedBy, form.amount), memberPosting(form.member, -form.amount)])
+    // A sliding-scale gift. It always posts through the member's account, so
+    // their statement lists it: Dr `Assets:Members:<member>`, Cr
+    // `Income:Contributions`; Dr the holder, Cr `Assets:Members:<member>`.
     case "contribution":
-      return contribution(form)
+      return Result.succeed([
+        memberPosting(form.member, form.amount),
+        posting(incomeContributions, -form.amount),
+        holderPosting(form.receivedBy, form.amount),
+        memberPosting(form.member, -form.amount),
+      ])
+    // A gift from outside: Dr the holder, Cr `Income:Donations` or `Income:Sponsorship`.
     case "donation":
-      return donation(form)
+      return Result.succeed([
+        holderPosting(form.receivedBy, form.amount),
+        posting(form.income === "Sponsorship" ? incomeSponsorship : incomeDonations, -form.amount),
+      ])
+    // The fund pays a member back: Dr `Assets:Members:<member>`, Cr the holder.
     case "reimbursement":
-      return reimbursement(form)
+      return Result.succeed([memberPosting(form.member, form.amount), holderPosting(form.paidFrom, -form.amount)])
+    // Ledger money moves between holders: Dr the receiver, Cr the giver.
     case "handover":
-      return handover(form)
+      return sameHolder(form.from, form.to)
+        ? invalid("A handover needs two different holders")
+        : Result.succeed([holderPosting(form.to, form.amount), holderPosting(form.from, -form.amount)])
+    // In a group, one member pays another directly: Dr `Assets:Members:<to>`, Cr `Assets:Members:<from>`.
     case "settlement":
-      return settlement(form)
+      return form.from.id === form.to.id
+        ? invalid("A settlement needs two different members")
+        : Result.succeed([memberPosting(form.to, form.amount), memberPosting(form.from, -form.amount)])
   }
+}
+
+/** Builds the entry a form writes: one entry of the form's kind. */
+export const buildEntry = (form: EntryForm): Result.Result<NewEntry, InvalidEntry> => {
+  const problem = memberProblem(membersOf(form))
+  if (problem !== undefined) return invalid(problem)
+  return Result.flatMap(postingsOf(form), (postings) => finish(form, form._tag, postings))
 }
 
 /**

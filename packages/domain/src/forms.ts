@@ -89,12 +89,4 @@ export const EntryForm = Schema.TaggedUnion({
 export type EntryForm = typeof EntryForm.Type
 
 export type SpendForm = typeof EntryForm.cases.spend.Type
-export type SplitForm = typeof EntryForm.cases.split.Type
 export type SpendSplitForm = (typeof EntryForm.cases)["spend+split"]["Type"]
-export type ChargeForm = typeof EntryForm.cases.charge.Type
-export type PaymentForm = typeof EntryForm.cases.payment.Type
-export type ContributionForm = typeof EntryForm.cases.contribution.Type
-export type DonationForm = typeof EntryForm.cases.donation.Type
-export type ReimbursementForm = typeof EntryForm.cases.reimbursement.Type
-export type HandoverForm = typeof EntryForm.cases.handover.Type
-export type SettlementForm = typeof EntryForm.cases.settlement.Type

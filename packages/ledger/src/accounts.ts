@@ -5,20 +5,21 @@ import { Schema } from "effect"
 // core builds every path through these helpers, so a builder cannot misspell
 // one.
 
-const isAccountPath = Schema.is(AccountPath)
+/** Whether a string is a valid account path. */
+export const isValidAccountPath = Schema.is(AccountPath)
 
 // The paths built here are valid by construction: every segment comes from a
-// Handle, a Slug or a Category, whose patterns fit an AccountPath segment. The check is
-// still made, so that a change to a pattern fails loudly instead of writing a
-// bad account.
+// Handle, a Slug or a Category, whose patterns fit an AccountPath segment.
+// The check is still made, so that a change to a pattern fails loudly
+// instead of writing a bad account.
 const path = (value: string): AccountPath => {
-  if (!isAccountPath(value)) throw new Error(`Not a valid account path: ${JSON.stringify(value)}`)
+  if (!isValidAccountPath(value)) throw new Error(`Not a valid account path: ${JSON.stringify(value)}`)
   return value
 }
 
-export const MEMBERS_PREFIX = "Assets:Members:"
-export const CUSTODY_PREFIX = "Assets:Custody:"
-export const BANK_PREFIX = "Assets:Bank:"
+const MEMBERS_PREFIX = "Assets:Members:"
+const CUSTODY_PREFIX = "Assets:Custody:"
+const BANK_PREFIX = "Assets:Bank:"
 
 /** `Assets:Members:<handle>`: a person's balance with the ledger. Positive: they owe the ledger. */
 export const memberAccount = (handle: Handle): AccountPath => path(MEMBERS_PREFIX + handle)
@@ -41,10 +42,7 @@ export const incomeContributions: AccountPath = path("Income:Contributions")
 export const incomeDonations: AccountPath = path("Income:Donations")
 export const incomeSponsorship: AccountPath = path("Income:Sponsorship")
 export const incomeCostRecovery: AccountPath = path("Income:CostRecovery")
-export const equitySurplus: AccountPath = path("Equity:Surplus")
 
-/** Whether a string is a valid account path. */
-export const isValidAccountPath = (value: string): value is AccountPath => isAccountPath(value)
 
 /** True for `Assets:Members:<handle>`. */
 export const isMemberAccount = (account: string): boolean => account.startsWith(MEMBERS_PREFIX)
