@@ -236,7 +236,9 @@ layer(PgTestServer.layer)("database services", (it) => {
         const ledger = yield* makeLedger()
         const asha = yield* makeMember(ledger.id, "asha")
         const dev = yield* makeMember(ledger.id, "dev")
-        const big = 900_000_000_000_00 // ₹900 crore in paise: beyond 32 bits
+        // ₹900 crore in paise: beyond 32 bits. (Was 900_000_000_000_00, which
+        // is ₹90,000 crore, over the 10^12-paise bound on a posting.)
+        const big = 900_000_000_000
         const first = yield* append(
           ledger.id,
           newEntry([

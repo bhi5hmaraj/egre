@@ -63,6 +63,21 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
         assert.strictEqual(stored, 0)
       }))
 
+    it.effect("a posting over 10^12 paise is refused, even in a balanced entry (D26)", () =>
+      Effect.gen(function* () {
+        const { exit, stored } = yield* tryRawEntry([1_000_000_000_001, -1_000_000_000_001])
+        const pg = pgError(yield* Effect.flip(exit))
+        assert.strictEqual(pg.constraint, "postings_amount_bound")
+        assert.strictEqual(stored, 0)
+      }))
+
+    it.effect("a posting of exactly 10^12 paise commits", () =>
+      Effect.gen(function* () {
+        const { exit, stored } = yield* tryRawEntry([1_000_000_000_000, -1_000_000_000_000])
+        assert.strictEqual(exit._tag, "Success")
+        assert.strictEqual(stored, 1)
+      }))
+
     it.effect("a balanced entry commits", () =>
       Effect.gen(function* () {
         const { exit, stored } = yield* tryRawEntry([10_000, -4_000, -6_000])

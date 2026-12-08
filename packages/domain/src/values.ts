@@ -4,6 +4,11 @@ import { Schema } from "effect"
 export const Paise = Schema.Int.pipe(Schema.brand("Paise"))
 export type Paise = typeof Paise.Type
 
+// The most one amount or one stored posting may be, either way: 10^12 paise,
+// ₹1,000 crore (D26). Far beyond any event, and it keeps a ledger's totals
+// far inside the numbers JavaScript adds exactly. Postgres checks it too.
+export const maxPostingPaise = 1_000_000_000_000
+
 // A positive weight for splitting.
 export const Weight = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.brand("Weight"))
 export type Weight = typeof Weight.Type
