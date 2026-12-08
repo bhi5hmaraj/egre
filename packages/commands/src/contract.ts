@@ -112,8 +112,11 @@ export interface Command<
   readonly success: Schema.Codec<A, AE>
   // The typed failures callers branch on. Each is a Schema.TaggedError.
   readonly errors: ReadonlyArray<Schema.Top>
-  // The ledger the command touches, for the command log and row_changes.
-  readonly ledgerOf: (input: I) => string | null
+  // The ledger the command touches, for the command log (D40). Called with
+  // the result once the body has run, and with undefined before it and for a
+  // failed run, so a command that learns its ledger in the body (event.create,
+  // invite.claim) can name it from the result.
+  readonly ledgerOf: (input: I, result: A | undefined) => string | null
   // Fields of the encoded input and result that are secrets, such as an
   // invite token (D48). dispatch writes "[redacted]" for them in the command
   // log, which is insert-only and shown by command.history (D40, D41). An
@@ -168,8 +171,11 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
 //     READ ONLY and are not logged.
 //  6. Run the body with the services its tags allow.
-//  7. Write the command log row, with the roles the user held (D50) and the
-//     command's sensitive fields redacted, then commit.
+//  7. Write the command log row, with the ledger from ledgerOf(input, result),
+//     the roles the user held (D50) and the command's sensitive fields
+//     redacted, then commit. The roles are looked up before the body. When
+//     only the result names the ledger, they are looked up after the body,
+//     with the command's own queued writes counted: the roles it gave.
 //  8. Send the outbox to OpenFGA and wait for it, so the caller sees its own
 //     permission changes (D31).
 //  A failure of a write command after step 1 rolls back and writes a

@@ -251,6 +251,8 @@ layer(commandsTestServers)("commands", (it) => {
         assert.deepStrictEqual(
           history.map((h) => h.name).reverse(),
           [
+            // event.create and invite.claim name the ledger in their result (D40).
+            "event.create",
             "member.add",
             "member.add",
             "entry.record",
@@ -260,6 +262,7 @@ layer(commandsTestServers)("commands", (it) => {
             "entry.record",
             "entry.record",
             "invite.create",
+            "invite.claim",
           ],
         )
         assert.isTrue(history.every((h) => h.status === "succeeded" && h.actor._tag === "user"))

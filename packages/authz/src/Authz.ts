@@ -93,8 +93,12 @@ export class Authz extends Context.Service<
     // (D50): held directly, through another role (an owner is also organizer
     // and treasurer), or through an org role (org finance is an auditor). An
     // auditor whose access has expired holds nothing. `appRolesOf` gives the
-    // app's three roles (D46).
-    readonly roles: (user: UserId, ledger: LedgerId) => Effect.Effect<ReadonlyArray<LedgerRole>>
+    // app's three roles (D46). With contextual tuples, as if they were stored.
+    readonly roles: (
+      user: UserId,
+      ledger: LedgerId,
+      options?: CheckOptions,
+    ) => Effect.Effect<ReadonlyArray<LedgerRole>>
 
     // Typed changes, built from `Tuples`.
     readonly grantRole: <R extends Role>(ledger: LedgerId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
@@ -213,10 +217,10 @@ export class Authz extends Context.Service<
       return yield* fga.read(storeId, filter)
     })
 
-    const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId) {
+    const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId, options?: CheckOptions) {
       const object = Obj.ledger(ledger)
       const all = LedgerRole.literals
-      const held = yield* Effect.forEach(all, (role) => check(user, role, object), { concurrency: all.length })
+      const held = yield* Effect.forEach(all, (role) => check(user, role, object, options), { concurrency: all.length })
       return all.filter((_, i) => held[i])
     })
 

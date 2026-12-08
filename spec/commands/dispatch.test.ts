@@ -14,7 +14,7 @@ import {
 } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { CommandLog, Members } from "@egre/db"
-import { CommandId, Handle, LedgerId } from "@egre/domain"
+import { CommandId, Email, Handle, LedgerId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import {
@@ -211,6 +211,28 @@ layer(commandsTestServers)("dispatch", (it) => {
         yield* dispatcher.run(roleGrant, input, asha, { idempotencyKey: "grant-ravi" })
         yield* dispatcher.run(roleGrant, input, asha, { idempotencyKey: "grant-ravi" })
         assert.strictEqual((yield* commandLogRows("role.grant")).length, 1)
+      }))
+
+    it.effect("a command that learns its ledger in the body is in that ledger's history, with the roles it gave (D40, D50)", () =>
+      Effect.gen(function* () {
+        const { ledger } = yield* createRetreat()
+        const dispatcher = yield* Dispatcher
+        const { token } = yield* dispatcher.run(
+          inviteCreate,
+          { ledgerId: ledger.id, kind: "admin", memberId: null, email: Email.make("meera@example.com") },
+          asha,
+        )
+        yield* dispatcher.run(inviteClaim, { token }, meera)
+        const rows = yield* commandLogRows()
+        const byName = (name: string) => rows.find((r) => r.name === name)!
+        assert.strictEqual(byName("event.create").ledgerId, ledger.id)
+        assert.include(byName("event.create").roles, "owner")
+        assert.strictEqual(byName("invite.claim").ledgerId, ledger.id)
+        assert.includeMembers(byName("invite.claim").roles, ["organizer", "treasurer"])
+        // A failed claim names no ledger: the token found none.
+        yield* dispatcher.run(inviteClaim, { token }, ravi).pipe(Effect.flip)
+        const failed = (yield* commandLogRows("invite.claim")).find((r) => r.status === "failed")!
+        assert.strictEqual(failed.ledgerId, null)
       }))
 
     it.effect("a replayed invite.create names the invite but does not show its token again (D48)", () =>

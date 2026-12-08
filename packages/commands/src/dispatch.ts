@@ -1,6 +1,6 @@
 // dispatch: the one way a command runs (D36). The steps and their order are
 // in contract.ts, above DispatcherShape.
-import { Authz, type FgaType, type RelationOf } from "@egre/authz"
+import { Authz, type FgaType, type RelationOf, type TupleKey } from "@egre/authz"
 import { Books, CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
 import {
   Actor,
@@ -235,6 +235,9 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
     Effect.gen(function* () {
       const selfApproved = yield* Ref.make(false)
       const enqueued = yield* Ref.make(false)
+      // The tuples the command queued for writing, to count its own grants
+      // in the roles of a command whose ledger is known only from its result.
+      const written = yield* Ref.make<ReadonlyArray<TupleKey>>([])
       const context = services.pipe(
         Context.add(
           CurrentCommand,
@@ -252,13 +255,21 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
             enqueue: (changes) =>
               (changes.writes?.length ?? 0) + (changes.deletes?.length ?? 0) === 0
                 ? Effect.void
-                : Effect.andThen(outbox.enqueue(changes), Ref.set(enqueued, true)),
+                : outbox.enqueue(changes).pipe(
+                  Effect.andThen(Ref.set(enqueued, true)),
+                  Effect.andThen(Ref.update(written, (w) => [...w, ...(changes.writes ?? [])])),
+                ),
           }),
         ),
       )
       const run = command.run(input) as Effect.Effect<A, E, BodyServices>
       const result = yield* Effect.provideContext(run, context)
-      return { result, selfApproved: yield* Ref.get(selfApproved), enqueued: yield* Ref.get(enqueued) }
+      return {
+        result,
+        selfApproved: yield* Ref.get(selfApproved),
+        enqueued: yield* Ref.get(enqueued),
+        written: yield* Ref.get(written),
+      }
     })
 
   const execute = <A, E>(
@@ -284,7 +295,10 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
         return result
       }
 
-      const ledgerId = command.ledgerOf(input) as LedgerId | null
+      // The ledger as the input names it. A command that makes its ledger
+      // (event.create) or finds it from a token (invite.claim) names it only
+      // in its result; a failed run of it is logged without one.
+      const ledgerId = command.ledgerOf(input, undefined) as LedgerId | null
       const startedAt = yield* now
       // D50: the roles held when the command ran, kept even if they change.
       const roles = userId !== null && ledgerId !== null ? [...(yield* authz.roles(userId, ledgerId))] : []
@@ -303,7 +317,17 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       }
 
       const commit = Effect.gen(function* () {
-        const { result, selfApproved, enqueued } = yield* body<A, E>(command, input, id, actor, userId)
+        const { result, selfApproved, enqueued, written } = yield* body<A, E>(command, input, id, actor, userId)
+        // The ledger the result names. If the input did not name it, the
+        // user held no role there before the command; the roles logged are
+        // the ones the command gave them (its own tuples counted, D50), such
+        // as owner for event.create or admin for an admin invite's claim.
+        const resultLedger = command.ledgerOf(input, result) as LedgerId | null
+        const rolesAfter = resultLedger === ledgerId
+          ? roles
+          : userId === null || resultLedger === null
+          ? []
+          : [...(yield* authz.roles(userId, resultLedger, { contextualTuples: written }))]
         const encoded = yield* Schema.encodeUnknownEffect(command.success as Schema.Codec<unknown, unknown>)(result).pipe(
           Effect.orDie,
         )
@@ -313,6 +337,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
             status: "succeeded",
             result: encoded === undefined ? null : redact(encoded, command.sensitive?.result),
             error: null,
+            ledgerId: resultLedger,
+            roles: rolesAfter,
             selfApproved,
             finishedAt: yield* now,
           }),

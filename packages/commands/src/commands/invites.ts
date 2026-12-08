@@ -52,8 +52,8 @@ export const inviteClaim = defineCommand({
   ...shapeOf("invite.claim"),
   doc: "Claim an invite as the signed-in user. A member link makes everything recorded for the member the user's own (D47); an admin invite makes the user an admin.",
   errors: [InviteUnusable, Conflict, Unauthenticated],
-  // The ledger is known only from the token.
-  ledgerOf: () => null,
+  // The ledger is known only from the token, so from the result.
+  ledgerOf: (_input, result) => result?.ledgerId ?? null,
   sensitive: { input: ["token"] },
   permission: signedIn,
   run: Effect.fn("invite.claim")(function* (input: In<"invite.claim">) {
