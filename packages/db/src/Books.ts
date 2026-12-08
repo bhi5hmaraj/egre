@@ -54,7 +54,8 @@ export interface ListOptions {
 // `reverse` plus a new `append`.
 //
 // Every write must run inside Db.withCommand: the entry records the command
-// that created it, and the command's log row must exist by commit (D36, D38).
+// that created it, and by commit that command must be logged in the same
+// transaction, as a successful post command (D36, D38, D55).
 export class Books extends Context.Service<Books, {
   // Numbers the entry with the ledger's next number, with no gaps (D3). The
   // ledger core's validateEntry checks the entry (D61).
