@@ -72,8 +72,6 @@ const canonicalJson = (value: unknown): string =>
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : v)
 
-const encodeActor = Schema.encodeSync(Actor)
-
 // The failures dispatch itself raises, for encoding a failed log row.
 const dispatchErrors: ReadonlyArray<Schema.Top> = [
   Forbidden,
@@ -144,12 +142,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
   )
 
   // The first successful run of this actor with this key, if any.
-  // TODO(merge): CommandLog.findByIdempotencyKey becomes (actor, key) in the
-  // db fix; then this is that call.
-  const findByKey = (actor: Actor, key: string) =>
-    log.findByIdempotencyKey(key).pipe(
-      Effect.map(Option.filter((r) => canonicalJson(encodeActor(r.actor)) === canonicalJson(encodeActor(actor)))),
-    )
+  const findByKey = (actor: Actor, key: string) => log.findByIdempotencyKey(actor, key)
 
   // Step 4: the first result of the same command and input, or
   // IdempotencyConflict when the key was used for something else.
