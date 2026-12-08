@@ -1,20 +1,22 @@
 name: Egre authorization model v1
-model_file: ./model.fga
+model_file: ./fga.mod
 
 tuples:
   # Org: Tara owns it, Kiran does finance
   - { user: user:tara, relation: owner, object: org:sangha }
   - { user: user:kiran, relation: finance, object: org:sangha }
 
-  # Event: Coorg Retreat in the org. Asha is the treasurer and a participant,
-  # Dev organizes and participates, Ravi and Meera participate.
-  - { user: org:sangha, relation: org, object: ledger:coorg }
+  # Event: Coorg Retreat in the org. Its space holds the people, its ledger the
+  # books (D74). Asha is the treasurer and a participant, Dev organizes and
+  # participates, Ravi and Meera participate.
+  - { user: org:sangha, relation: org, object: space:coorg }
+  - { user: space:coorg, relation: space, object: ledger:coorg }
   - { user: user:asha, relation: treasurer, object: ledger:coorg }
-  - { user: user:asha, relation: participant, object: ledger:coorg }
-  - { user: user:dev, relation: organizer, object: ledger:coorg }
-  - { user: user:dev, relation: participant, object: ledger:coorg }
-  - { user: user:ravi, relation: participant, object: ledger:coorg }
-  - { user: user:meera, relation: participant, object: ledger:coorg }
+  - { user: user:asha, relation: participant, object: space:coorg }
+  - { user: user:dev, relation: organizer, object: space:coorg }
+  - { user: user:dev, relation: participant, object: space:coorg }
+  - { user: user:ravi, relation: participant, object: space:coorg }
+  - { user: user:meera, relation: participant, object: space:coorg }
   # Event default policy: participants see expenses, not member detail
   - { user: 'ledger:coorg#participant', relation: expense_viewer, object: ledger:coorg }
   # A sponsor audits until the end of February
@@ -39,9 +41,10 @@ tuples:
   - { user: user:asha, relation: uploader, object: bank_import:coorg-jan }
 
   # Group: flatmates, outside any org, with the group default policy
-  - { user: user:bob, relation: owner, object: ledger:flat }
-  - { user: user:bob, relation: participant, object: ledger:flat }
-  - { user: user:alice, relation: participant, object: ledger:flat }
+  - { user: space:flat, relation: space, object: ledger:flat }
+  - { user: user:bob, relation: owner, object: space:flat }
+  - { user: user:bob, relation: participant, object: space:flat }
+  - { user: user:alice, relation: participant, object: space:flat }
   - { user: 'ledger:flat#participant', relation: expense_viewer, object: ledger:flat }
   - { user: 'ledger:flat#participant', relation: member_detail_viewer, object: ledger:flat }
   - { user: ledger:flat, relation: ledger, object: entry:flat-1 }
@@ -49,28 +52,37 @@ tuples:
 
   # Members who exist before they sign up (D47). Priya has not claimed her
   # member yet. Lena has, so her member's user is set.
-  - { user: ledger:coorg, relation: ledger, object: member:coorg-priya }
-  - { user: 'member:coorg-priya#user', relation: participant, object: ledger:coorg }
+  - { user: space:coorg, relation: space, object: member:coorg-priya }
+  - { user: 'member:coorg-priya#user', relation: participant, object: space:coorg }
   - { user: ledger:coorg, relation: ledger, object: entry:coorg-7 }
   - { user: 'member:coorg-priya#user', relation: party, object: entry:coorg-7 }
-  - { user: ledger:coorg, relation: ledger, object: member:coorg-lena }
+  - { user: space:coorg, relation: space, object: member:coorg-lena }
   - { user: user:lena, relation: user, object: member:coorg-lena }
-  - { user: 'member:coorg-lena#user', relation: participant, object: ledger:coorg }
+  - { user: 'member:coorg-lena#user', relation: participant, object: space:coorg }
   - { user: ledger:coorg, relation: ledger, object: entry:coorg-8 }
   - { user: 'member:coorg-lena#user', relation: party, object: entry:coorg-8 }
 
   # Event: Hampi Retreat, outside the org. Meera runs it; Asha only attends (D50).
-  - { user: user:meera, relation: owner, object: ledger:hampi }
+  - { user: space:hampi, relation: space, object: ledger:hampi }
+  - { user: user:meera, relation: owner, object: space:hampi }
   - { user: user:meera, relation: treasurer, object: ledger:hampi }
-  - { user: user:asha, relation: participant, object: ledger:hampi }
+  - { user: user:asha, relation: participant, object: space:hampi }
   - { user: 'ledger:hampi#participant', relation: expense_viewer, object: ledger:hampi }
+
+  # A picnic: a space that keeps no books, so it has no ledger.
+  - { user: user:bob, relation: owner, object: space:picnic }
+  - { user: user:dev, relation: organizer, object: space:picnic }
+  - { user: user:alice, relation: participant, object: space:picnic }
 
 tests:
   - name: org roles reach the org's ledgers
     check:
       - user: user:tara
         object: ledger:coorg
-        assertions: { owner: true, can_manage_roles: true, can_close: true, can_view_member_detail: true }
+        assertions: { owner: true, can_view_member_detail: true }
+      - user: user:tara
+        object: space:coorg
+        assertions: { can_manage_roles: true, can_close: true }
       - user: user:kiran
         object: ledger:coorg
         assertions: { auditor: true, can_view_member_detail: true, can_export_full: true, can_record_money: false, can_approve_expense: false }
@@ -91,13 +103,19 @@ tests:
     check:
       - user: user:dev
         object: ledger:coorg
-        assertions: { can_approve_expense: true, can_manage_members: true, can_view_member_detail: false, can_record_money: false, can_manage_roles: false }
+        assertions: { can_approve_expense: true, can_view_member_detail: false, can_record_money: false }
+      - user: user:dev
+        object: space:coorg
+        assertions: { can_manage_members: true, can_manage_roles: false }
 
   - name: the treasurer records money, issues receipts, imports statements and sees everything
     check:
       - user: user:asha
         object: ledger:coorg
-        assertions: { can_record_money: true, can_issue_receipt: true, can_import_statement: true, can_view_member_detail: true, can_export_full: true, can_manage_roles: false }
+        assertions: { can_record_money: true, can_issue_receipt: true, can_import_statement: true, can_view_member_detail: true, can_export_full: true }
+      - user: user:asha
+        object: space:coorg
+        assertions: { can_manage_roles: false }
 
   - name: the owner can let organizers see member detail
     tuples:
@@ -117,7 +135,8 @@ tests:
 
   - name: the owner can show participants the totals without the expense lines
     tuples:
-      - { user: user:ravi, relation: participant, object: ledger:kodai }
+      - { user: space:kodai, relation: space, object: ledger:kodai }
+      - { user: user:ravi, relation: participant, object: space:kodai }
       - { user: 'ledger:kodai#participant', relation: summary_viewer, object: ledger:kodai }
       - { user: ledger:kodai, relation: ledger, object: entry:kodai-1 }
       - { user: ledger:kodai, relation: spending_of, object: entry:kodai-1 }
@@ -178,7 +197,10 @@ tests:
         assertions: { treasurer: false, participant: true, can_record_money: false, can_view_expenses: true, can_view_member_detail: false }
       - user: user:meera
         object: ledger:hampi
-        assertions: { owner: true, can_record_money: true, can_manage_roles: true }
+        assertions: { owner: true, can_record_money: true }
+      - user: user:meera
+        object: space:hampi
+        assertions: { can_manage_roles: true }
       - user: user:meera
         object: ledger:coorg
         assertions: { participant: true, can_record_money: false, can_view_member_detail: false }
@@ -191,3 +213,37 @@ tests:
       - { user: user:priya, object: ledger:coorg, assertions: { participant: false, can_view_summary: false } }
       - { user: user:priya, object: entry:coorg-7, assertions: { can_view: false } }
       - { user: user:asha, object: entry:coorg-7, assertions: { can_view: true, can_view_all_parties: true } }
+
+  # Spaces and ledgers (D74): the space holds the people roles, and its
+  # ledger reads them from it.
+  - name: a ledger inherits the people roles of its space
+    check:
+      - { user: user:dev, object: space:coorg, assertions: { organizer: true, participant: true, owner: false } }
+      - { user: user:dev, object: ledger:coorg, assertions: { organizer: true, participant: true, owner: false, treasurer: false } }
+      - { user: user:bob, object: space:flat, assertions: { owner: true, organizer: true } }
+      - { user: user:bob, object: ledger:flat, assertions: { owner: true, organizer: true, treasurer: true, can_record_money: true, can_change_visibility: true } }
+      - { user: user:tara, object: space:coorg, assertions: { owner: true, organizer: true, participant: false } }
+      - { user: user:tara, object: ledger:coorg, assertions: { organizer: true, treasurer: true, participant: false, can_change_visibility: true } }
+      - { user: user:kiran, object: space:coorg, assertions: { finance: true, owner: false } }
+      - { user: user:lena, object: space:coorg, assertions: { participant: true, can_manage_members: false } }
+      - { user: user:priya, object: space:coorg, assertions: { participant: false } }
+
+  - name: a role on one space does not reach another space's ledger
+    check:
+      - { user: user:dev, object: ledger:hampi, assertions: { organizer: false, participant: false, can_approve_expense: false, can_view_summary: false } }
+      - { user: user:dev, object: space:hampi, assertions: { organizer: false, can_manage_members: false } }
+      - { user: user:meera, object: ledger:coorg, assertions: { owner: false, organizer: false, treasurer: false, can_change_visibility: false } }
+      - { user: user:meera, object: space:coorg, assertions: { owner: false, can_manage_roles: false, can_close: false } }
+      - { user: user:bob, object: ledger:coorg, assertions: { owner: false, can_view_summary: false } }
+      - { user: user:tara, object: space:hampi, assertions: { owner: false } }
+      - { user: user:kiran, object: ledger:hampi, assertions: { auditor: false, can_view_member_detail: false } }
+
+  - name: a space with no ledger still has its people and their roles
+    check:
+      - { user: user:bob, object: space:picnic, assertions: { owner: true, organizer: true, can_manage_roles: true, can_manage_members: true, can_close: true } }
+      - { user: user:dev, object: space:picnic, assertions: { organizer: true, can_manage_members: true, can_manage_roles: false, can_close: false } }
+      - { user: user:alice, object: space:picnic, assertions: { participant: true, organizer: false, can_manage_members: false } }
+      - { user: user:stranger, object: space:picnic, assertions: { participant: false } }
+      # Its roles reach no other space's ledger.
+      - { user: user:dev, object: ledger:flat, assertions: { organizer: false, can_approve_expense: false } }
+      - { user: user:alice, object: ledger:coorg, assertions: { participant: false, can_view_summary: false } }

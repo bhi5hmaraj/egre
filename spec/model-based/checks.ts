@@ -1,7 +1,8 @@
 // The checks after every step (docs/testing.md, "Checks after every step").
 // They read what Egre holds, as egre_app and through OpenFGA, and compare it
 // with the model, or check an invariant that holds whatever the model says.
-import { Authz, Obj } from "@egre/authz"
+import { AccountingObj } from "@egre/accounting"
+import { Authz, Obj, scopeOfLedger, spaceOfLedger } from "@egre/authz"
 import type { EntryId, LedgerId, UserId } from "@egre/domain"
 import { assert } from "@effect/vitest"
 import { Effect } from "effect"
@@ -115,16 +116,16 @@ const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
     )
   })
 
-// OpenFGA agrees with the model's reading of authz/model.fga: on one ledger
-// and one entry, for the step's actor and one other person in turn (D7, D47).
+// OpenFGA agrees with the model's reading of the permission model: on one
+// ledger, its space and one entry, for the step's actor and one other person
+// in turn (D7, D47). Until S5 the space has the ledger's id (spaceOfLedger).
 const ledgerChecks = [
   "can_view_expenses",
   "can_view_member_detail",
   "can_record_money",
-  "can_manage_members",
-  "can_manage_roles",
   "can_export_full",
 ] as const
+const spaceChecks = ["can_manage_members", "can_manage_roles"] as const
 const entryChecks = ["can_view", "can_reverse"] as const
 
 const checkPermissions = (s: State, users: ReadonlyArray<UserId>, ledgerId?: string, entryId?: string) =>
@@ -133,15 +134,19 @@ const checkPermissions = (s: State, users: ReadonlyArray<UserId>, ledgerId?: str
     const entry = s.entries.find((e) => e.id === entryId)
     const checks = users.flatMap((user) => [
       ...(ledgerId === undefined ? [] : [
-        Effect.map(authz.roles(user, ledgerId as LedgerId), (held) =>
+        Effect.map(authz.roles(user, scopeOfLedger(ledgerId as LedgerId)), (held) =>
           same(held, rolesOf(s, user, ledgerId), `the roles of ${user} in ${ledgerId}`)),
         ...ledgerChecks.map((relation) =>
           Effect.map(authz.check(user, relation, Obj.ledger(ledgerId as LedgerId)), (allowed) =>
             same(allowed, ledgerRelations(heldBy(s, user, ledgerId))[relation], `${user} ${relation} on ${ledgerId}`))
         ),
+        ...spaceChecks.map((relation) =>
+          Effect.map(authz.check(user, relation, Obj.space(spaceOfLedger(ledgerId as LedgerId))), (allowed) =>
+            same(allowed, ledgerRelations(heldBy(s, user, ledgerId))[relation], `${user} ${relation} on the space of ${ledgerId}`))
+        ),
       ]),
       ...(entry === undefined ? [] : entryChecks.map((relation) =>
-        Effect.map(authz.check(user, relation, Obj.entry(entry.id as EntryId)), (allowed) =>
+        Effect.map(authz.check(user, relation, AccountingObj.entry(entry.id as EntryId)), (allowed) =>
           same(allowed, entryRelations(s, user, entry)[relation], `${user} ${relation} on entry ${entry.seq} of ${entry.ledgerId}`))
       )),
     ])

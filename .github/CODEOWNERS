@@ -1,4 +1,8 @@
 # The specification: agents may add to it, a person approves anything that
 # removes or weakens it (D66).
 /spec/ @bhi5hmaraj
-/authz/ @bhi5hmaraj
+# The permission model: the core file, each module's file, fga.mod and its tests.
+/fga.mod @bhi5hmaraj
+/fga.tests.yaml @bhi5hmaraj
+/packages/authz/core.fga @bhi5hmaraj
+/modules/*/*.fga @bhi5hmaraj

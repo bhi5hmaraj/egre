@@ -1,3 +1,4 @@
+import { Uuid } from "@egre/domain"
 import { Schema } from "effect"
 
 // An amount in paise: an integer, never a float (D26). One currency, INR (D13).
@@ -37,3 +38,10 @@ export const Category = Schema.String.pipe(
   Schema.brand("Category"),
 )
 export type Category = typeof Category.Type
+
+// A receipt or statement issued to one person, and an uploaded bank
+// statement. Their ids are UUIDs, like every id that reaches OpenFGA (D32).
+export const ReceiptId = Uuid.pipe(Schema.brand("ReceiptId"))
+export type ReceiptId = typeof ReceiptId.Type
+export const BankImportId = Uuid.pipe(Schema.brand("BankImportId"))
+export type BankImportId = typeof BankImportId.Type

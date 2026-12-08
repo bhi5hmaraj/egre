@@ -1,4 +1,4 @@
-// Who may do what, as the model reads docs/authz.md and authz/model.fga. Two
+// Who may do what, as the model reads docs/authz.md and the .fga files. Two
 // tables: the relations a user has on a ledger and on an entry, and the rule
 // each command follows (D7, D37, D39).
 import { incomeDonations, incomeSponsorship } from "@egre/accounting"
@@ -23,7 +23,8 @@ export const heldBy = (s: State, user: string, ledgerId: string): Held => {
   }
 }
 
-// The ledger relations of authz/model.fga, for an event under its default
+// The ledger relations of accounting.fga (and the space actions of core.fga,
+// which the ledger's space has), for an event under its default
 // policy (participants see expenses, D16), outside any org role, with no
 // auditors: no command makes either yet. An admin is an organizer and a
 // treasurer (D46).
@@ -69,7 +70,7 @@ const isSpending = (entry: Entry) =>
     (p) => p.account.startsWith("Expenses:") || p.account === incomeDonations || p.account === incomeSponsorship,
   )
 
-// The entry relations of authz/model.fga. An entry that does not exist has none.
+// The entry relations of accounting.fga. An entry that does not exist has none.
 export const entryRelations = (s: State, user: string, entry: Entry | undefined) => {
   if (entry === undefined) return { can_view: false, can_reverse: false } as const
   const ledger = ledgerRelations(heldBy(s, user, entry.ledgerId))

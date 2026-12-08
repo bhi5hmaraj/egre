@@ -1,18 +1,29 @@
 // The Authz service: permission checks and relationship tuples, over OpenFGA
 // (D7). Every command checks its permission here (D45, invariant 5).
-import { Forbidden, type LedgerId, type MemberId, type Role, type UserId } from "@egre/domain"
+import { Forbidden, type LedgerId, type MemberId, type Role, type SpaceId, type UserId } from "@egre/domain"
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
-import { ConditionalRelations, type FgaType, LedgerRole, loadModel, type RelationOf, sameModel } from "./model.ts"
+import {
+  ConditionalRelations,
+  type FgaType,
+  HeldRole,
+  loadModel,
+  type RelationOf,
+  type Relations,
+  sameModel,
+  SpaceRole,
+} from "./model.ts"
 import { maxTuplesPerWrite, OpenFga, type ReadFilter, type TuplesRefused } from "./OpenFga.ts"
 import {
-  type EntryTuples,
   type FgaObject,
   Grantee,
   type GranteeFor,
   Obj,
+  type ObjectOf,
+  type RelationsOf,
   renderObject,
+  type RoleScope,
   type TupleKey,
   Tuples,
   type VisibilityGrant,
@@ -52,18 +63,20 @@ export class Authz extends Context.Service<
     readonly modelId: string
 
     // Does the user have the relation (a role or a permission) on the object?
-    readonly check: <T extends FgaType>(
+    // The object may be of a core type or of a module's (D76): its type
+    // names the relations it has.
+    readonly check: <O extends FgaObject>(
       user: UserId,
-      relation: RelationOf<T>,
-      object: FgaObject<T>,
+      relation: NoInfer<RelationsOf<O>>,
+      object: O,
       options?: CheckOptions,
     ) => Effect.Effect<boolean>
 
     // Like check, but fails with Forbidden when the answer is no.
-    readonly require: <T extends FgaType>(
+    readonly require: <O extends FgaObject>(
       user: UserId,
-      relation: RelationOf<T>,
-      object: FgaObject<T>,
+      relation: NoInfer<RelationsOf<O>>,
+      object: O,
       options?: CheckOptions,
     ) => Effect.Effect<void, Forbidden>
 
@@ -75,7 +88,7 @@ export class Authz extends Context.Service<
       relation: RelationOf<T>,
       type: T,
       options?: CheckOptions,
-    ) => Effect.Effect<ReadonlyArray<FgaObject<T>>>
+    ) => Effect.Effect<ReadonlyArray<ObjectOf<typeof Relations, T>>>
 
     // Idempotent: the store ends as asked however often they run. Writing a
     // tuple replaces a stored one with the same key and another condition,
@@ -89,30 +102,31 @@ export class Authz extends Context.Service<
     readonly apply: (changes: TupleChanges) => Effect.Effect<void, TuplesRefused>
     readonly read: (filter: ReadFilter) => Effect.Effect<ReadonlyArray<TupleKey>>
 
-    // Every ledger role the user holds in one ledger, for the command log
-    // (D50): held directly, through another role (an owner is also organizer
-    // and treasurer), or through an org role (org finance is an auditor). An
-    // auditor whose access has expired holds nothing. `appRolesOf` gives the
-    // app's three roles (D46). With contextual tuples, as if they were stored.
+    // Every role the user holds in a space and its ledger, for the command
+    // log (D50): owner, organizer and participant on the space, treasurer
+    // and auditor on the ledger. Held directly, through another role (an
+    // owner is also organizer, and treasurer of the ledger), or through an
+    // org role (org finance is an auditor). An auditor whose access has
+    // expired holds nothing. `appRolesOf` gives the app's three roles (D46).
+    // With contextual tuples, as if they were stored.
     readonly roles: (
       user: UserId,
-      ledger: LedgerId,
+      scope: RoleScope,
       options?: CheckOptions,
-    ) => Effect.Effect<ReadonlyArray<LedgerRole>>
+    ) => Effect.Effect<ReadonlyArray<HeldRole>>
 
     // Typed changes, built from `Tuples`.
-    readonly grantRole: <R extends Role>(ledger: LedgerId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
-    readonly revokeRole: <R extends Role>(ledger: LedgerId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
-    // A member record of the ledger (D47), and a participant unless told not.
+    readonly grantRole: <R extends Role>(scope: RoleScope, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
+    readonly revokeRole: <R extends Role>(scope: RoleScope, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
+    // A member record of the space (D47), and a participant unless told not.
     readonly addMember: (
-      ledger: LedgerId,
+      space: SpaceId,
       member: MemberId,
       options?: { readonly participant?: boolean },
     ) => Effect.Effect<void>
     // An invite is claimed (D48): everything that names the member now
     // applies to the user.
     readonly claimMember: (member: MemberId, user: UserId) => Effect.Effect<void>
-    readonly recordEntry: (entry: EntryTuples) => Effect.Effect<void>
     readonly setVisibility: (ledger: LedgerId, grants: ReadonlyArray<VisibilityGrant>) => Effect.Effect<void>
     readonly clearVisibility: (ledger: LedgerId, grants: ReadonlyArray<VisibilityGrant>) => Effect.Effect<void>
   }
@@ -130,7 +144,7 @@ export class Authz extends Context.Service<
 
     const check = Effect.fn("Authz.check")(function* (
       user: UserId,
-      relation: RelationOf<FgaType>,
+      relation: string,
       object: FgaObject,
       options?: CheckOptions,
     ) {
@@ -145,7 +159,7 @@ export class Authz extends Context.Service<
 
     const require = Effect.fn("Authz.require")(function* (
       user: UserId,
-      relation: RelationOf<FgaType>,
+      relation: string,
       object: FgaObject,
       options?: CheckOptions,
     ) {
@@ -155,7 +169,7 @@ export class Authz extends Context.Service<
 
     const listObjects = Effect.fn("Authz.listObjects")(function* (
       user: UserId,
-      relation: RelationOf<FgaType>,
+      relation: string,
       type: FgaType,
       options?: CheckOptions,
     ) {
@@ -217,10 +231,19 @@ export class Authz extends Context.Service<
       return yield* fga.read(storeId, filter)
     })
 
-    const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId, options?: CheckOptions) {
-      const object = Obj.ledger(ledger)
-      const all = LedgerRole.literals
-      const held = yield* Effect.forEach(all, (role) => check(user, role, object, options), { concurrency: all.length })
+    // A space role is checked on the space, a ledger role on the ledger.
+    const spaceRoles: ReadonlySet<HeldRole> = new Set(SpaceRole.literals)
+    const roles = Effect.fn("Authz.roles")(function* (user: UserId, scope: RoleScope, options?: CheckOptions) {
+      const { ledger } = scope
+      const all = HeldRole.literals.filter((role) => spaceRoles.has(role) || ledger !== undefined)
+      const held = yield* Effect.forEach(
+        all,
+        (role) =>
+          spaceRoles.has(role) || ledger === undefined
+            ? check(user, role, Obj.space(scope.space), options)
+            : check(user, role, Obj.ledger(ledger), options),
+        { concurrency: all.length },
+      )
       return all.filter((_, i) => held[i])
     })
 
@@ -235,22 +258,21 @@ export class Authz extends Context.Service<
       apply,
       read,
       roles,
-      grantRole: (ledger, role, grantee) => write(Tuples.role(ledger, role, grantee)),
-      revokeRole: (ledger, role, grantee) => delete_(Tuples.role(ledger, role, grantee)),
-      addMember: (ledger, member, options) =>
+      grantRole: (scope, role, grantee) => write(Tuples.role(scope, role, grantee)),
+      revokeRole: (scope, role, grantee) => delete_(Tuples.role(scope, role, grantee)),
+      addMember: (space, member, options) =>
         write([
-          ...Tuples.member(ledger, member),
-          ...(options?.participant === false ? [] : Tuples.role(ledger, "participant", Grantee.member(member))),
+          ...Tuples.member(space, member),
+          ...(options?.participant === false ? [] : Tuples.spaceRole(space, "participant", Grantee.member(member))),
         ]),
       claimMember: (member, user) => write(Tuples.claim(member, user)),
-      recordEntry: (entry) => write(Tuples.entry(entry)),
       setVisibility: (ledger, grants) => write(Tuples.visibility(ledger, grants)),
       clearVisibility: (ledger, grants) => delete_(Tuples.visibility(ledger, grants)),
     })
   })
 
   // Needs FgaConfig and OpenFga. Without FGA_MODEL_ID it writes
-  // authz/model.fga to the store, unless the latest model there is the same.
+  // the model of fga.mod to the store, unless the latest model there is the same.
   static readonly layerNoDeps = Layer.effect(
     Authz,
     Effect.gen(function* () {
@@ -269,7 +291,7 @@ export class Authz extends Context.Service<
     Layer.provide([FgaConfig.layer, FetchHttpClient.layer]),
   )
 
-  // A new store with authz/model.fga written to it, deleted when the layer is
+  // A new store with the model of fga.mod written to it, deleted when the layer is
   // released. Needs an OpenFga, such as the test container from
   // "@egre/authz/testing". Build it once per test for a clean store.
   static readonly layerTest = Layer.effect(
@@ -283,7 +305,7 @@ export class Authz extends Context.Service<
   )
 }
 
-// Write authz/model.fga to the store unless the latest model there is the
+// Write the model of fga.mod to the store unless the latest model there is the
 // same, and return the id of the model to use.
 export const ensureModel = Effect.fn("Authz.ensureModel")(function* (storeId: string) {
   const fga = yield* OpenFga

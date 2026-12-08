@@ -1,4 +1,4 @@
-import { Grantee, Obj, type TupleKey, Tuples } from "@egre/authz"
+import { Grantee, Obj, scopeOfLedger, spaceOfLedger, type TupleKey, Tuples } from "@egre/authz"
 import { hashInviteToken, Invites } from "@egre/db"
 import {
   Conflict,
@@ -31,10 +31,10 @@ const sameEmail = (a: string, b: string): boolean => a.toLowerCase() === b.toLow
 const claimTuples: Record<InviteKind, (invite: Invite, user: UserId) => ReadonlyArray<TupleKey>> = {
   // Everything that names the member now applies to the user.
   member: (invite, user) => (invite.memberId === null ? [] : Tuples.claim(invite.memberId, user)),
-  admin: (invite, user) => Tuples.role(invite.ledgerId, "admin", Grantee.user(user)),
+  admin: (invite, user) => Tuples.role(scopeOfLedger(invite.ledgerId), "admin", Grantee.user(user)),
   // Open links are off (D49): invite.create makes none. A claim would make
   // the user a participant; it makes no member, which needs a handle.
-  open: (invite, user) => Tuples.role(invite.ledgerId, "participant", Grantee.user(user)),
+  open: (invite, user) => Tuples.role(scopeOfLedger(invite.ledgerId), "participant", Grantee.user(user)),
 }
 
 export const inviteCreate = defineCommand({
@@ -44,7 +44,7 @@ export const inviteCreate = defineCommand({
   ledgerOf: (input) => input.ledgerId,
   // Shown once, here; never kept in the log. A replay shows "[redacted]".
   sensitive: { result: ["token"] },
-  permission: check("can_manage_members", (input: In<"invite.create">) => Obj.ledger(input.ledgerId)),
+  permission: check("can_manage_members", (input: In<"invite.create">) => Obj.space(spaceOfLedger(input.ledgerId))),
   run: Effect.fn("invite.create")(function* (input: In<"invite.create">) {
     const invites = yield* Invites
     const refused = refusal[input.kind](input)
@@ -88,7 +88,7 @@ export const inviteRevoke = defineCommand({
   doc: "Revoke an invite link that has not been claimed. Revoking twice is the same as once.",
   errors: [NotFound, Conflict],
   ledgerOf: (input) => input.ledgerId,
-  permission: check("can_manage_members", (input: In<"invite.revoke">) => Obj.ledger(input.ledgerId)),
+  permission: check("can_manage_members", (input: In<"invite.revoke">) => Obj.space(spaceOfLedger(input.ledgerId))),
   run: Effect.fn("invite.revoke")(function* (input: In<"invite.revoke">) {
     const invites = yield* Invites
     const invite = yield* invites.get(input.inviteId)

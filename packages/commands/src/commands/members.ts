@@ -1,4 +1,4 @@
-import { Grantee, Obj, Tuples } from "@egre/authz"
+import { Grantee, Obj, spaceOfLedger, Tuples } from "@egre/authz"
 import { Members } from "@egre/db"
 import { Conflict, NotFound } from "@egre/domain"
 import { Effect } from "effect"
@@ -10,15 +10,15 @@ export const memberAdd = defineCommand({
   doc: "Add a person to an event's books before they have an account (D47). They are a participant, and can claim the member later with an invite.",
   errors: [Conflict, NotFound],
   ledgerOf: (input) => input.ledgerId,
-  permission: check("can_manage_members", (input: In<"member.add">) => Obj.ledger(input.ledgerId)),
+  permission: check("can_manage_members", (input: In<"member.add">) => Obj.space(spaceOfLedger(input.ledgerId))),
   run: Effect.fn("member.add")(function* (input: In<"member.add">) {
     const members = yield* Members
     const outbox = yield* Outbox
     const member = yield* members.create(input)
     yield* outbox.enqueue({
       writes: [
-        ...Tuples.member(input.ledgerId, member.id),
-        ...Tuples.role(input.ledgerId, "participant", Grantee.member(member.id)),
+        ...Tuples.member(spaceOfLedger(input.ledgerId), member.id),
+        ...Tuples.spaceRole(spaceOfLedger(input.ledgerId), "participant", Grantee.member(member.id)),
       ],
     })
     return member
