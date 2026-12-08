@@ -1,0 +1,362 @@
+// dispatch: the one way a command runs (D36). The steps and their order are
+// in contract.ts, above DispatcherShape.
+import { Authz, type FgaType, type RelationOf } from "@egre/authz"
+import { Books, CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
+import {
+  Actor,
+  CommandId,
+  CommandLogRecord,
+  type EffectTag,
+  Forbidden,
+  IdempotencyConflict,
+  Ids,
+  InvalidInput,
+  type LedgerId,
+  NotFound,
+  Unauthenticated,
+  type UserId,
+} from "@egre/domain"
+import { Cause, Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect"
+import { SqlClient } from "effect/sql"
+import { registry } from "./commands/index.ts"
+import {
+  type AnyCommand,
+  BooksReader,
+  type Command,
+  CurrentCommand,
+  type DispatcherShape,
+  type DispatchError,
+  type DispatchOptions,
+  HistoryReader,
+  Outbox,
+} from "./contract.ts"
+import { AuthzOutbox } from "./outbox.ts"
+
+// Everything a command body may be given. Its tags decide, at compile time,
+// which of these it may ask for (D37, D55).
+type BodyServices =
+  | CurrentCommand
+  | Ids
+  | Ledgers
+  | Members
+  | BooksReader
+  | HistoryReader
+  | Outbox
+  | Books
+  | Invites
+
+// The user whose permissions apply (D38, D50). An agent has its person's
+// permissions at most (D39); the system has none to check.
+const userOf = (actor: Actor): UserId | null => {
+  switch (actor._tag) {
+    case "user":
+      return actor.userId
+    case "agent":
+      return actor.onBehalfOf
+    case "system":
+      return null
+  }
+}
+
+// Effects an agent may not run (D39).
+const refusedToAgents = new Set(["post", "admin"])
+
+// A command that writes nothing is not logged and runs READ ONLY.
+const isRead = (command: AnyCommand) => command.effects.every((tag) => tag === "read")
+
+// JSON with sorted keys, so that two encodings of the same value compare
+// equal whatever order jsonb gave the keys.
+const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) =>
+    v !== null && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : v)
+
+const encodeActor = Schema.encodeSync(Actor)
+
+// The failures dispatch itself raises, for encoding a failed log row.
+const dispatchErrors: ReadonlyArray<Schema.Top> = [
+  Forbidden,
+  InvalidInput,
+  NotFound,
+  IdempotencyConflict,
+  Unauthenticated,
+]
+
+// The error column of a failed log row: a typed failure encoded with its own
+// schema, or the defect as text.
+const errorJson = (command: AnyCommand, cause: Cause.Cause<unknown>): unknown => {
+  const failure = Cause.findErrorOption(cause)
+  if (Option.isSome(failure)) {
+    const error = failure.value
+    const schema = [...command.errors, ...dispatchErrors].find((s) => Schema.is(s)(error))
+    if (schema !== undefined) return Schema.encodeUnknownSync(schema as Schema.Codec<unknown, unknown>)(error)
+    const tag = typeof error === "object" && error !== null && "_tag" in error ? String(error._tag) : "Unknown"
+    return { _tag: tag }
+  }
+  return { _tag: "Defect", message: String(Cause.squash(cause)) }
+}
+
+const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms))
+
+const traceId = Effect.currentSpan.pipe(
+  Effect.map((span): string | null => span.traceId),
+  Effect.orElseSucceed(() => null),
+)
+
+export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArray<AnyCommand>) {
+  const db = yield* Db
+  const sql = yield* SqlClient.SqlClient
+  const log = yield* CommandLog
+  const books = yield* Books
+  const ledgers = yield* Ledgers
+  const members = yield* Members
+  const invites = yield* Invites
+  const ids = yield* Ids
+  const authz = yield* Authz
+  const outbox = yield* AuthzOutbox
+
+  const catalog: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.name, c]))
+
+  const services = Context.make(Ids, ids).pipe(
+    Context.add(Ledgers, ledgers),
+    Context.add(Members, members),
+    Context.add(Books, books),
+    Context.add(Invites, invites),
+    Context.add(
+      BooksReader,
+      BooksReader.of({
+        get: books.get,
+        list: books.list,
+        accountBalances: books.accountBalances,
+        memberBalances: books.memberBalances,
+      }),
+    ),
+    Context.add(
+      HistoryReader,
+      HistoryReader.of({
+        get: log.get,
+        listForLedger: log.listForLedger,
+        rowChanges: log.rowChanges,
+        rowChangesForLedger: log.rowChangesForLedger,
+      }),
+    ),
+  )
+
+  // The first successful run of this actor with this key, if any.
+  // TODO(merge): CommandLog.findByIdempotencyKey becomes (actor, key) in the
+  // db fix; then this is that call.
+  const findByKey = (actor: Actor, key: string) =>
+    log.findByIdempotencyKey(key).pipe(
+      Effect.map(Option.filter((r) => canonicalJson(encodeActor(r.actor)) === canonicalJson(encodeActor(actor)))),
+    )
+
+  // Step 4: the first result of the same command and input, or
+  // IdempotencyConflict when the key was used for something else.
+  const replay = <A>(command: AnyCommand, actor: Actor, key: string, input: unknown) =>
+    Effect.gen(function* () {
+      const found = yield* findByKey(actor, key)
+      if (Option.isNone(found)) return Option.none<A>()
+      const first = found.value
+      if (first.name !== command.name || canonicalJson(first.input) !== canonicalJson(input)) {
+        return yield* new IdempotencyConflict({ key })
+      }
+      // A void result is stored as null.
+      const decode = Schema.decodeUnknownEffect(command.success as Schema.Codec<A, unknown>)
+      const result = yield* decode(first.result).pipe(
+        Effect.catch((e) => (first.result === null ? decode(undefined) : Effect.fail(e))),
+        Effect.orDie,
+      )
+      return Option.some(result)
+    })
+
+  // Steps 2 and 3.
+  const authorize = (command: AnyCommand, input: unknown, actor: Actor, userId: UserId | null) =>
+    Effect.gen(function* () {
+      if (actor._tag === "agent") {
+        const refused = command.effects.find((tag) => refusedToAgents.has(tag))
+        if (refused !== undefined) return yield* new Forbidden({ action: refused, object: `command:${command.name}` })
+      }
+      const permission = command.permission
+      switch (permission._tag) {
+        case "SignedIn":
+          if (userId === null) return yield* new Unauthenticated()
+          return
+        case "Check": {
+          if (userId === null) return
+          const { relation, object } = permission.check(input)
+          return yield* authz.require(userId, relation as RelationOf<FgaType>, object)
+        }
+      }
+    })
+
+  // Step 6, with the services for one command id.
+  const body = <A, E>(command: AnyCommand, input: unknown, id: CommandId, actor: Actor, userId: UserId | null) =>
+    Effect.gen(function* () {
+      const selfApproved = yield* Ref.make(false)
+      const enqueued = yield* Ref.make(false)
+      const context = services.pipe(
+        Context.add(
+          CurrentCommand,
+          CurrentCommand.of({
+            id,
+            name: command.name,
+            actor,
+            userId,
+            flagSelfApproved: Ref.set(selfApproved, true),
+          }),
+        ),
+        Context.add(
+          Outbox,
+          Outbox.of({
+            enqueue: (changes) =>
+              (changes.writes?.length ?? 0) + (changes.deletes?.length ?? 0) === 0
+                ? Effect.void
+                : Effect.andThen(outbox.enqueue(changes), Ref.set(enqueued, true)),
+          }),
+        ),
+      )
+      const run = command.run(input) as Effect.Effect<A, E, BodyServices>
+      const result = yield* Effect.provideContext(run, context)
+      return { result, selfApproved: yield* Ref.get(selfApproved), enqueued: yield* Ref.get(enqueued) }
+    })
+
+  const execute = <A, E>(
+    command: AnyCommand,
+    input: unknown,
+    actor: Actor,
+    options: DispatchOptions,
+  ): Effect.Effect<A, E | DispatchError> =>
+    Effect.gen(function* () {
+      const encodedInput = yield* Schema.encodeUnknownEffect(command.input as Schema.Codec<unknown, unknown>)(input).pipe(
+        Effect.mapError((e) => new InvalidInput({ message: e.message })),
+      )
+      const userId = userOf(actor)
+      const id = CommandId.make(yield* ids.next)
+
+      if (isRead(command)) {
+        yield* authorize(command, input, actor, userId)
+        const { result } = yield* db.transaction(
+          Effect.andThen(sql`SET TRANSACTION READ ONLY`.pipe(Effect.orDie), body<A, E>(command, input, id, actor, userId)),
+        )
+        return result
+      }
+
+      const ledgerId = command.ledgerOf(input) as LedgerId | null
+      const startedAt = yield* now
+      // D50: the roles held when the command ran, kept even if they change.
+      const roles = userId !== null && ledgerId !== null ? [...(yield* authz.roles(userId, ledgerId))] : []
+      const row = {
+        id,
+        name: command.name,
+        ledgerId,
+        actor,
+        roles,
+        input: encodedInput,
+        effects: command.effects,
+        requestId: options.requestId ?? null,
+        idempotencyKey: options.idempotencyKey ?? null,
+        traceId: yield* traceId,
+        startedAt,
+      }
+
+      const commit = Effect.gen(function* () {
+        const { result, selfApproved, enqueued } = yield* body<A, E>(command, input, id, actor, userId)
+        const encoded = yield* Schema.encodeUnknownEffect(command.success as Schema.Codec<unknown, unknown>)(result).pipe(
+          Effect.orDie,
+        )
+        yield* log.record(
+          new CommandLogRecord({
+            ...row,
+            status: "succeeded",
+            result: encoded === undefined ? null : encoded,
+            error: null,
+            selfApproved,
+            finishedAt: yield* now,
+          }),
+        )
+        return { result, enqueued }
+      })
+
+      const attempt = Effect.gen(function* () {
+        yield* authorize(command, input, actor, userId)
+        const key = options.idempotencyKey
+        if (key !== undefined) {
+          const first = yield* replay<A>(command, actor, key, encodedInput)
+          if (Option.isSome(first)) return first.value
+        }
+        const { result, enqueued } = yield* db.withCommand(id)(commit).pipe(
+          // Another run with the same key committed first: converge on its
+          // result, and drain, so its tuples are in OpenFGA when we return.
+          Effect.catchIf(
+            (e): e is IdempotencyConflict => e instanceof IdempotencyConflict && key !== undefined,
+            (conflict) =>
+              replay<A>(command, actor, key!, encodedInput).pipe(
+                Effect.flatMap(Option.match({
+                  onNone: () => Effect.fail(conflict),
+                  onSome: (first) => Effect.succeed({ result: first, enqueued: true }),
+                })),
+              ),
+          ),
+        )
+        // Step 8. The command has committed; if OpenFGA is down, the
+        // background drain delivers the tuples later.
+        if (enqueued) {
+          yield* outbox.drain.pipe(
+            Effect.catchCause((cause) => Effect.logWarning("The authz outbox did not drain after a command", cause)),
+          )
+        }
+        return result
+      })
+
+      return yield* attempt.pipe(
+        Effect.tapCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.gen(function* () {
+              yield* db.transaction(
+                log.record(
+                  new CommandLogRecord({
+                    ...row,
+                    status: "failed",
+                    result: null,
+                    error: errorJson(command, cause),
+                    selfApproved: false,
+                    finishedAt: yield* now,
+                  }),
+                ),
+              )
+            }).pipe(Effect.catchCause((c) => Effect.logError("Could not log a failed command", c))),
+        ),
+      )
+    }).pipe(
+      Effect.withSpan(command.name, { attributes: { "egre.actor": actor._tag } }),
+    ) as Effect.Effect<A, E | DispatchError>
+
+  const run = <Name extends string, Tags extends EffectTag, I, IE, A, AE, E>(
+    command: Command<Name, Tags, I, IE, A, AE, E>,
+    input: I,
+    actor: Actor,
+    options: DispatchOptions = {},
+  ) => execute<A, E>(command as unknown as AnyCommand, input, actor, options)
+
+  const dispatch = (name: string, raw: unknown, actor: Actor, options: DispatchOptions = {}) =>
+    Effect.gen(function* () {
+      const command = catalog.get(name)
+      if (command === undefined) return yield* new NotFound({ resource: "command", id: name })
+      const input = yield* Schema.decodeUnknownEffect(command.input as Schema.Codec<unknown, unknown>)(raw).pipe(
+        Effect.mapError((e) => new InvalidInput({ message: e.message })),
+      )
+      return yield* execute<unknown, unknown>(command, input, actor, options)
+    })
+
+  return Dispatcher.of({ catalog, run, dispatch })
+})
+
+export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("egre/commands/Dispatcher") {
+  // Every command of the catalog, over the database services and Authz.
+  // Also provides AuthzOutbox, so the app can drain it in the background.
+  static readonly layer = Layer.effect(Dispatcher, makeDispatcher(Object.values(registry))).pipe(
+    Layer.provideMerge(AuthzOutbox.layer),
+  )
+}

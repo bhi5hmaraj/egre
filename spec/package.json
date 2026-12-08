@@ -8,6 +8,7 @@
     "@egre/domain": "workspace:*",
     "@egre/ledger": "workspace:*",
     "@egre/db": "workspace:*",
-    "@egre/authz": "workspace:*"
+    "@egre/authz": "workspace:*",
+    "@egre/commands": "workspace:*"
   }
 }

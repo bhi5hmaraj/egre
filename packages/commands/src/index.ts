@@ -1,3 +1,5 @@
 export * from "./contract.ts"
 export * from "./catalog.ts"
+export * from "./commands/index.ts"
+export * from "./dispatch.ts"
 export * from "./outbox.ts"
