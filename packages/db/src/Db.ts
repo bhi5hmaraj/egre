@@ -56,7 +56,9 @@ export class Db extends Context.Service<Db, {
   // audit trigger and the entries table know the command (D36, D40). Retries
   // the whole transaction on serialization failures and deadlocks (D57).
   // Other database failures are defects. Nested calls join the outer
-  // transaction and do not retry on their own.
+  // transaction in a savepoint and do not retry on their own. A nested call
+  // gives the outer command id back when it ends: set_config(..., true) lasts
+  // until the transaction ends, not until the savepoint does.
   readonly withCommand: (
     commandId: CommandId,
   ) => <A, E, R>(self: Effect.Effect<A, E, R>) => Effect.Effect<A, Exclude<E, SqlError>, R>
@@ -71,20 +73,28 @@ export class Db extends Context.Service<Db, {
 
       const inTransaction = Effect.serviceOption(sql.transactionService)
 
-      const run = <A, E, R>(setup: Effect.Effect<unknown, SqlError>, self: Effect.Effect<A, E, R>) =>
+      const run = <A, E, R>(commandId: CommandId | null, self: Effect.Effect<A, E, R>) =>
         Effect.gen(function* () {
           const outer = yield* inTransaction
-          const attempt = sql.withTransaction(Effect.andThen(setup, self))
           if (outer._tag === "Some") {
             // Already in a transaction: a retry here would replay only a
             // savepoint. Let the outermost call retry.
-            return yield* attempt.pipe(
+            const body = commandId === null ? self : Effect.gen(function* () {
+              const previous = yield* currentCommand
+              yield* setCommand(commandId)
+              const result = yield* self
+              // A failure rolls the savepoint back, and the setting with it.
+              yield* setCommand(previous)
+              return result
+            })
+            return yield* sql.withTransaction(body).pipe(
               Effect.catchIf(
                 (e): e is SqlError => e instanceof SqlError,
                 (e) => Effect.die(e),
               ),
             ) as Effect.Effect<A, Exclude<E, SqlError>, R>
           }
+          const attempt = sql.withTransaction(commandId === null ? self : Effect.andThen(setCommand(commandId), self))
           return yield* attempt.pipe(
             // Transient failures arrive typed (from BEGIN, COMMIT or a raw
             // statement) or as defects (from a service that used orDie).
@@ -102,13 +112,17 @@ export class Db extends Context.Service<Db, {
           ) as Effect.Effect<A, Exclude<E, SqlError>, R>
         })
 
-      const setCommand = (commandId: CommandId) =>
+      // The running command id as text, or "" outside a command.
+      const currentCommand = sql<{ id: string }>`
+        SELECT coalesce(current_setting('egre.command_id', true), '') AS id`.pipe(Effect.map((rows) => rows[0]!.id))
+
+      const setCommand = (commandId: string) =>
         sql`SELECT set_config('egre.command_id', ${commandId}, true)`.pipe(Effect.asVoid)
 
       return Db.of({
         withCommand: (commandId) => (self) =>
-          run(setCommand(commandId), self).pipe(Effect.withSpan("Db.withCommand", { attributes: { commandId } })),
-        transaction: (self) => run(Effect.void, self).pipe(Effect.withSpan("Db.transaction")),
+          run(commandId, self).pipe(Effect.withSpan("Db.withCommand", { attributes: { commandId } })),
+        transaction: (self) => run(null, self).pipe(Effect.withSpan("Db.transaction")),
       })
     }),
   )
