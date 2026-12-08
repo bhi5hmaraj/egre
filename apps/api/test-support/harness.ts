@@ -2,6 +2,7 @@
 // Better Auth on its own fresh Postgres database, and the fake Dispatcher.
 // A test file builds it once with `layer(EdgeTest.layer)` from @effect/vitest.
 import { PgTestServer, withOwnerClient } from "@egre/db/testing"
+import { UserId } from "@egre/domain"
 import { NodeHttpServer } from "@effect/platform-node"
 import { Effect, Layer, Option, Redacted } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServer } from "effect/http"
@@ -74,14 +75,16 @@ const sessionCookie = (response: HttpClientResponse.HttpClientResponse): string 
       .join("; "),
   )
 
-// Signs up with email and password; returns the session cookie.
+// Signs up with email and password; returns the session cookie and the
+// user's id.
 const signUp = (email: string, password: string, name: string) =>
   Effect.gen(function* () {
     const response = yield* postAuth("/sign-up/email", { email, password, name })
     if (response.status !== 200) {
       return yield* Effect.die(`sign-up failed: ${response.status} ${yield* response.text}`)
     }
-    return sessionCookie(response)
+    const body = (yield* response.json) as { readonly user: { readonly id: string } }
+    return { cookie: sessionCookie(response), userId: UserId.make(body.user.id) }
   })
 
 // Signs in with email and password; returns the response.

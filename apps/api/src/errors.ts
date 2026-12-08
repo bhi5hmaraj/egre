@@ -51,11 +51,12 @@ export const statusOf = (tag: DomainErrorTag): number =>
 
 // The error schemas, each carrying its status for HttpApi and OpenAPI.
 export const UnauthenticatedError = Unauthenticated.pipe(HttpApiSchema.status(statusOf("Unauthenticated")))
+export const InvalidInputError = InvalidInput.pipe(HttpApiSchema.status(statusOf("InvalidInput")))
 
 export const domainErrors = [
   Forbidden.pipe(HttpApiSchema.status(statusOf("Forbidden"))),
   NotFound.pipe(HttpApiSchema.status(statusOf("NotFound"))),
-  InvalidInput.pipe(HttpApiSchema.status(statusOf("InvalidInput"))),
+  InvalidInputError,
   InvalidEntry.pipe(HttpApiSchema.status(statusOf("InvalidEntry"))),
   Unbalanced.pipe(HttpApiSchema.status(statusOf("Unbalanced"))),
   Conflict.pipe(HttpApiSchema.status(statusOf("Conflict"))),

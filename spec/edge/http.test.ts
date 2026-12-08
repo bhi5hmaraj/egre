@@ -28,11 +28,11 @@ import { EdgeTest } from "../../apps/api/test-support/harness.ts"
 const password = "correct horse battery"
 let users = 0
 
-// A new user, signed up and signed in: the cookie and the user's id.
+// A new user, signed up and signed in: the session cookie.
 const newUser = Effect.gen(function* () {
   users += 1
   const email = `organizer${users}@example.com`
-  const cookie = yield* EdgeTest.signUp(email, password, `Organizer ${users}`)
+  const { cookie } = yield* EdgeTest.signUp(email, password, `Organizer ${users}`)
   return cookie
 })
 
@@ -165,7 +165,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const cookie = yield* newUser
         const before = (yield* (yield* FakeDispatcher).calls).length
         const response = yield* rawGet("/v1/ledgers/not-a-uuid/balances", cookie)
-        assert.strictEqual(response.status, 400)
+        assert.strictEqual(response.status, 422)
+        assert.strictEqual(((yield* response.json) as { readonly _tag: string })._tag, "InvalidInput")
         assert.strictEqual((yield* (yield* FakeDispatcher).calls).length, before)
       }))
   })

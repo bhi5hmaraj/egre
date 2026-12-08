@@ -12,7 +12,7 @@ import {
   HttpApiSecurity,
   OpenApi,
 } from "effect/http-api"
-import { domainErrors, UnauthenticatedError } from "./errors.ts"
+import { domainErrors, InvalidInputError, UnauthenticatedError } from "./errors.ts"
 import { Session } from "./Session.ts"
 
 // The cookie Better Auth sets on sign-in. Over HTTPS it gets the __Secure-
@@ -25,6 +25,12 @@ export class Authentication extends HttpApiMiddleware.Service<Authentication, {
 }>()("egre/api/Authentication", {
   error: UnauthenticatedError,
   security: { session: HttpApiSecurity.apiKey({ in: "cookie", key: sessionCookieName }) },
+}) {}
+
+// A request whose path, query, headers or body fail the command's schema is
+// InvalidInput (422), as when dispatch decodes the input itself.
+export class InputErrors extends HttpApiMiddleware.Service<InputErrors>()("egre/api/InputErrors", {
+  error: InvalidInputError,
 }) {}
 
 // A retried write returns the first result (D32).
@@ -144,6 +150,7 @@ export class Api extends HttpApi.make("egre")
   .add(EntriesGroup)
   .add(LedgersGroup)
   .add(InvitesGroup)
+  .middleware(InputErrors)
   .middleware(Authentication)
   .prefix("/v1")
   .annotateMerge(OpenApi.annotations({ title: "Egre API", version: "1" }))
