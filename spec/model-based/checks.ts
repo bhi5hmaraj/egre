@@ -55,6 +55,15 @@ const snapshot = Effect.gen(function* () {
           'id', id, 'spaceId', space_id, 'kind', kind, 'memberId', member_id, 'email', email,
           'expiresAt', expires_at, 'revoked', revoked_at IS NOT NULL, 'claimedBy', claimed_by) ORDER BY id), '[]')
         FROM invites),
+      'imports', (SELECT coalesce(json_agg(json_build_object(
+          'id', id, 'ledgerId', ledger_id, 'filename', filename, 'sha256', sha256, 'uploadedBy', uploaded_by,
+          'status', status, 'error', error, 'droppedRows', dropped_rows) ORDER BY id), '[]')
+        FROM accounting.imports),
+      'drafts', (SELECT coalesce(json_agg(json_build_object(
+          'id', id, 'ledgerId', ledger_id, 'importId', import_id, 'status', status, 'version', version,
+          'fields', payload->'fields', 'counterparty', payload->>'counterparty',
+          'confidence', payload->'confidence', 'entryId', entry_id) ORDER BY id), '[]')
+        FROM accounting.drafts),
       -- The row changes of the last command a caller ran, and of the
       -- commands it ran nested (D76).
       'lastChanges', (SELECT coalesce(json_agg(json_build_object(
@@ -101,7 +110,8 @@ const noneBroken = {
 }
 
 // The database agrees with the model: the command log, the last command's
-// row changes, spaces, ledgers, members, entries, balances and invites.
+// row changes, spaces, ledgers, members, entries, balances, invites, imports
+// and drafts.
 const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
   Effect.gen(function* () {
     const db = yield* snapshot
@@ -136,6 +146,8 @@ const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
       byId(s.invites).map(({ token: _, ...i }) => i),
       "the invites",
     )
+    same(db.imports, byId(s.imports), "the imports")
+    same(db.drafts, byId(s.drafts), "the drafts")
   })
 
 // OpenFGA agrees with the model's reading of the permission model: on one
@@ -146,6 +158,8 @@ const ledgerChecks = [
   "can_view_member_detail",
   "can_record_money",
   "can_export_full",
+  "can_import_statement",
+  "can_approve_expense",
 ] as const
 const spaceChecks = [
   "can_manage_members",

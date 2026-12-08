@@ -1,7 +1,7 @@
 // The state of the reference model (D63): what Egre holds after a sequence of
 // commands, as plain data. The model keeps the ids the real system assigned,
 // so the two can be compared field by field.
-import type { EntryKind, EntrySeq, EntrySource, Posting } from "@egre/accounting"
+import type { DraftFields, DraftStatus, EntryKind, EntrySeq, EntrySource, ImportStatus, Posting } from "@egre/accounting"
 import type { Actor, CalendarDate, EntryId, InviteKind, SpaceKind } from "@egre/domain"
 
 // An event or a group: its people, roles and invites (D74).
@@ -55,6 +55,31 @@ export interface Entry {
   readonly submitter: string | null
 }
 
+// An uploaded file (D9). The model keeps its hash, not its bytes.
+export interface Import {
+  readonly id: string
+  readonly ledgerId: string
+  readonly filename: string
+  readonly sha256: string
+  readonly uploadedBy: string
+  readonly status: ImportStatus
+  readonly error: string | null
+  readonly droppedRows: number
+}
+
+// Money waiting for a person (D39).
+export interface Draft {
+  readonly id: string
+  readonly ledgerId: string
+  readonly importId: string | null
+  readonly status: DraftStatus
+  readonly version: number
+  readonly fields: DraftFields
+  readonly counterparty: string
+  readonly confidence: number | null
+  readonly entryId: string | null
+}
+
 export interface Invite {
   readonly id: string
   readonly spaceId: string
@@ -94,7 +119,7 @@ export interface LogRow {
 
 // A row change a command leaves in a mutable table (D40).
 export interface RowChange {
-  readonly table: "spaces" | "accounting.ledgers" | "members" | "invites"
+  readonly table: "spaces" | "accounting.ledgers" | "members" | "invites" | "accounting.imports" | "accounting.drafts"
   readonly op: "INSERT" | "UPDATE"
   readonly rowId: string
 }
@@ -108,6 +133,8 @@ export interface State {
   readonly members: ReadonlyArray<Member>
   readonly entries: ReadonlyArray<Entry>
   readonly invites: ReadonlyArray<Invite>
+  readonly imports: ReadonlyArray<Import>
+  readonly drafts: ReadonlyArray<Draft>
   readonly grants: ReadonlyArray<Grant>
   // Every write command, in order, succeeded or failed.
   readonly log: ReadonlyArray<LogRow>
@@ -121,6 +148,8 @@ export const emptyState = (now: number): State => ({
   members: [],
   entries: [],
   invites: [],
+  imports: [],
+  drafts: [],
   grants: [],
   log: [],
 })

@@ -1,12 +1,12 @@
 // One model command for each catalog command (D64): an input generator, a
 // precondition on the model state, and how its picks become a call. The
 // model's transition for the call is in spec/model/model.ts.
-import { EntrySeq } from "@egre/accounting"
+import { EntrySeq, PdfContent } from "@egre/accounting"
 import type { CommandName } from "@egre/api"
 import { Email, EntryId, Handle, InviteId, ModuleId, Slug, UserActor } from "@egre/domain"
 import fc from "fast-check"
 import { type Call, emailOf } from "../model/model.ts"
-import { type Invite, spaceOf, type State } from "../model/state.ts"
+import { type Draft, type Invite, spaceOf, type State } from "../model/state.ts"
 import {
   type ActorPick,
   type Existing,
@@ -15,6 +15,8 @@ import {
   handles,
   type LedgerPick,
   ledgerPick,
+  type MemberPick,
+  memberPick,
   people,
   resolveActor,
   resolveForm,
@@ -98,6 +100,79 @@ const pickInvite = (s: State, pick: InvitePick) => {
 }
 
 const make = <N extends CommandName, A>(command: ModelCommand<N, A>) => command
+
+// ---------------------------------------------------------------------------
+// AI import (D9, D39)
+
+// A few small PDFs, so that some uploads repeat a file (Conflict).
+const pdfs = [0, 1, 2, 3].map((n) =>
+  PdfContent.make(Buffer.from(`%PDF-1.4\n% egre model file ${n}\n%%EOF\n`, "latin1").toString("base64"))
+)
+
+const hasImport = (s: State) => s.imports.length > 0
+const hasDraft = (s: State) => s.drafts.length > 0
+
+// Any import; a pending one; or none.
+type ImportPick = Existing | { readonly _tag: "pending"; readonly n: number }
+const importPick: fc.Arbitrary<ImportPick> = fc.oneof(
+  { weight: 2, arbitrary: existing(4) },
+  { weight: 4, arbitrary: fc.nat(99).map((n): ImportPick => ({ _tag: "pending", n })) },
+)
+const pickImport = (s: State, pick: ImportPick) =>
+  pick._tag === "pending"
+    ? pickKnown(s.imports.filter((i) => i.status === "pending"), { _tag: "known", n: pick.n }) ??
+      pickKnown(s.imports, { _tag: "known", n: pick.n })
+    : pickKnown(s.imports, pick)
+
+// Any draft; a pending one; or none.
+type DraftPick = Existing | { readonly _tag: "pending"; readonly n: number }
+const draftPick: fc.Arbitrary<DraftPick> = fc.oneof(
+  { weight: 3, arbitrary: existing(4) },
+  { weight: 5, arbitrary: fc.nat(99).map((n): DraftPick => ({ _tag: "pending", n })) },
+)
+const pickDraft = (s: State, pick: DraftPick): Draft | undefined =>
+  pick._tag === "pending"
+    ? pickKnown(s.drafts.filter((d) => d.status === "pending"), { _tag: "known", n: pick.n }) ??
+      pickKnown(s.drafts, { _tag: "known", n: pick.n })
+    : pickKnown(s.drafts, pick)
+
+// A row as an extractor might read it. Counterparties sometimes name a
+// member, so payers are suggested.
+const rowPick = fc.record({
+  date: fc.constantFrom("2026-01-10", "2026-01-11"),
+  description: fc.constantFrom("Dinner at Rasoi", "Homestay advance", "UPI transfer", "  Bus tickets "),
+  amount: fc.integer({ min: 1, max: 500_000 }),
+  direction: fc.constantFrom("in" as const, "out" as const),
+  counterparty: fc.constantFrom("Swiggy", "UPI/ravi/1234", "Meera", "asha", " ", "Neha Kumar"),
+  category: fc.constantFrom("Food", "Accommodation", "Travel", "Other"),
+  confidence: fc.constantFrom(0.2, 0.55, 0.9, 1),
+})
+
+// A draft's call: the draft's own ledger, sometimes another; the actor is
+// chosen in the space where the permission is.
+const onDraft = <N extends "draft.accept" | "draft.discard">(
+  name: N,
+  s: State,
+  input: { readonly draft: DraftPick; readonly elsewhere: LedgerPick | null },
+  actor: ActorPick,
+): Call<N> => {
+  const draft = pickDraft(s, input.draft)
+  const ledgerId = input.elsewhere === null && draft !== undefined
+    ? draft.ledgerId
+    : resolveLedger(s, input.elsewhere ?? { _tag: "known", n: 0 })
+  return {
+    name,
+    input: {
+      ledgerId,
+      draftId: draft?.id ?? (input.draft._tag === "unknown" ? input.draft.id : noId),
+    } as never,
+    actor: resolveActor(s, actor, spaceOf(s, ledgerId) ?? null),
+  }
+}
+
+// A member of the draft's space, or no one.
+const fieldMember = (s: State, spaceId: string | undefined, pick: MemberPick | null) =>
+  pick === null ? null : resolveMember(s, spaceId, pick).id
 
 export const modelCommands = {
   "space.create": make({
@@ -353,6 +428,135 @@ export const modelCommands = {
         actor: resolveActor(s, actor, spaceId),
       }
     },
+  }),
+
+  "import.create": make({
+    weight: 5,
+    input: fc.record({
+      ledger: ledgerPick,
+      file: fc.nat(pdfs.length - 1),
+      filename: fc.constantFrom("statement.pdf", " receipt.pdf "),
+    }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("import.create", s, input.ledger, actor, () => ({
+        filename: input.filename,
+        contentType: "application/pdf",
+        content: pdfs[input.file]!,
+      })),
+  }),
+
+  "import.list": make({
+    weight: 1,
+    input: fc.record({ ledger: ledgerPick }),
+    ready: hasLedger,
+    resolve: (s, input, actor) => onLedger("import.list", s, input.ledger, actor, () => ({})),
+  }),
+
+  // As the extractor runs it: the rows it read, or why it failed.
+  // Weighted up, with rows most times: drafts come two steps after a
+  // ledger, and the draft commands need them.
+  "import.finish": make({
+    weight: 7,
+    input: fc.record({
+      import: importPick,
+      elsewhere: sometimes(ledgerPick),
+      outcome: fc.oneof(
+        { weight: 1, arbitrary: fc.constant({ _tag: "Failed" as const, error: "The file could not be read" }) },
+        {
+          weight: 4,
+          arbitrary: fc.record({
+            _tag: fc.constant("Extracted" as const),
+            rows: fc.oneof(
+              { weight: 1, arbitrary: fc.constant([]) },
+              { weight: 5, arbitrary: fc.array(rowPick, { minLength: 1, maxLength: 3 }) },
+            ),
+            dropped: fc.nat(2),
+          }),
+        },
+      ),
+    }),
+    ready: hasImport,
+    resolve: (s, input, actor) => {
+      const found = pickImport(s, input.import)
+      const ledgerId = input.elsewhere === null && found !== undefined
+        ? found.ledgerId
+        : resolveLedger(s, input.elsewhere ?? { _tag: "known", n: 0 })
+      return {
+        name: "import.finish",
+        input: {
+          ledgerId: ledgerId as never,
+          importId: (found?.id ?? (input.import._tag === "unknown" ? input.import.id : noId)) as never,
+          outcome: input.outcome as never,
+        },
+        actor: resolveActor(s, actor, spaceOf(s, ledgerId) ?? null),
+      }
+    },
+  }),
+
+  "draft.list": make({
+    weight: 1,
+    input: fc.record({ ledger: ledgerPick, import: sometimes(importPick) }),
+    ready: hasLedger,
+    resolve: (s, input, actor) => {
+      const found = input.import === null ? undefined : pickImport(s, input.import)
+      return onLedger("draft.list", s, input.ledger, actor, () => (found === undefined ? {} : { importId: found.id }))
+    },
+  }),
+
+  "draft.edit": make({
+    weight: 8,
+    input: fc.record({
+      draft: draftPick,
+      elsewhere: sometimes(ledgerPick),
+      // The version the draft is at, but 1 time in 6 one it is not at.
+      staleOften: fc.nat(5),
+      row: rowPick,
+      payer: fc.option(memberPick, { freq: 4 }),
+      among: fc.array(memberPick, { maxLength: 3 }),
+      receivedBy: fc.option(memberPick, { freq: 4 }),
+    }),
+    ready: hasDraft,
+    resolve: (s, input, actor) => {
+      const draft = pickDraft(s, input.draft)
+      const ledgerId = input.elsewhere === null && draft !== undefined
+        ? draft.ledgerId
+        : resolveLedger(s, input.elsewhere ?? { _tag: "known", n: 0 })
+      const spaceId = spaceOf(s, ledgerId)
+      return {
+        name: "draft.edit",
+        input: {
+          ledgerId: ledgerId as never,
+          draftId: (draft?.id ?? (input.draft._tag === "unknown" ? input.draft.id : noId)) as never,
+          version: (draft?.version ?? 1) + (input.staleOften === 0 ? 1 : 0),
+          fields: {
+            date: input.row.date,
+            description: input.row.description.trim(),
+            amount: input.row.amount,
+            direction: input.row.direction,
+            category: input.row.category,
+            payer: fieldMember(s, spaceId, input.payer),
+            among: input.among.map((m) => fieldMember(s, spaceId, m)!),
+            receivedBy: fieldMember(s, spaceId, input.receivedBy),
+          } as never,
+        },
+        actor: resolveActor(s, actor, spaceId ?? null),
+      }
+    },
+  }),
+
+  "draft.accept": make({
+    weight: 8,
+    input: fc.record({ draft: draftPick, elsewhere: sometimes(ledgerPick) }),
+    ready: hasDraft,
+    resolve: (s, input, actor) => onDraft("draft.accept", s, input, actor),
+  }),
+
+  "draft.discard": make({
+    weight: 6,
+    input: fc.record({ draft: draftPick, elsewhere: sometimes(ledgerPick) }),
+    ready: hasDraft,
+    resolve: (s, input, actor) => onDraft("draft.discard", s, input, actor),
   }),
 
   "command.history": make({

@@ -12,6 +12,8 @@
 //   TRUSTED_PROXY_HOPS?   proxies in front that append to X-Forwarded-For
 //                         (default 0: clients connect directly; 1 on Railway)
 //   OTEL_EXPORTER_OTLP_ENDPOINT?   traces, logs and metrics, when set (D58)
+//   ANTHROPIC_API_KEY?    Claude, for AI import; without it imports fail
+//   EGRE_TEST_EXTRACTOR?  1: canned rows instead of Claude, for tests only
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { Authz } from "@egre/authz"

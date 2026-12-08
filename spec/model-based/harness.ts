@@ -56,6 +56,13 @@ const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
   ],
   "invite.revoke": ["NotFound", "Conflict"],
   "command.history": [],
+  "import.create": ["Conflict", "Unauthenticated"],
+  "import.list": [],
+  "import.finish": ["Conflict", "NotFound"],
+  "draft.list": [],
+  "draft.edit": ["StaleVersion", "Conflict", "NotFound"],
+  "draft.accept": ["Conflict", "InvalidEntry"],
+  "draft.discard": ["Conflict"],
 }
 
 export class Coverage {

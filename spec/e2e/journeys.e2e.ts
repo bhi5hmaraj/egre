@@ -6,7 +6,8 @@
 // Asha signs up, creates an event, adds three members, records a ₹3,000
 // dinner split equally among herself, Ravi and Meera, sees that Ravi and
 // Meera each owe ₹1,000, reverses it with a reason, and sees everyone
-// settled. On the way: a validation error from the API in plain words, the
+// settled. Then she imports a bank statement, edits a draft, accepts two
+// and sees the balances move. On the way: a validation error from the API in plain words, the
 // history, the journal download, and Ravi joining through an invite link.
 // Then she records three expenses in two categories and reads them in
 // Insights; and a second event, seeded like the Coorg retreat through the
@@ -14,10 +15,11 @@
 //
 // Screenshots go to EGRE_SCREENSHOT_DIR (default: <tmp>/egre-screens), at a
 // phone's width and twice its pixel density.
+import { statementPdf } from "@egre/accounting/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -35,7 +37,7 @@ const phone = { viewport: { width: 420, height: 900 }, deviceScaleFactor: 2 }
 const desktop = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 }
 
 // Waits until the text is on the page.
-const see = (page: Page, text: string | RegExp) => page.getByText(text).first().waitFor({ timeout: 15_000 })
+const see = (page: Page, text: string | RegExp) => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 15_000 })
 
 const balanceOf = (page: Page, name: string): Promise<string> =>
   page.locator(".balance-row", { hasText: name }).first().innerText()
@@ -269,6 +271,44 @@ const walk = async (origin: string) => {
     await insights(asha).locator('svg[data-chart=categories] g.viz-row[data-label="Food"]').hover()
     await see(asha, "67% of spending")
     await insights(asha).screenshot({ path: join(shots, "insights-three-expenses.png") })
+
+    // 7b. Import a bank statement (D9, D39). The e2e server reads it with the
+    // test extractor (EGRE_TEST_EXTRACTOR=1): three rows, the third unsure,
+    // and one it skips. Asha makes Ravi the payer of the dinner and accepts
+    // it, accepts the homestay as checked, and discards the bus.
+    const statement = join(shots, "hdfc-january.pdf")
+    writeFileSync(statement, statementPdf())
+    const panel = asha.locator("section[aria-label=Import]")
+    await panel.getByLabel("PDF file").setInputFiles(statement)
+    await panel.getByRole("button", { name: "Upload PDF" }).click()
+    await see(asha, "3 rows, 1 skipped; 3 to review")
+    const draft = (description: string) => panel.locator(`li.draft[aria-label="Draft ${description}"]`)
+    assert.strictEqual(await panel.locator("li.draft").count(), 3)
+    assert.strictEqual(await panel.locator("li.draft.unsure").count(), 1)
+    assert.strictEqual(await draft("Bus tickets").locator(".tag.warn").innerText(), "Check this")
+    // Nothing is recorded yet: Asha is still owed ₹525 from step 7.
+    assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹525\.00/)
+    await asha.screenshot({ path: join(shots, "6-import-drafts.png"), fullPage: true })
+
+    await draft("Dinner at Rasoi").getByLabel("Payer").selectOption({ label: "Ravi Kumar" })
+    await draft("Dinner at Rasoi").getByRole("button", { name: "Accept" }).click()
+    await see(asha, "2 to review")
+    await draft("Homestay advance").getByRole("checkbox", { name: "Check Homestay advance" }).check()
+    await panel.getByRole("button", { name: "Accept all checked" }).click()
+    await see(asha, "1 to review")
+    await draft("Bus tickets").getByRole("button", { name: "Discard" }).click()
+    await see(asha, "all reviewed")
+    assert.strictEqual(await panel.locator("li.draft").count(), 0)
+
+    // On top of step 7's three expenses, ₹2,400 paid by Ravi and ₹9,000 by
+    // Asha, each split among all four: ₹14,100 in all, a share of ₹3,525.
+    await see(asha, "is owed ₹6,675.00")
+    assert.match(await balanceOf(asha, "Ravi Kumar"), /owes ₹525\.00/)
+    assert.match(await balanceOf(asha, "Meera"), /owes ₹2,625\.00/)
+    assert.match(await balanceOf(asha, "Dev"), /owes ₹3,525\.00/)
+    assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹6,675\.00/)
+    await see(asha, "Homestay advance")
+    await asha.screenshot({ path: join(shots, "7-imported.png"), fullPage: true })
 
     // 8. Ravi joins through an invite link and sees the event in his list.
     const ravisRow = asha.locator("li.member", { hasText: "Ravi Kumar" })

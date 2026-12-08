@@ -16,7 +16,9 @@ import { Coverage, modelProperty, type Servers } from "./harness.ts"
 
 const nightly = process.env.EGRE_NIGHTLY === "1"
 const minRuns = Number(process.env.EGRE_MODEL_RUNS ?? (nightly ? 500 : 30))
-const maxRuns = Math.max(minRuns, nightly ? 1000 : 200)
+// AI import's commands need two steps before they can run, and take a share
+// of every sequence, so rare outcomes take more runs to reach than before.
+const maxRuns = Math.max(minRuns, nightly ? 1000 : 300)
 const maxCommands = nightly ? 80 : 50
 const batch = 10
 // A failing run is shrunk for at most this long; then the shortest sequence

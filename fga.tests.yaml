@@ -102,13 +102,14 @@ tests:
           can_view_member_detail: false
           can_submit_expense: true
           can_approve_expense: false
+          can_import_statement: false
           can_export_full: false
 
-  - name: an organizer who participates approves expenses but does not see member detail
+  - name: an organizer who participates approves expenses and imports statements but does not see member detail
     check:
       - user: user:dev
         object: ledger:coorg
-        assertions: { can_approve_expense: true, can_view_member_detail: false, can_record_money: false }
+        assertions: { can_approve_expense: true, can_import_statement: true, can_view_member_detail: false, can_record_money: false }
       - user: user:dev
         object: space:coorg
         assertions: { can_manage_members: true, can_manage_roles: false }

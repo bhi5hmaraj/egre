@@ -86,6 +86,13 @@ export const fakeDocs: Record<CommandName, string> = {
   "invite.claim": "Claim an invite with its token.",
   "invite.revoke": "Revoke an invite link.",
   "command.history": "The audit trail of an event: who did what.",
+  "import.create": "Upload a PDF to read into draft entries.",
+  "import.list": "List a ledger's uploaded PDFs, newest first.",
+  "import.finish": "Finish an import with the rows read from it.",
+  "draft.list": "List a ledger's draft entries.",
+  "draft.edit": "Change the fields of a draft entry.",
+  "draft.accept": "Accept a draft entry. It is recorded.",
+  "draft.discard": "Discard a draft entry.",
 }
 
 const uuid = (n: number) => `00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`

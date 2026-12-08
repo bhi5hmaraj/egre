@@ -40,7 +40,7 @@ Agents working on Egre follow [pstack](docs/agents/pstack/README.md). The files 
 
 ## How the backend fits together
 
-- **Egre is a core plus modules** (D75, D76). The core (`packages/`) owns spaces, people, roles, invites, commands, permissions and the audit trail, and knows nothing about money. Accounting (`modules/accounting`) is the first module: ledgers, entries, `Books` and the money commands. A module exports one `EgreModule` (its commands, migrations, `.fga` file, roles, services, HTTP `api` and the `enable` command that sets it up in a space), never imports another module, and keeps its tables in its own Postgres schema. `spec/structure/dependencies.test.ts` checks the lanes. The split is recorded in [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md).
+- **Egre is a core plus modules** (D75, D76). The core (`packages/`) owns spaces, people, roles, invites, commands, permissions and the audit trail, and knows nothing about money. Accounting (`modules/accounting`) is the first module: ledgers, entries, `Books` and the money commands, and AI import (`import.create`, `import.list`, `import.finish`, `draft.list`, `draft.edit`, `draft.accept`, `draft.discard`; [docs/bank-import.md](docs/bank-import.md)). A module exports one `EgreModule` (its commands, migrations, `.fga` file, roles, services, HTTP `api` and the `enable` command that sets it up in a space), never imports another module, and keeps its tables in its own Postgres schema. `spec/structure/dependencies.test.ts` checks the lanes. The split is recorded in [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md).
 - A **command** has a name, a doc string, an input schema, effect tags (`read`, `draft`, `post`, `admin`, `external`, `spend`) and a body (D36, D37).
 - **`dispatch`** validates the input, checks permission, opens the transaction, runs the command, writes the command log and commits (D36). Each command says which space it acts in (`scopeOf`), and the log records it. HTTP routes and MCP tools both call it (D44). People routes are under `/v1/spaces/{spaceId}/...`; a module serves its own, such as accounting's `/v1/ledgers/{ledgerId}/...`.
 - **Spaces turn modules on** (D76). A space lists its modules in `space_modules`. `space.create` turns on the app's default modules (accounting), so one call makes an event and its books; `module.enable` turns one on later. Each runs the module's `enable` command (accounting's `ledger.open`) through nested dispatch: the same transaction and actor, its own log row with a parent. A module's write commands are `Forbidden` in a space that has not turned it on.
@@ -251,4 +251,16 @@ Now:
 
 ```bash
 fga model test --tests fga.tests.yaml
+```
+
+The browser journeys, which build the web app first (they read PDFs with the test extractor):
+
+```bash
+pnpm test:e2e
+```
+
+The live test of the Claude extractor runs only with `ANTHROPIC_API_KEY` set, and costs a request:
+
+```bash
+pnpm vitest run spec/commands/extractor.live.test.ts
 ```

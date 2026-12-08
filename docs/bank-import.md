@@ -2,7 +2,24 @@
 
 A treasurer uploads a bank statement. Egre reads its rows, matches them to entries it already has, and proposes an entry for each new row: which account, which member, and which split. A person reviews every proposal, and only an approved row is posted (D9).
 
-## Steps
+## What is built
+
+A first version: AI import of one PDF at a time. Nothing posts without a person (D39).
+
+1. **Upload.** An organizer or treasurer uploads a PDF (a bank statement, a receipt or an invoice) from the Import panel on the event page: `POST /v1/ledgers/{ledgerId}/imports`, as a multipart form (field `file`) or as JSON with the file in base64. At most 10 MB, `application/pdf` only. It runs `import.create`, which stores the file in `accounting.imports` with its SHA-256; the same file twice in one event is a `Conflict`. The file is not kept in the command log.
+2. **Extraction, in the background.** `ImportWorker` (in the API process) polls `accounting.imports` for pending imports every 2 seconds, after the upload has committed. The `Extractor` service reads the file: its real layer sends it to Claude (`claude-sonnet-5-5`, official SDK, the PDF as a document block, a JSON schema for the answer, server-side fallback on) with `ANTHROPIC_API_KEY`. Without the key the app starts, and each import fails with "AI import is not set up". Each row is a date, a description, an amount in paise, a direction (in or out), a counterparty, a category and a confidence from 0 to 1. Rows that do not decode are dropped and counted.
+3. **Drafts.** `import.finish`, run as an agent for the uploader (`egre-import`), writes one draft per row in `accounting.drafts`, linked to the import, and marks the import `ready`; or marks it `failed` with a reason a person can read. Money out is suggested as a spend paid by the member whose name or handle the counterparty names, else the uploader, split equally among all members. Money in is suggested as a payment from the member the counterparty names (else nobody), received by the uploader.
+4. **Review.** `GET /v1/ledgers/{ledgerId}/drafts?import=` lists drafts. `draft.edit` (`PATCH .../drafts/{draftId}`) changes the fields at the version read. `draft.accept` (`POST .../accept`) posts through the same path as `entry.record`, with `source = bank_import` and `source_ref = draft:<id>`, and links the draft's `entry_id`; it is a `post` command, so an agent can never accept, and accepting twice is a `Conflict`. `draft.discard` (`POST .../discard`) keeps the draft, marked rejected. Organizers and treasurers review (`can_approve_expense`).
+
+The web panel shows each import's status, then a row per pending draft with editable date, description, amount, direction, payer, category or receiver, and the split; Accept, Discard and Accept all checked. Rows with a confidence below 0.6 are highlighted.
+
+For tests and the e2e server, `EGRE_TEST_EXTRACTOR=1` swaps in canned rows; the app refuses to start with it when `NODE_ENV=production`.
+
+Not built yet, from the plan below: CSV and spreadsheet files, bank parsers, the balance check, row fingerprints across overlapping statements, matching existing entries, rules, memory and Jev, masking account numbers, the eval set, and file retention. See TD37 to TD41 in [tech-debt.md](tech-debt.md).
+
+## The plan
+
+### Steps
 
 ```mermaid
 flowchart LR
@@ -34,7 +51,7 @@ flowchart LR
 
 8. **Post.** Each approved row becomes an entry with `source = bank_import` and a reference to its row. A row can also be marked "not ledger money", for a personal payment in a custody account.
 
-## Models
+### Models
 
 **Categorizing** uses Jev through TypeSafe's TypeScript SDK (`@typesafe-ai/sdk`). Its published accuracy figures are mostly the company's own, so the eval set below measures it against the Claude fallback before Jev becomes the default.
 
@@ -48,7 +65,7 @@ flowchart LR
 - **The Batches API** for backfills of many statements, at half the price, when nobody is waiting.
 - **What is sent.** Account numbers, card numbers and phone numbers are masked before anything leaves Egre, whether to Jev or to Claude. An org can turn the models off and use rules and memory only.
 
-## Measuring it
+### Measuring it
 
 An eval set of real statements with known correct rows and categories, collected with consent and anonymized, measures:
 
@@ -57,6 +74,6 @@ An eval set of real statements with known correct rows and categories, collected
 
 A change of model or prompt ships only if it does not make these worse.
 
-## Access
+### Access
 
-Only treasurers import and review statements. Auditors can read imports. Uploaded files are stored encrypted, and the raw file is deleted after a retention period that the org sets, while the posted entries remain. See `bank_import` in [../modules/accounting/accounting.fga](../modules/accounting/accounting.fga).
+Organizers and treasurers import and review statements. Auditors can read imports. Uploaded files are stored encrypted, and the raw file is deleted after a retention period that the org sets, while the posted entries remain. See `bank_import` in [../modules/accounting/accounting.fga](../modules/accounting/accounting.fga).

@@ -3,6 +3,8 @@
 import type { AnyCommand } from "@egre/commands"
 import type { AccountingCommandName } from "../catalog.ts"
 import { entryList, entryRecord, entryReverse } from "./entries.ts"
+import { draftAccept, draftDiscard, draftEdit, draftList } from "./drafts.ts"
+import { importCreate, importFinish, importList } from "./imports.ts"
 import { ledgerOpen } from "./ledgers.ts"
 import { balancesGet, ledgerExport, ledgerInsights } from "./reports.ts"
 
@@ -14,6 +16,28 @@ export const accountingRegistry = {
   "balances.get": balancesGet,
   "ledger.insights": ledgerInsights,
   "ledger.export": ledgerExport,
+  "import.create": importCreate,
+  "import.list": importList,
+  "import.finish": importFinish,
+  "draft.list": draftList,
+  "draft.edit": draftEdit,
+  "draft.accept": draftAccept,
+  "draft.discard": draftDiscard,
 } as const satisfies { readonly [N in AccountingCommandName]: AnyCommand & { readonly name: N } }
 
-export { balancesGet, entryList, entryRecord, entryReverse, ledgerExport, ledgerInsights, ledgerOpen }
+export {
+  balancesGet,
+  draftAccept,
+  draftDiscard,
+  draftEdit,
+  draftList,
+  entryList,
+  entryRecord,
+  entryReverse,
+  importCreate,
+  importFinish,
+  importList,
+  ledgerExport,
+  ledgerInsights,
+  ledgerOpen,
+}

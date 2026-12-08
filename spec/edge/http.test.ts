@@ -370,6 +370,13 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       "get /v1/ledgers/{ledgerId}/balances",
       "get /v1/ledgers/{ledgerId}/insights",
       "get /v1/ledgers/{ledgerId}/journal",
+      // AI import (D9).
+      "post /v1/ledgers/{ledgerId}/imports",
+      "get /v1/ledgers/{ledgerId}/imports",
+      "get /v1/ledgers/{ledgerId}/drafts",
+      "patch /v1/ledgers/{ledgerId}/drafts/{draftId}",
+      "post /v1/ledgers/{ledgerId}/drafts/{draftId}/accept",
+      "post /v1/ledgers/{ledgerId}/drafts/{draftId}/discard",
     ]
 
     it.effect("lists every route, its error statuses and the session cookie", () =>

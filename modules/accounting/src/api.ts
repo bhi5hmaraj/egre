@@ -13,10 +13,13 @@ import {
   served,
   withStatus,
 } from "@egre/commands/edge"
-import { Layer, Struct } from "effect"
-import { HttpApiBuilder, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
+import { InvalidInput, type LedgerId } from "@egre/domain"
+import { Effect, Layer, Schema, Stream, Struct } from "effect"
+import { Multipart } from "effect/http"
+import { HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { AccountingCatalog } from "./catalog.ts"
 import { InvalidEntry, PeriodClosed, Unbalanced } from "./errors.ts"
+import { maxImportBytes, PdfContent } from "./importing.ts"
 
 // The statuses of accounting's own errors (D54).
 export const accountingErrors = [
@@ -81,8 +84,58 @@ export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
   }),
 ) {}
 
+// AI import (D9): upload a PDF, watch it, and review its drafts. The upload
+// takes JSON, with the file as base64 as import.create has it, or a
+// multipart form with the file in its `file` field. import.finish has no
+// route: the import worker runs it.
+const onDraft = ["ledgerId", "draftId"] as const
+const pdfUpload = Schema.Struct({
+  file: Schema.String.annotate({ description: "The PDF, at most 10 MB", format: "binary" }),
+}).pipe(HttpApiSchema.asMultipartStream({ maxParts: 4, maxFileSize: maxImportBytes }))
+
+export class ImportsGroup extends HttpApiGroup.make("imports").add(
+  HttpApiEndpoint.post("create", "/ledgers/:ledgerId/imports", {
+    params: input["import.create"].input.mapFields(Struct.pick(onLedger)),
+    headers: idempotencyHeader,
+    payload: [input["import.create"].input.mapFields(Struct.omit(onLedger)), pdfUpload],
+    success: input["import.create"].success,
+    error: errors,
+  }),
+  HttpApiEndpoint.get("list", "/ledgers/:ledgerId/imports", {
+    params: input["import.list"].input,
+    success: input["import.list"].success,
+    error: errors,
+  }),
+  HttpApiEndpoint.get("drafts", "/ledgers/:ledgerId/drafts", {
+    params: input["draft.list"].input.mapFields(Struct.pick(onLedger)),
+    // ?import= narrows the list to one import's drafts.
+    query: Schema.Struct({ import: input["draft.list"].input.fields.importId }),
+    success: input["draft.list"].success,
+    error: errors,
+  }),
+  HttpApiEndpoint.patch("editDraft", "/ledgers/:ledgerId/drafts/:draftId", {
+    params: input["draft.edit"].input.mapFields(Struct.pick(onDraft)),
+    headers: idempotencyHeader,
+    payload: input["draft.edit"].input.mapFields(Struct.omit(onDraft)),
+    success: input["draft.edit"].success,
+    error: errors,
+  }),
+  HttpApiEndpoint.post("acceptDraft", "/ledgers/:ledgerId/drafts/:draftId/accept", {
+    params: input["draft.accept"].input,
+    headers: idempotencyHeader,
+    success: input["draft.accept"].success,
+    error: errors,
+  }),
+  HttpApiEndpoint.post("discardDraft", "/ledgers/:ledgerId/drafts/:draftId/discard", {
+    params: input["draft.discard"].input,
+    headers: idempotencyHeader,
+    success: input["draft.discard"].success,
+    error: errors,
+  }),
+) {}
+
 // The groups as the app serves them: under /v1, signed in.
-export const accountingGroups = [served(EntriesGroup), served(LedgersGroup)] as const
+export const accountingGroups = [served(EntriesGroup), served(LedgersGroup), served(ImportsGroup)] as const
 
 const runCommand = commandRunner(AccountingCatalog, errors)
 const api = moduleApi(...accountingGroups)
@@ -105,7 +158,50 @@ const ledgers = HttpApiBuilder.group(api, "ledgers", (handlers) =>
     .handle("journal", ({ params }) => runCommand("ledger.export", params)),
 )
 
-export const accountingHandlers = Layer.mergeAll(entries, ledgers)
+// The PDF of a multipart upload: its one file, read into memory (at most
+// 10 MB, by the limits above), as import.create takes it.
+const fromForm = (ledgerId: LedgerId, parts: Stream.Stream<Multipart.Part, Multipart.MultipartError>) =>
+  Effect.gen(function* () {
+    const files = yield* parts.pipe(
+      Stream.filter(Multipart.isFile),
+      Stream.mapEffect((file) => Effect.map(file.contentEffect, (bytes) => ({ file, bytes }))),
+      Stream.runCollect,
+      Effect.mapError((error) =>
+        new InvalidInput({
+          message: error.reason._tag === "FileTooLarge" || error.reason._tag === "BodyTooLarge"
+            ? "The file may be at most 10 MB."
+            : "The upload could not be read.",
+        })
+      ),
+    )
+    const [first] = files
+    if (first === undefined || files.length > 1) return yield* new InvalidInput({ message: "Upload one PDF file." })
+    if (first.file.contentType !== "application/pdf") return yield* new InvalidInput({ message: "The file must be a PDF." })
+    const content = yield* Schema.decodeUnknownEffect(PdfContent)(Buffer.from(first.bytes).toString("base64")).pipe(
+      Effect.mapError(() => new InvalidInput({ message: "The file must be a PDF of at most 10 MB." })),
+    )
+    return { ledgerId, filename: first.file.name, contentType: "application/pdf" as const, content }
+  })
+
+const importsHandlers = HttpApiBuilder.group(api, "imports", (handlers) =>
+  handlers
+    .handle("create", ({ params, payload, headers }) =>
+      Effect.gen(function* () {
+        const input = Stream.isStream(payload)
+          ? yield* fromForm(params.ledgerId, payload as Stream.Stream<Multipart.Part, Multipart.MultipartError>)
+          : { ...params, ...payload }
+        return yield* runCommand("import.create", input, headers["idempotency-key"])
+      }))
+    .handle("list", ({ params }) => runCommand("import.list", params))
+    .handle("drafts", ({ params, query }) =>
+      runCommand("draft.list", query.import === undefined ? params : { ...params, importId: query.import }))
+    .handle("editDraft", ({ params, payload, headers }) =>
+      runCommand("draft.edit", { ...params, ...payload }, headers["idempotency-key"]))
+    .handle("acceptDraft", ({ params, headers }) => runCommand("draft.accept", params, headers["idempotency-key"]))
+    .handle("discardDraft", ({ params, headers }) => runCommand("draft.discard", params, headers["idempotency-key"])),
+)
+
+export const accountingHandlers = Layer.mergeAll(entries, ledgers, importsHandlers)
 
 // Typed, so the app's API knows each route and its handlers.
 export const accountingApi = {

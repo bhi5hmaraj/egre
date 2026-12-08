@@ -86,10 +86,11 @@ On a ledger (accounting):
 | `can_view_expenses` | Expense viewers, organizers, treasurers, auditors |
 | `can_view_member_detail` | Treasurers, auditors, and roles the owner adds |
 | `can_submit_expense` | Participants, organizers, treasurers |
-| `can_approve_expense` | Organizers, treasurers |
+| `can_approve_expense` | Organizers, treasurers. Also reviews AI import drafts: `draft.list`, `draft.edit`, `draft.accept`, `draft.discard` |
 | `can_record_money` | Treasurers |
 | `can_change_visibility` | Owners |
-| `can_issue_receipt`, `can_import_statement` | Treasurers |
+| `can_issue_receipt` | Treasurers |
+| `can_import_statement` | Organizers, treasurers: `import.create`, `import.list`, `import.finish` |
 | `can_export_full` | Those who see both expenses and member detail. Everyone else exports their own view ([accounting.md § Ledger export](accounting.md#ledger-export)) |
 
 On entries:

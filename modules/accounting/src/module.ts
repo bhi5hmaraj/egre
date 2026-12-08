@@ -8,11 +8,15 @@ import { accountingRoles } from "./authz.ts"
 import { Books } from "./Books.ts"
 import { accountingRegistry } from "./commands/index.ts"
 import { BooksReader } from "./contract.ts"
+import { Drafts } from "./Drafts.ts"
+import { Imports } from "./Imports.ts"
 import { Ledgers } from "./Ledgers.ts"
 import { Ledger } from "./records.ts"
 
-// Ledgers, Books and its read-only view, over the core's SqlClient and Ids.
-export const accountingLayer = BooksReader.layer.pipe(Layer.provideMerge(Layer.merge(Books.layer, Ledgers.layer)))
+// Ledgers, Books and its read-only view, imports and drafts, over the core's SqlClient and Ids.
+export const accountingLayer = BooksReader.layer.pipe(
+  Layer.provideMerge(Layer.mergeAll(Books.layer, Ledgers.layer, Imports.layer, Drafts.layer)),
+)
 
 // The space's books as they are now, as ledger.open returned them: a space
 // that turned accounting on has them (D76), so a missing one is a bug.
@@ -23,7 +27,7 @@ const viewBooks = (spaceId: SpaceId) =>
     Effect.orDie,
   )
 
-export const accountingModule: EgreModule<Books | BooksReader | Ledgers> = {
+export const accountingModule: EgreModule<Books | BooksReader | Ledgers | Imports | Drafts> = {
   id: "accounting",
   commands: Object.values(accountingRegistry),
   migrations: new URL("../migrations/", import.meta.url),

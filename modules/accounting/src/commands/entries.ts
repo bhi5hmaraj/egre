@@ -72,6 +72,20 @@ const checkMembers = (ledgerId: LedgerId, form: EntryForm) =>
     }
   })
 
+// Posts a form to the ledger: its members checked, the ledger core's
+// postings (D61), self-approval flagged (D51) and the entry's permission
+// tuples queued. entry.record and draft.accept post through this one path.
+export const postForm = Effect.fnUntraced(function* (ledgerId: LedgerId, form: EntryForm) {
+  const books = yield* Books
+  const current = yield* CurrentCommand
+  yield* checkMembers(ledgerId, form)
+  const newEntry = yield* Effect.fromResult(buildEntry(form))
+  const flagged = yield* selfApproved(ledgerId, current.userId, newEntry.postings)
+  const entry = yield* books.append(ledgerId, newEntry, { selfApproved: flagged })
+  yield* afterPosting(entry, flagged)
+  return entry
+})
+
 export const entryRecord = defineAccountingCommand({
   ...shapeOf("entry.record"),
   doc: "Post money to an event's books from a form: a spend, a split, a charge, a payment and so on. The ledger core writes the postings (D61). Flagged as self-approved when the person posting is a party (D51).",
@@ -79,14 +93,7 @@ export const entryRecord = defineAccountingCommand({
   scopeOf: onLedger,
   permission: check("can_record_money", (input: In<"entry.record">) => AccountingObj.ledger(input.ledgerId)),
   run: Effect.fn("entry.record")(function* (input: In<"entry.record">) {
-    const books = yield* Books
-    const current = yield* CurrentCommand
-    yield* checkMembers(input.ledgerId, input.form)
-    const newEntry = yield* Effect.fromResult(buildEntry(input.form))
-    const flagged = yield* selfApproved(input.ledgerId, current.userId, newEntry.postings)
-    const entry = yield* books.append(input.ledgerId, newEntry, { selfApproved: flagged })
-    yield* afterPosting(entry, flagged)
-    return entry
+    return yield* postForm(input.ledgerId, input.form)
   }),
 })
 

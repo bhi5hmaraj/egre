@@ -7,6 +7,9 @@ import { cmp, type Fresh } from "../model/model.ts"
 
 type Json = any
 
+// The model lists by id; the system in the order rows were made.
+const byId = (list: ReadonlyArray<Json>) => [...list].sort((a, b) => cmp(a.id, b.id))
+
 const withoutCommandId = ({ commandId: _, ...entry }: Json) => entry
 
 const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
@@ -35,6 +38,13 @@ const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
   "invite.create": (invite) => invite,
   "invite.claim": (claim) => claim,
   "invite.revoke": () => null,
+  "import.create": (made) => made,
+  "import.list": (imports) => byId(imports),
+  "import.finish": (finished) => finished,
+  "draft.list": (drafts) => byId(drafts),
+  "draft.edit": (draft) => draft,
+  "draft.accept": ({ draft, entry }) => ({ draft, entry: withoutCommandId(entry) }),
+  "draft.discard": (draft) => draft,
   "command.history": (rows) =>
     rows.map((row: Json) => ({
       name: row.name,
@@ -75,6 +85,12 @@ export const freshOf = (name: CommandName, value: unknown): Fresh => {
       return { entryId: v.id }
     case "invite.create":
       return { inviteId: v.inviteId, token: v.token }
+    case "import.create":
+      return { importId: v.id }
+    case "import.finish":
+      return { draftIds: v.drafts.map((d: Json) => d.id) }
+    case "draft.accept":
+      return { entryId: v.entry.id }
     default:
       return {}
   }
