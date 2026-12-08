@@ -2,12 +2,13 @@ import { Obj } from "@egre/authz"
 import { check, CurrentCommand, Outbox } from "@egre/commands"
 import { Members } from "@egre/db"
 import { Conflict, type LedgerId, type MemberId, NotFound, type UserId } from "@egre/domain"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { AccountingObj, AccountingTuples } from "../authz.ts"
 import { Books } from "../Books.ts"
 import { BooksReader, defineAccountingCommand } from "../contract.ts"
 import { InvalidEntry, PeriodClosed, Unbalanced } from "../errors.ts"
 import type { EntryForm } from "../forms.ts"
+import { Ledgers } from "../Ledgers.ts"
 import { buildEntry, incomeDonations, incomeSponsorship, membersOf } from "../ledger/index.ts"
 import { type Entry, type Posting, ReversalInput } from "../records.ts"
 import { type In, shapeOf } from "./shared.ts"
@@ -25,13 +26,20 @@ const partiesOf = (postings: ReadonlyArray<Posting>): ReadonlyArray<MemberId> =>
 const isSpending = (postings: ReadonlyArray<Posting>): boolean =>
   postings.some((p) => p.account.startsWith("Expenses:") || p.account === incomeDonations || p.account === incomeSponsorship)
 
+// The members of the ledger's space (D74). None when there is no such
+// ledger: appending to it then fails with NotFound.
+const spaceMembers = (ledgerId: LedgerId) =>
+  Effect.gen(function* () {
+    const ledger = yield* (yield* Ledgers).get(ledgerId).pipe(Effect.option)
+    return Option.isNone(ledger) ? [] : yield* (yield* Members).list(ledger.value.spaceId)
+  })
+
 // D51: the person posting has their own member among the parties.
 const selfApproved = (ledgerId: LedgerId, userId: UserId | null, postings: ReadonlyArray<Posting>) =>
   Effect.gen(function* () {
     if (userId === null) return false
-    const members = yield* Members
-    const own = yield* members.findByUser(ledgerId, userId).pipe(Effect.option)
-    return own._tag === "Some" && postings.some((p) => p.memberId === own.value.id)
+    const own = (yield* spaceMembers(ledgerId)).find((m) => m.userId === userId)
+    return own !== undefined && postings.some((p) => p.memberId === own.id)
   })
 
 // What every posted entry does besides the insert: flag self-approval on the
@@ -52,12 +60,12 @@ const afterPosting = (entry: Entry, flagged: boolean) =>
     })
   })
 
-// Every member the form names must be a member of this ledger, under the
-// handle it gives: the handle becomes the account, the id the posting's member.
+// Every member the form names must be a member of this ledger's space, under
+// the handle it gives: the handle becomes the account, the id the posting's
+// member.
 const checkMembers = (ledgerId: LedgerId, form: EntryForm) =>
   Effect.gen(function* () {
-    const members = yield* Members
-    const handleOf = new Map((yield* members.list(ledgerId)).map((m) => [m.id, m.handle]))
+    const handleOf = new Map((yield* spaceMembers(ledgerId)).map((m) => [m.id, m.handle]))
     for (const ref of membersOf(form)) {
       if (handleOf.get(ref.id) !== ref.handle) {
         return yield* new InvalidEntry({ message: `${ref.handle} is not a member of this ledger` })

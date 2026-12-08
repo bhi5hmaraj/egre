@@ -45,12 +45,12 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
         }
         for (const column of ["created_at", "command_id", "txid"]) {
           const error = yield* sql`
-            INSERT INTO entries (id, ledger_id, date, kind, payee, source, ${sql(column)})
+            INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source, ${sql(column)})
             VALUES (${rawId()}, ${ledger.id}, '2026-01-10', 'spend', 'X', 'manual', NULL)`.pipe(Effect.flip)
           assert.strictEqual(pgError(error).code, "42501", column)
         }
         const snapshot = yield* sql`
-          INSERT INTO snapshots (id, ledger_id, kind, viewer, last_seq, data, shared_at)
+          INSERT INTO accounting.snapshots (id, ledger_id, kind, viewer, last_seq, data, shared_at)
           VALUES (${rawId()}, ${ledger.id}, 'statement', 'full', 0, '{}', '2025-01-01')`.pipe(Effect.flip)
         assert.strictEqual(pgError(snapshot).code, "42501")
       }))
@@ -76,7 +76,7 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
         const earlier = yield* append(ledger.id, spend(100))
         const rename = sql`UPDATE members SET display_name = 'Mallory' WHERE id = ${asha.id}`
         const attempts = [
@@ -92,13 +92,49 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
         assert.strictEqual(names[0]!.displayName, "Mallory")
       }))
 
+    it.effect("spaces and the accounting tables are audited and checked against their command (D41, D76)", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const ledger = yield* makeLedger()
+        const earlier = yield* append(ledger.id, spend(100))
+        const draftId = rawId()
+        yield* sql.withTransaction(
+          Effect.andThen(
+            logCommand(rawId(), "{draft}"),
+            sql`
+              INSERT INTO accounting.drafts (id, ledger_id, submitted_by, payload)
+              VALUES (${draftId}, ${ledger.id}, '{"_tag":"system","job":"test"}'::jsonb, '{}'::jsonb)`,
+          ),
+        )
+        const changes = [
+          ["spaces", sql`UPDATE spaces SET name = 'Trek' WHERE id = ${ledger.spaceId}`],
+          ["accounting.ledgers", sql`UPDATE accounting.ledgers SET status = 'closed' WHERE id = ${ledger.id}`],
+          ["accounting.drafts", sql`UPDATE accounting.drafts SET status = 'withdrawn', decided_at = now() WHERE id = ${draftId}`],
+        ] as const
+        for (const [table, change] of changes) {
+          for (const attempt of [
+            Effect.andThen(sql`SELECT set_config('egre.command_id', ${earlier.commandId}, true)`, change),
+            Effect.andThen(logCommand(rawId(), "{read}"), change),
+          ]) {
+            assert.deepStrictEqual(yield* refusal(attempt), { code: "23514", constraint: "row_changes_command" }, table)
+          }
+          const commandId = rawId()
+          yield* sql.withTransaction(Effect.andThen(logCommand(commandId, "{admin}"), change))
+          const logged = yield* sql<{ tableName: string; op: string; spaceId: string }>`
+            SELECT table_name, op, space_id FROM row_changes WHERE command_id = ${commandId}`
+          assert.deepStrictEqual(logged.map((row) => ({ ...row })), [
+            { tableName: table, op: "UPDATE", spaceId: ledger.spaceId },
+          ])
+        }
+      }))
+
     it.effect("a snapshot is refused at commit under a command not logged in its transaction", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
         const earlier = yield* append(ledger.id, spend(100))
         const share = sql`
-          INSERT INTO snapshots (id, ledger_id, kind, viewer, last_seq, data)
+          INSERT INTO accounting.snapshots (id, ledger_id, kind, viewer, last_seq, data)
           VALUES (${rawId()}, ${ledger.id}, 'statement', 'full', 1, '{}')`
         assert.deepStrictEqual(
           yield* refusal(Effect.andThen(sql`SELECT set_config('egre.command_id', ${earlier.commandId}, true)`, share)),

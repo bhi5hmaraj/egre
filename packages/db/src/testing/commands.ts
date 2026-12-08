@@ -1,10 +1,12 @@
-import { type Actor, CommandId, CommandLogRecord, type EffectTag, Ids, type LedgerId, SystemActor } from "@egre/domain"
+import { type Actor, CommandId, CommandLogRecord, type EffectTag, Ids, type LedgerId, type SpaceId, SystemActor } from "@egre/domain"
 import { Clock, Effect } from "effect"
 import { CommandLog } from "../CommandLog.ts"
 import { Db } from "../Db.ts"
 
 export interface AsCommandOptions {
   readonly name?: string
+  readonly module?: string | null
+  readonly spaceId?: SpaceId | null
   readonly ledgerId?: LedgerId | null
   readonly actor?: Actor
   readonly effects?: ReadonlyArray<EffectTag>
@@ -29,6 +31,8 @@ export const asCommand = <A, E, R>(self: Effect.Effect<A, E, R>, options: AsComm
               new CommandLogRecord({
                 id,
                 name: options.name ?? "test.command",
+                module: options.module ?? null,
+                spaceId: options.spaceId ?? null,
                 ledgerId: options.ledgerId ?? null,
                 actor: options.actor ?? new SystemActor({ job: "test" }),
                 roles: [],

@@ -86,6 +86,8 @@ const makeFake = () => {
 
   interface LedgerState {
     readonly ledger: Success<"event.create">["ledger"]
+    // The event's space, which owns its members (D74).
+    readonly spaceId: string
     readonly members: Array<Success<"member.add">>
     readonly entries: Array<Success<"entry.record">>
   }
@@ -139,6 +141,7 @@ const makeFake = () => {
       Effect.gen(function* () {
         const { actor } = yield* CurrentCommand
         const ledgerId = nextId()
+        const spaceId = nextId()
         const ledger = decode(Catalog["event.create"].success.fields.ledger, {
           id: ledgerId,
           orgId: nextId(),
@@ -150,13 +153,13 @@ const makeFake = () => {
         })
         const member = decode(Catalog["member.add"].success, {
           id: nextId(),
-          ledgerId,
+          spaceId,
           handle: input.handle,
           displayName: input.displayName,
           email: null,
           userId: userIdOf(actor),
         })
-        ledgers.set(ledgerId, { ledger, members: [member], entries: [] })
+        ledgers.set(ledgerId, { ledger, spaceId, members: [member], entries: [] })
         return { ledger, member }
       })),
     fake("member.add", (input) =>
@@ -164,7 +167,7 @@ const makeFake = () => {
         const state = yield* ledgerOf(input.ledgerId)
         const member = decode(Catalog["member.add"].success, {
           id: nextId(),
-          ledgerId: input.ledgerId,
+          spaceId: state.spaceId,
           handle: input.handle,
           displayName: input.displayName,
           email: input.email,

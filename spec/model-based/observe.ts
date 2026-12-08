@@ -63,7 +63,7 @@ export const freshOf = (name: CommandName, value: unknown): Fresh => {
   const v = value as Json
   switch (name) {
     case "event.create":
-      return { ledgerId: v.ledger.id, memberId: v.member.id }
+      return { ledgerId: v.ledger.id, spaceId: v.member.spaceId, memberId: v.member.id }
     case "member.add":
       return { memberId: v.id }
     case "entry.record":

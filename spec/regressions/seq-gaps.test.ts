@@ -18,7 +18,7 @@ layer(PgTestServer.layer)("regression: gaps in entry numbers", (it) => {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
         yield* append(ledger.id, spend(100))
-        yield* sql`UPDATE ledgers SET next_seq = next_seq + 9 WHERE id = ${ledger.id}`.pipe(Effect.ignore)
+        yield* sql`UPDATE accounting.ledgers SET next_seq = next_seq + 9 WHERE id = ${ledger.id}`.pipe(Effect.ignore)
         yield* append(ledger.id, spend(200))
         const books = yield* Books
         assert.deepStrictEqual((yield* books.list(ledger.id)).map((e) => e.seq), [1, 2])

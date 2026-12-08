@@ -1,6 +1,17 @@
-import { CalendarDate, CommandId, EntryId, LedgerId, MemberId } from "@egre/domain"
+import { CalendarDate, CommandId, EntryId, LedgerId, MemberId, SpaceId } from "@egre/domain"
 import { Schema } from "effect"
 import { AccountPath, EntrySeq, Paise } from "./values.ts"
+
+export const LedgerStatus = Schema.Literals(["open", "closed"])
+export type LedgerStatus = typeof LedgerStatus.Type
+
+// The books of one space (D74). A closed ledger takes no entries.
+export class Ledger extends Schema.Class<Ledger>("Ledger")({
+  id: LedgerId,
+  spaceId: SpaceId,
+  currency: Schema.Literal("INR"),
+  status: LedgerStatus,
+}) {}
 
 export class Posting extends Schema.Class<Posting>("Posting")({
   account: AccountPath,

@@ -17,8 +17,8 @@ layer(PgTestServer.layer)("regression: Books.append validation", (it) => {
     it.effect("a posting on Assets:Members:asha must carry asha's member id", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const outcome = yield* append(
           ledger.id,
           newEntry([posting("Assets:Members:asha", 500, ravi.id), posting("Assets:Members:ravi", -500, null)]),

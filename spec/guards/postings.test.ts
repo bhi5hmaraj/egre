@@ -22,10 +22,10 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
           Effect.gen(function* () {
             yield* rawCommand(rawId())
             yield* sql`
-              INSERT INTO entries (id, ledger_id, date, kind, payee, source)
+              INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source)
               VALUES (${id}, ${ledgerId}, '2026-01-10', 'settlement', 'Raw', 'manual')`
             yield* sql`
-              INSERT INTO postings (entry_id, ledger_id, position, account, amount, member_id)
+              INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount, member_id)
               VALUES (${id}, ${ledgerId}, 0, ${first[0]}, 300, ${first[1]}),
                      (${id}, ${ledgerId}, 1, ${second[0]}, -300, ${second[1]})`
           }),
@@ -43,7 +43,7 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
               // Even inside a command of its own.
               yield* rawCommand(rawId())
               yield* sql`
-                INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+                INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount)
                 VALUES (${entry.id}, ${ledger.id}, 2, 'Expenses:Food', 400), (${entry.id}, ${ledger.id}, 3, 'Assets:Bank:main', -400)`
             }),
           )
@@ -64,7 +64,7 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
             Effect.gen(function* () {
               yield* rawCommand(rawId())
               yield* sql`
-                INSERT INTO entries (id, ledger_id, date, kind, payee, source, txid)
+                INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source, txid)
                 VALUES (${rawId()}, ${ledger.id}, '2026-01-10', 'spend', 'Raw', 'manual', 1)`
             }),
           )
@@ -75,8 +75,8 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
     it.effect("a posting on a member's account names that member, and only such a posting names one", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const refused = [
           rawPair(ledger.id, ["Assets:Members:asha", null], ["Assets:Members:ravi", ravi.id]),
           rawPair(ledger.id, ["Assets:Custody:asha", ravi.id], ["Assets:Members:ravi", ravi.id]),
@@ -91,11 +91,65 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
         yield* rawPair(ledger.id, ["Assets:Members:ravi", ravi.id], ["Assets:Custody:asha", asha.id])
       }))
 
+    it.effect("a posting or a snapshot cannot name a member of another space (D74)", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const retreat = yield* makeLedger("retreat")
+        const trek = yield* makeLedger("trek")
+        const ashaHere = yield* makeMember(retreat.spaceId, "asha")
+        // The same handle in another space: only the space tells them apart.
+        const ashaThere = yield* makeMember(trek.spaceId, "asha")
+        const pg = pgError(yield* Effect.flip(rawPair(retreat.id, ["Assets:Members:asha", ashaThere.id], ["Assets:Bank:main", null])))
+        assert.strictEqual(pg.code, "23503")
+        assert.strictEqual(pg.constraint, "postings_member_fk")
+        const error = yield* append(
+          retreat.id,
+          newEntry([posting("Assets:Members:asha", 500, ashaThere.id), posting("Assets:Bank:main", -500)], {
+            kind: "settlement",
+          }),
+        ).pipe(Effect.flip)
+        assert.strictEqual(error._tag, "InvalidEntry")
+        const books = yield* Books
+        assert.deepStrictEqual(yield* books.list(retreat.id), [])
+        // egre_app cannot claim another space for a posting; the ledger decides.
+        const claimed = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* rawCommand(rawId())
+              const id = rawId()
+              yield* sql`
+                INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source)
+                VALUES (${id}, ${retreat.id}, '2026-01-10', 'settlement', 'Raw', 'manual')`
+              yield* sql`
+                INSERT INTO accounting.postings (entry_id, ledger_id, space_id, position, account, amount, member_id)
+                VALUES (${id}, ${retreat.id}, ${trek.spaceId}, 0, 'Assets:Members:asha', 300, ${ashaThere.id})`
+            }),
+          )
+          .pipe(Effect.flip)
+        assert.strictEqual(pgError(claimed).code, "42501")
+        const snapshot = yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* rawCommand(rawId())
+              yield* sql`
+                INSERT INTO accounting.snapshots (id, ledger_id, kind, viewer, viewer_member_id, last_seq, data)
+                VALUES (${rawId()}, ${retreat.id}, 'statement', 'member', ${ashaThere.id}, 0, '{}')`
+            }),
+          )
+          .pipe(Effect.flip)
+        assert.deepStrictEqual(
+          { code: pgError(snapshot).code, constraint: pgError(snapshot).constraint },
+          { code: "23503", constraint: "snapshots_viewer_fk" },
+        )
+        // The member of the ledger's own space is accepted.
+        yield* rawPair(retreat.id, ["Assets:Members:asha", ashaHere.id], ["Assets:Bank:main", null])
+      }))
+
     it.effect("Books refuses member accounts swapped between two members", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const error = yield* append(
           ledger.id,
           newEntry([posting("Assets:Members:asha", 500, ravi.id), posting("Assets:Members:ravi", -500, asha.id)], {

@@ -4,14 +4,24 @@ import * as Fs from "node:fs"
 import * as Path from "node:path"
 import { fileURLToPath } from "node:url"
 
-// Migrations are plain .sql files in packages/db/migrations, named
-// <id>_<name>.sql. They run in id order, once each, through effect/sql's
-// Migrator, as the owner role. The Migrator runs all pending files in one
-// transaction and records them in `egre_migrations`.
+// Migrations are plain .sql files named <id>_<name>.sql: the core's in
+// packages/db/migrations, and each module's in the directory its EgreModule
+// names (D76). The core's run first, then each module's in the order given.
+// Within a directory they run in id order, once each, through effect/sql's
+// Migrator, as the owner role. The Migrator runs a directory's pending files
+// in one transaction and records them in its own table: `egre_migrations`
+// for the core, `egre_migrations_<module>` for a module.
 
 export const migrationsDirectory = fileURLToPath(new URL("../migrations/", import.meta.url))
 
 export const migrationsTable = "egre_migrations"
+
+// What the migrator needs of a module: its id, which is also its Postgres
+// schema, and the directory of its migrations. An EgreModule is one.
+export interface ModuleMigrations {
+  readonly id: string
+  readonly migrations: URL
+}
 
 // Splits a SQL file into statements. @effect/sql-pg speaks only the extended
 // protocol, which takes one statement at a time. Understands -- and /* */
@@ -86,13 +96,28 @@ export const fromSqlDirectory = (directory: string): Migrator.Loader =>
       new Migrator.MigrationError({ kind: "Failed", cause, message: `Could not read migrations in ${directory}` }),
   })
 
-// Runs the pending migrations against the SqlClient in context, which must be
-// connected as the owner role. Returns the migrations that ran.
-export const runMigrations = Migrator.make({})({
-  loader: fromSqlDirectory(migrationsDirectory),
-  table: migrationsTable,
-})
+const migrator = Migrator.make({})
+
+// Runs the pending migrations of the core, then of each module, against the
+// SqlClient in context, which must be connected as the owner role. Returns
+// the migrations that ran, by owner: "core" or a module's id.
+export const runMigrations = (modules: ReadonlyArray<ModuleMigrations>) =>
+  Effect.forEach(
+    [
+      { owner: "core", directory: migrationsDirectory, table: migrationsTable },
+      ...modules.map((m) => ({
+        owner: m.id,
+        directory: fileURLToPath(m.migrations),
+        table: `${migrationsTable}_${m.id}`,
+      })),
+    ],
+    ({ owner, directory, table }) =>
+      migrator({ loader: fromSqlDirectory(directory), table }).pipe(
+        Effect.map((ran) => ran.map(([id, name]) => ({ owner, id, name }))),
+      ),
+  ).pipe(Effect.map((ran) => ran.flat()))
 
 // Runs the migrations when the layer is built. Provide it a SqlClient
 // connected as the owner role, never as egre_app.
-export const migrationsLayer = Layer.effectDiscard(runMigrations)
+export const migrationsLayer = (modules: ReadonlyArray<ModuleMigrations>) =>
+  Layer.effectDiscard(runMigrations(modules))

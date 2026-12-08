@@ -1,30 +1,43 @@
 // Shared fixtures for the database guard tests (D62, layer 5).
-import { AccountPath, Books, type EntryKind, NewEntry, Paise, Posting } from "@egre/accounting"
-import { Ledgers, Members } from "@egre/db"
+import { AccountPath, Books, type EntryKind, Ledgers, NewEntry, Paise, Posting } from "@egre/accounting"
+import { Members, Spaces } from "@egre/db"
 import { asCommand } from "@egre/db/testing"
-import { CalendarDate, type EntryId, Handle, type LedgerId, type MemberId, OrgId, Slug } from "@egre/domain"
+import { CalendarDate, type EntryId, Handle, type LedgerId, type MemberId, OrgId, Slug, type SpaceId } from "@egre/domain"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { SqlError } from "effect/sql/SqlError"
 
 export const orgId = OrgId.make("00000000-0000-7000-8000-00000000000a")
 
-export const makeLedger = (slug = "retreat") =>
+// A space, an event called Retreat, and its ledger (D74).
+export const makeSpace = (slug = "retreat") =>
   asCommand(
     Effect.gen(function* () {
-      const ledgers = yield* Ledgers
-      return yield* ledgers.create({ orgId, kind: "event", slug: Slug.make(slug), name: "Retreat" })
+      const spaces = yield* Spaces
+      return yield* spaces.create({ orgId, kind: "event", slug: Slug.make(slug), name: "Retreat" })
     }),
-    { name: "ledger.create" },
+    { name: "space.create" },
   ).pipe(Effect.orDie)
 
-export const makeMember = (ledgerId: LedgerId, handle: string) =>
+export const makeLedger = (slug = "retreat") =>
+  Effect.gen(function* () {
+    const space = yield* makeSpace(slug)
+    return yield* asCommand(
+      Effect.gen(function* () {
+        const ledgers = yield* Ledgers
+        return yield* ledgers.create(space.id)
+      }),
+      { name: "ledger.create", module: "accounting", spaceId: space.id },
+    ).pipe(Effect.orDie)
+  })
+
+export const makeMember = (spaceId: SpaceId, handle: string) =>
   asCommand(
     Effect.gen(function* () {
       const members = yield* Members
-      return yield* members.create({ ledgerId, handle: Handle.make(handle), displayName: handle, email: null })
+      return yield* members.create({ spaceId, handle: Handle.make(handle), displayName: handle, email: null })
     }),
-    { name: "member.add", ledgerId },
+    { name: "member.add", spaceId },
   ).pipe(Effect.orDie)
 
 export const posting = (account: string, amount: number, memberId: MemberId | null = null) =>
@@ -76,13 +89,13 @@ export const rawEntry = (input: {
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`
-      INSERT INTO entries (id, ledger_id, seq, date, kind, payee, source, reverses_id, reason)
+      INSERT INTO accounting.entries (id, ledger_id, seq, date, kind, payee, source, reverses_id, reason)
       VALUES (${input.id}, ${input.ledgerId}, ${input.seq}, '2026-01-10', ${input.kind ?? "spend"}, 'Raw',
               'manual', ${input.reversesId ?? null}, ${input.reason ?? null})`
     let position = 0
     for (const amount of input.amounts) {
       yield* sql`
-        INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+        INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount)
         VALUES (${input.id}, ${input.ledgerId}, ${position}, ${input.accounts?.[position] ?? "Expenses:Food"}, ${amount})`
       position += 1
     }

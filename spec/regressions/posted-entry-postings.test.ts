@@ -17,8 +17,8 @@ layer(PgTestServer.layer)("regression: postings added to a posted entry", (it) =
         const sql = yield* SqlClient.SqlClient
         const books = yield* Books
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const entry = yield* append(
           ledger.id,
           newEntry([posting("Expenses:Food", 500), posting("Assets:Members:asha", -500, asha.id)]),
@@ -28,7 +28,7 @@ layer(PgTestServer.layer)("regression: postings added to a posted entry", (it) =
         // No command, no set_config: a plain transaction as egre_app.
         const outcome = yield* sql
           .withTransaction(
-            sql`INSERT INTO postings (entry_id, ledger_id, position, account, amount, member_id)
+            sql`INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount, member_id)
                 VALUES (${entry.id}, ${ledger.id}, 2, 'Assets:Members:asha', 400, ${asha.id}),
                        (${entry.id}, ${ledger.id}, 3, 'Assets:Members:ravi', -400, ${ravi.id})`,
           )

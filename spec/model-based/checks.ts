@@ -26,36 +26,37 @@ const snapshot = Effect.gen(function* () {
           'error', error ->> '_tag', 'selfApproved', self_approved) ORDER BY recorded_at, id), '[]')
         FROM command_log),
       'ledgers', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'slug', slug, 'name', name, 'kind', kind, 'status', status) ORDER BY id), '[]')
-        FROM ledgers),
+          'id', l.id, 'spaceId', l.space_id, 'slug', s.slug, 'name', s.name, 'kind', s.kind, 'status', l.status)
+          ORDER BY l.id), '[]')
+        FROM accounting.ledgers l JOIN spaces s ON s.id = l.space_id),
       'members', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'ledgerId', ledger_id, 'handle', handle, 'displayName', display_name, 'email', email,
+          'id', id, 'spaceId', space_id, 'handle', handle, 'displayName', display_name, 'email', email,
           'userId', user_id) ORDER BY id), '[]')
         FROM members),
       'entries', (SELECT coalesce(json_agg(json_build_object(
           'id', e.id, 'ledgerId', e.ledger_id, 'seq', e.seq, 'date', e.date::text, 'kind', e.kind,
           'payee', e.payee, 'memo', e.memo,
           'postings', (SELECT json_agg(json_build_object('account', p.account, 'amount', p.amount,
-              'memberId', p.member_id) ORDER BY p.position) FROM postings p WHERE p.entry_id = e.id),
+              'memberId', p.member_id) ORDER BY p.position) FROM accounting.postings p WHERE p.entry_id = e.id),
           'reversesId', e.reverses_id, 'reason', e.reason, 'source', e.source, 'sourceRef', e.source_ref,
           'selfApproved', e.self_approved) ORDER BY e.ledger_id, e.seq), '[]')
-        FROM entries e),
+        FROM accounting.entries e),
       'balances', (SELECT coalesce(json_agg(json_build_object(
           'ledgerId', ledger_id, 'account', account, 'amount', amount) ORDER BY ledger_id, account), '[]')
-        FROM (SELECT ledger_id, account, sum(amount) AS amount FROM postings
+        FROM (SELECT ledger_id, account, sum(amount) AS amount FROM accounting.postings
               GROUP BY ledger_id, account HAVING sum(amount) <> 0) b),
       'invites', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'ledgerId', ledger_id, 'kind', kind, 'memberId', member_id, 'email', email,
-          'expiresAt', expires_at, 'revoked', revoked_at IS NOT NULL, 'claimedBy', claimed_by) ORDER BY id), '[]')
-        FROM invites),
+          'id', i.id, 'ledgerId', l.id, 'kind', i.kind, 'memberId', i.member_id, 'email', i.email,
+          'expiresAt', i.expires_at, 'revoked', i.revoked_at IS NOT NULL, 'claimedBy', i.claimed_by) ORDER BY i.id), '[]')
+        FROM invites i JOIN accounting.ledgers l ON l.space_id = i.space_id),
       'lastChanges', (SELECT coalesce(json_agg(json_build_object(
           'table', table_name, 'op', op, 'rowId', row_id) ORDER BY id), '[]')
         FROM row_changes WHERE command_id = (SELECT id FROM command_log ORDER BY recorded_at DESC, id DESC LIMIT 1)),
       'broken', json_build_object(
         -- D3, D45: every entry balances, and entry numbers have no gaps.
-        'unbalancedEntries', (SELECT count(*) FROM (SELECT entry_id FROM postings GROUP BY entry_id
+        'unbalancedEntries', (SELECT count(*) FROM (SELECT entry_id FROM accounting.postings GROUP BY entry_id
           HAVING sum(amount) <> 0) x),
-        'numberGaps', (SELECT count(*) FROM (SELECT ledger_id FROM entries GROUP BY ledger_id
+        'numberGaps', (SELECT count(*) FROM (SELECT ledger_id FROM accounting.entries GROUP BY ledger_id
           HAVING min(seq) <> 1 OR max(seq) <> count(*) OR count(DISTINCT seq) <> count(*)) x),
         -- D40: every row change belongs to a successful command.
         'strayRowChanges', (SELECT count(*) FROM row_changes rc LEFT JOIN command_log c ON c.id = rc.command_id
@@ -65,7 +66,7 @@ const snapshot = Effect.gen(function* () {
           AND status = 'succeeded' AND effects && ARRAY['post', 'admin']),
         -- Every entry was posted by a logged, successful post command of a
         -- person or a job, with the same self-approval flag (D36, D51).
-        'entriesWithoutTheirCommand', (SELECT count(*) FROM entries e LEFT JOIN command_log c ON c.id = e.command_id
+        'entriesWithoutTheirCommand', (SELECT count(*) FROM accounting.entries e LEFT JOIN command_log c ON c.id = e.command_id
           WHERE c.id IS NULL OR c.status <> 'succeeded' OR c.actor_kind = 'agent'
             OR NOT (c.effects && ARRAY['post']) OR c.self_approved <> e.self_approved),
         -- D31: dispatch waits for OpenFGA, so nothing is left in the outbox.

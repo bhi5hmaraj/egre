@@ -28,8 +28,8 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
           Effect.gen(function* () {
             yield* rawCommand(commandId)
             yield* sql`
-              INSERT INTO members (id, ledger_id, handle, display_name)
-              VALUES (${rawId()}, ${ledger.id}, 'asha', 'Asha')`
+              INSERT INTO members (id, space_id, handle, display_name)
+              VALUES (${rawId()}, ${ledger.spaceId}, 'asha', 'Asha')`
             yield* sql`UPDATE members SET display_name = 'Asha R' WHERE handle = 'asha'`
           }),
         )
@@ -44,7 +44,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         const update = changes[1]!
         assert.strictEqual(update.oldRow.display_name, "Asha")
         assert.strictEqual(update.newRow.display_name, "Asha R")
-        assert.strictEqual(update.ledgerId, ledger.id)
+        assert.strictEqual(update.spaceId, ledger.spaceId)
         assert.strictEqual(update.dbUser, "egre_app")
       }))
 
@@ -58,7 +58,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         const member = yield* db.withCommand(commandId)(
           Effect.andThen(
             rawCommand(commandId),
-            members.create({ ledgerId: ledger.id, handle: Handle.make("dev"), displayName: "Dev", email: null }),
+            members.create({ spaceId: ledger.spaceId, handle: Handle.make("dev"), displayName: "Dev", email: null }),
           ),
         )
         const changes = yield* log.rowChanges(commandId)
@@ -67,10 +67,10 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         assert.strictEqual(changes[0]!.rowId, member.id)
         assert.strictEqual(changes[0]!.tableName, "members")
         assert.strictEqual(changes[0]!.op, "INSERT")
-        const inLedger = yield* log.rowChangesForLedger(ledger.id)
+        const inSpace = yield* log.rowChangesForSpace(ledger.spaceId)
         assert.deepStrictEqual(
-          inLedger.map((c) => c.tableName),
-          ["ledgers", "members"],
+          inSpace.map((c) => c.tableName),
+          ["spaces", "accounting.ledgers", "members"],
         )
       }))
 
@@ -79,8 +79,8 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         const ledger = yield* makeLedger()
         const sql = yield* SqlClient.SqlClient
         yield* sql`
-          INSERT INTO members (id, ledger_id, handle, display_name)
-          VALUES (${rawId()}, ${ledger.id}, 'meera', 'Meera')`
+          INSERT INTO members (id, space_id, handle, display_name)
+          VALUES (${rawId()}, ${ledger.spaceId}, 'meera', 'Meera')`
         yield* sql`DELETE FROM members WHERE handle = 'meera'`
         const changes = yield* changesOf("members")
         assert.deepStrictEqual(
@@ -94,43 +94,50 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         assert.strictEqual(changes[1]!.oldRow.handle, "meera")
       }))
 
-    it.effect("ledgers, members, invites and drafts are all audited", () =>
+    it.effect("spaces, ledgers, members, invites and drafts are all audited, under their space", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        const member = yield* makeMember(ledger.id, "asha")
+        const member = yield* makeMember(ledger.spaceId, "asha")
         const entry = yield* append(ledger.id, spend(100))
         yield* asCommand(
           Effect.gen(function* () {
             const invites = yield* Invites
-            yield* invites.create({ ledgerId: ledger.id, kind: "member", memberId: member.id })
+            yield* invites.create({ spaceId: ledger.spaceId, kind: "member", memberId: member.id })
             const sql = yield* SqlClient.SqlClient
             const draft = rawId()
             yield* sql`
-              INSERT INTO drafts (id, ledger_id, submitted_by, payload)
+              INSERT INTO accounting.drafts (id, ledger_id, submitted_by, payload)
               VALUES (${draft}, ${ledger.id}, '{"_tag":"system","job":"test"}', '{}')`
             yield* sql`
-              UPDATE drafts SET status = 'approved', decided_at = now(), entry_id = ${entry.id}, version = 2
+              UPDATE accounting.drafts SET status = 'approved', decided_at = now(), entry_id = ${entry.id}, version = 2
               WHERE id = ${draft}`
           }),
           { ledgerId: ledger.id },
         ).pipe(Effect.orDie)
         const sql = yield* SqlClient.SqlClient
         const rows = yield* sql<{ tableName: string; op: string }>`
-          SELECT table_name, op FROM row_changes WHERE ledger_id = ${ledger.id} ORDER BY id`
+          SELECT table_name, op FROM row_changes WHERE space_id = ${ledger.spaceId} ORDER BY id`
         assert.deepStrictEqual(
           rows.map((r) => `${r.tableName} ${r.op}`),
-          ["ledgers INSERT", "members INSERT", "invites INSERT", "drafts INSERT", "drafts UPDATE"],
+          [
+            "spaces INSERT",
+            "accounting.ledgers INSERT",
+            "members INSERT",
+            "invites INSERT",
+            "accounting.drafts INSERT",
+            "accounting.drafts UPDATE",
+          ],
         )
       }))
 
     it.effect("secrets and counters stay out of the row JSON", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        const member = yield* makeMember(ledger.id, "asha")
+        const member = yield* makeMember(ledger.spaceId, "asha")
         yield* asCommand(
           Effect.gen(function* () {
             const invites = yield* Invites
-            yield* invites.create({ ledgerId: ledger.id, kind: "member", memberId: member.id })
+            yield* invites.create({ spaceId: ledger.spaceId, kind: "member", memberId: member.id })
           }),
         ).pipe(Effect.orDie)
         const invites = yield* changesOf("invites")
@@ -140,7 +147,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         // Taking an entry number changes only ledgers.next_seq: no row change.
         yield* append(ledger.id, spend(100))
         yield* append(ledger.id, spend(200))
-        const ledgers = yield* changesOf("ledgers")
+        const ledgers = yield* changesOf("accounting.ledgers")
         assert.deepStrictEqual(
           ledgers.map((c) => c.op),
           ["INSERT"],

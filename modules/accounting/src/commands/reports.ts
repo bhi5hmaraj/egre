@@ -1,11 +1,12 @@
 import { Obj } from "@egre/authz"
 import { check } from "@egre/commands"
-import { Ledgers } from "@egre/db"
+import { Spaces } from "@egre/db"
 import { Conflict, type MemberId, NotFound } from "@egre/domain"
 import { Effect } from "effect"
 import { Settlement } from "../catalog.ts"
 import { BooksReader, defineAccountingCommand } from "../contract.ts"
 import { exportJournal, isMemberAccount, suggestSettlements } from "../ledger/index.ts"
+import { Ledgers } from "../Ledgers.ts"
 import type { Paise } from "../values.ts"
 import { type In, shapeOf } from "./shared.ts"
 
@@ -37,9 +38,12 @@ export const ledgerExport = defineAccountingCommand({
   permission: check("can_export_full", (input: In<"ledger.export">) => Obj.ledger(input.ledgerId)),
   run: Effect.fn("ledger.export")(function* (input: In<"ledger.export">) {
     const ledgers = yield* Ledgers
+    const spaces = yield* Spaces
     const books = yield* BooksReader
     const ledger = yield* ledgers.get(input.ledgerId)
+    // The books are named after their space (D74).
+    const space = yield* spaces.get(ledger.spaceId).pipe(Effect.orDie)
     const entries = yield* books.list(input.ledgerId)
-    return { journal: exportJournal(entries, { header: [ledger.name] }) }
+    return { journal: exportJournal(entries, { header: [space.name] }) }
   }),
 })

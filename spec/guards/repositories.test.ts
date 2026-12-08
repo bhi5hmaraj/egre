@@ -1,7 +1,7 @@
 // Round trips through the database services, against the real schema.
-import { Books, EntryKind, ReversalInput } from "@egre/accounting"
+import { Books, EntryKind, Ledger, Ledgers, ReversalInput } from "@egre/accounting"
 import { accountingTestDatabase } from "@egre/accounting/testing"
-import { CommandLog, Db, hashInviteToken, Invites, Ledgers, Members } from "@egre/db"
+import { CommandLog, Db, hashInviteToken, Invites, Members, Spaces } from "@egre/db"
 import { asCommand, PgTestServer } from "@egre/db/testing"
 import {
   AgentActor,
@@ -10,9 +10,9 @@ import {
   CommandLogRecord,
   Email,
   Handle,
-  Ledger,
   Member,
   Slug,
+  Space,
   UserActor,
   UserId,
 } from "@egre/domain"
@@ -24,6 +24,7 @@ import {
   append,
   makeLedger,
   makeMember,
+  makeSpace,
   newEntry,
   orgId,
   pgError,
@@ -35,7 +36,27 @@ import {
 
 layer(PgTestServer.layer)("database services", (it) => {
   it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
-    it.effect("Ledgers: create, get, find by slug, rename, close", () =>
+    it.effect("Spaces: create, get, find by slug, rename, close", () =>
+      Effect.gen(function* () {
+        const spaces = yield* Spaces
+        const created = yield* makeSpace("goa-2026")
+        assert.instanceOf(created, Space)
+        assert.strictEqual(created.status, "open")
+        assert.deepStrictEqual(yield* spaces.get(created.id), created)
+        assert.deepStrictEqual(yield* spaces.findBySlug(orgId, Slug.make("goa-2026")), created)
+        const renamed = yield* asCommand(spaces.rename(created.id, "Goa retreat"))
+        assert.strictEqual(renamed.name, "Goa retreat")
+        const closed = yield* asCommand(spaces.setStatus(created.id, "closed"))
+        assert.strictEqual(closed.status, "closed")
+        const duplicate = yield* asCommand(
+          spaces.create({ orgId, kind: "group", slug: Slug.make("goa-2026"), name: "Again" }),
+        ).pipe(Effect.flip)
+        assert.strictEqual(duplicate._tag, "Conflict")
+        const missing = yield* spaces.get(rawId() as never).pipe(Effect.flip)
+        assert.strictEqual(missing._tag, "NotFound")
+      }))
+
+    it.effect("Ledgers: one per space, get, find by space, close", () =>
       Effect.gen(function* () {
         const ledgers = yield* Ledgers
         const created = yield* makeLedger("goa-2026")
@@ -43,15 +64,11 @@ layer(PgTestServer.layer)("database services", (it) => {
         assert.strictEqual(created.status, "open")
         assert.strictEqual(created.currency, "INR")
         assert.deepStrictEqual(yield* ledgers.get(created.id), created)
-        assert.deepStrictEqual(yield* ledgers.findBySlug(orgId, Slug.make("goa-2026")), created)
-        const renamed = yield* asCommand(ledgers.rename(created.id, "Goa retreat"))
-        assert.strictEqual(renamed.name, "Goa retreat")
+        assert.deepStrictEqual(yield* ledgers.findBySpace(created.spaceId), created)
         const closed = yield* asCommand(ledgers.setStatus(created.id, "closed"))
         assert.strictEqual(closed.status, "closed")
-        const duplicate = yield* asCommand(
-          ledgers.create({ orgId, kind: "group", slug: Slug.make("goa-2026"), name: "Again" }),
-        ).pipe(Effect.flip)
-        assert.strictEqual(duplicate._tag, "Conflict")
+        const second = yield* asCommand(ledgers.create(created.spaceId)).pipe(Effect.flip)
+        assert.strictEqual(second._tag, "Conflict")
         const missing = yield* ledgers.get(rawId() as never).pipe(Effect.flip)
         assert.strictEqual(missing._tag, "NotFound")
       }))
@@ -60,16 +77,16 @@ layer(PgTestServer.layer)("database services", (it) => {
       Effect.gen(function* () {
         const members = yield* Members
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const dev = yield* makeMember(ledger.id, "dev")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const dev = yield* makeMember(ledger.spaceId, "dev")
         assert.instanceOf(asha, Member)
         assert.strictEqual(asha.userId, null)
         assert.deepStrictEqual(
-          (yield* members.list(ledger.id)).map((m) => m.handle),
+          (yield* members.list(ledger.spaceId)).map((m) => m.handle),
           ["asha", "dev"],
         )
         const taken = yield* asCommand(
-          members.create({ ledgerId: ledger.id, handle: Handle.make("asha"), displayName: "Asha 2", email: null }),
+          members.create({ spaceId: ledger.spaceId, handle: Handle.make("asha"), displayName: "Asha 2", email: null }),
         ).pipe(Effect.flip)
         assert.strictEqual(taken._tag, "Conflict")
         const updated = yield* asCommand(
@@ -80,8 +97,8 @@ layer(PgTestServer.layer)("database services", (it) => {
         const user = UserId.make("user-asha")
         const linked = yield* asCommand(members.linkUser(asha.id, user))
         assert.strictEqual(linked.userId, user)
-        assert.deepStrictEqual(yield* members.findByUser(ledger.id, user), linked)
-        // One member per user in a ledger (D50).
+        assert.deepStrictEqual(yield* members.findByUser(ledger.spaceId, user), linked)
+        // One member per user in a space (D50).
         const twice = yield* asCommand(members.linkUser(dev.id, user)).pipe(Effect.flip)
         assert.strictEqual(twice._tag, "Conflict")
         const other = yield* asCommand(members.linkUser(asha.id, UserId.make("someone-else"))).pipe(Effect.flip)
@@ -97,8 +114,8 @@ layer(PgTestServer.layer)("database services", (it) => {
             Effect.gen(function* () {
               yield* rawCommand(rawId())
               yield* sql`
-                INSERT INTO members (id, ledger_id, handle, display_name)
-                VALUES (${rawId()}, ${ledger.id}, 'others', 'Everyone else')`
+                INSERT INTO members (id, space_id, handle, display_name)
+                VALUES (${rawId()}, ${ledger.spaceId}, 'others', 'Everyone else')`
             }),
           )
           .pipe(Effect.flip)
@@ -113,9 +130,9 @@ layer(PgTestServer.layer)("database services", (it) => {
         const members = yield* Members
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const { invite, token } = yield* asCommand(
-          invites.create({ ledgerId: ledger.id, kind: "member", memberId: ravi.id }),
+          invites.create({ spaceId: ledger.spaceId, kind: "member", memberId: ravi.id }),
         ).pipe(Effect.orDie)
         assert.match(token, /^[A-Za-z0-9_-]{22}$/)
         const stored = yield* sql<{ tokenHash: Uint8Array }>`SELECT token_hash FROM invites WHERE id = ${invite.id}`
@@ -145,14 +162,14 @@ layer(PgTestServer.layer)("database services", (it) => {
         const invites = yield* Invites
         const ledger = yield* makeLedger()
         const admin = yield* asCommand(
-          invites.create({ ledgerId: ledger.id, kind: "admin", email: Email.make("meera@example.org") }),
+          invites.create({ spaceId: ledger.spaceId, kind: "admin", email: Email.make("meera@example.org") }),
         ).pipe(Effect.orDie)
         const revoked = yield* asCommand(invites.revoke(admin.invite.id))
         assert.isNotNull(revoked.revokedAt)
         const error = yield* invites.findByTokenHash(hashInviteToken(admin.token)).pipe(Effect.flip)
         assert.strictEqual(error.reason, "revoked")
 
-        const open = yield* asCommand(invites.create({ ledgerId: ledger.id, kind: "open" })).pipe(Effect.orDie)
+        const open = yield* asCommand(invites.create({ spaceId: ledger.spaceId, kind: "open" })).pipe(Effect.orDie)
         // An open link is used by many people and is never marked claimed.
         yield* asCommand(invites.claim(hashInviteToken(open.token), UserId.make("a")))
         const second = yield* asCommand(invites.claim(hashInviteToken(open.token), UserId.make("b")))
@@ -170,9 +187,9 @@ layer(PgTestServer.layer)("database services", (it) => {
       Effect.gen(function* () {
         const invites = yield* Invites
         const ledger = yield* makeLedger()
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const { token } = yield* asCommand(
-          invites.create({ ledgerId: ledger.id, kind: "member", memberId: ravi.id }),
+          invites.create({ spaceId: ledger.spaceId, kind: "member", memberId: ravi.id }),
         ).pipe(Effect.orDie)
         const results = yield* Effect.forEach(
           ["u1", "u2", "u3", "u4"],
@@ -191,6 +208,8 @@ layer(PgTestServer.layer)("database services", (it) => {
         const record = new CommandLogRecord({
           id,
           name: "member.add",
+          module: null,
+          spaceId: ledger.spaceId,
           ledgerId: ledger.id,
           actor: new AgentActor({ agentId: "claude", onBehalfOf: UserId.make("user-asha") }),
           roles: ["organizer", "treasurer"],
@@ -234,8 +253,8 @@ layer(PgTestServer.layer)("database services", (it) => {
       Effect.gen(function* () {
         const books = yield* Books
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const dev = yield* makeMember(ledger.id, "dev")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const dev = yield* makeMember(ledger.spaceId, "dev")
         // ₹900 crore in paise: beyond 32 bits. (Was 900_000_000_000_00, which
         // is ₹90,000 crore, over the 10^12-paise bound on a posting.)
         const big = 900_000_000_000

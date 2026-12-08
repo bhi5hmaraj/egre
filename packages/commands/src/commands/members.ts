@@ -1,7 +1,8 @@
 import { Grantee, Obj, spaceOfLedger, Tuples } from "@egre/authz"
 import { Members } from "@egre/db"
 import { Conflict, NotFound } from "@egre/domain"
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
+import { LedgerSpaces } from "../bridge.ts"
 import { check, defineCommand, Outbox } from "../contract.ts"
 import { type In, shapeOf } from "./shared.ts"
 
@@ -14,7 +15,9 @@ export const memberAdd = defineCommand({
   run: Effect.fn("member.add")(function* (input: In<"member.add">) {
     const members = yield* Members
     const outbox = yield* Outbox
-    const member = yield* members.create(input)
+    // S4 bridge: S5 takes the space from the input.
+    const spaceId = yield* (yield* LedgerSpaces).spaceOf(input.ledgerId)
+    const member = yield* members.create({ ...input, spaceId })
     yield* outbox.enqueue({
       writes: [
         ...Tuples.member(spaceOfLedger(input.ledgerId), member.id),
@@ -33,6 +36,8 @@ export const memberList = defineCommand({
   permission: check("can_view_member_detail", (input: In<"member.list">) => Obj.ledger(input.ledgerId)),
   run: Effect.fn("member.list")(function* (input: In<"member.list">) {
     const members = yield* Members
-    return yield* members.list(input.ledgerId)
+    // S4 bridge: S5 takes the space from the input. No ledger, no members.
+    const spaceId = yield* (yield* LedgerSpaces).spaceOf(input.ledgerId).pipe(Effect.option)
+    return Option.isNone(spaceId) ? [] : yield* members.list(spaceId.value)
   }),
 })

@@ -3,7 +3,16 @@
 // Postgres and a real OpenFGA.
 import { entryList, entryRecord } from "@egre/accounting"
 import { modules } from "@egre/api"
-import { defineCommand, Dispatcher, inviteClaim, inviteCreate, memberAdd, memberList, roleGrant } from "@egre/commands"
+import {
+  defineCommand,
+  Dispatcher,
+  inviteClaim,
+  inviteCreate,
+  LedgerSpaces,
+  memberAdd,
+  memberList,
+  roleGrant,
+} from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { CommandLog, Members } from "@egre/db"
 import { CommandId, Email, Handle, LedgerId } from "@egre/domain"
@@ -42,6 +51,22 @@ layer(commandsTestServers)("dispatch", (it) => {
         assert.deepStrictEqual(row.input, { ledgerId: ledger.id, handle: "ravi", displayName: "ravi", email: null })
         assert.strictEqual(row.result.id, member.id)
         assert.isNull(row.error)
+      }))
+
+    it.effect("a write logs the module that owns its command and the space it ran in (D74, D76)", () =>
+      Effect.gen(function* () {
+        const { ledger, member } = yield* createRetreat()
+        const ravi = yield* addMember(ledger.id, "ravi")
+        yield* record(ledger.id, frontedSpend(ravi, 500))
+        const rows = yield* commandLogRows()
+        const byName = (name: string) => rows.find((r) => r.name === name)!
+        for (const name of ["event.create", "member.add"]) {
+          assert.isNull(byName(name).module, name)
+          assert.strictEqual(byName(name).spaceId, member.spaceId, name)
+        }
+        assert.strictEqual(byName("entry.record").module, "accounting")
+        assert.strictEqual(byName("entry.record").spaceId, member.spaceId)
+        assert.strictEqual(byName("entry.record").ledgerId, ledger.id)
       }))
 
     it.effect("an agent's write records the agent and the person it acts for (D38)", () =>
@@ -96,7 +121,7 @@ layer(commandsTestServers)("dispatch", (it) => {
         assert.strictEqual(toAdmin._tag, "Forbidden")
         const toPost = yield* record(ledger.id, frontedSpend(member, 500), ravi).pipe(Effect.flip)
         assert.strictEqual(toPost._tag, "Forbidden")
-        assert.strictEqual(yield* count("entries"), 0)
+        assert.strictEqual(yield* count("accounting.entries"), 0)
         // Ravi is still not an admin: an admin could post.
         const stillRefused = yield* record(ledger.id, frontedSpend(member, 500), ravi).pipe(Effect.flip)
         assert.strictEqual(stillRefused._tag, "Forbidden")
@@ -115,7 +140,7 @@ layer(commandsTestServers)("dispatch", (it) => {
         const { ledger, member } = yield* createRetreat()
         const error = yield* record(ledger.id, frontedSpend(member, 500), agentFor("asha")).pipe(Effect.flip)
         assert.strictEqual(error._tag, "Forbidden")
-        assert.strictEqual(yield* count("entries"), 0)
+        assert.strictEqual(yield* count("accounting.entries"), 0)
         // The attempt is audited.
         const rows = yield* commandLogRows("entry.record")
         assert.deepStrictEqual(
@@ -174,13 +199,13 @@ layer(commandsTestServers)("dispatch", (it) => {
         const first = yield* dispatcher.run(entryRecord, input, asha, { idempotencyKey: "spend-1" })
         const again = yield* dispatcher.run(entryRecord, input, asha, { idempotencyKey: "spend-1" })
         assert.deepStrictEqual(again, first)
-        assert.strictEqual(yield* count("entries"), 1)
+        assert.strictEqual(yield* count("accounting.entries"), 1)
         assert.strictEqual((yield* commandLogRows("entry.record")).length, 1)
         // The same key for something else is a conflict.
         const other = { ledgerId: ledger.id, form: frontedSpend(member, 900) }
         const error = yield* dispatcher.run(entryRecord, other, asha, { idempotencyKey: "spend-1" }).pipe(Effect.flip)
         assert.strictEqual(error._tag, "IdempotencyConflict")
-        assert.strictEqual(yield* count("entries"), 1)
+        assert.strictEqual(yield* count("accounting.entries"), 1)
       }))
 
     it.effect("two runs with the same key at once converge on one result", () =>
@@ -191,7 +216,7 @@ layer(commandsTestServers)("dispatch", (it) => {
         const once = dispatcher.run(entryRecord, input, asha, { idempotencyKey: "spend-1" })
         const [a, b] = yield* Effect.all([once, once], { concurrency: 2 })
         assert.deepStrictEqual(a, b)
-        assert.strictEqual(yield* count("entries"), 1)
+        assert.strictEqual(yield* count("accounting.entries"), 1)
         assert.deepStrictEqual((yield* commandLogRows("entry.record")).map((r) => r.status), ["succeeded"])
       }))
 
@@ -281,7 +306,8 @@ layer(commandsTestServers)("dispatch", (it) => {
           run: (i: typeof Input.Type) =>
             Effect.gen(function* () {
               const members = yield* Members
-              yield* members.create({ ledgerId: i.ledgerId, handle: Handle.make("sneak"), displayName: "S", email: null })
+              const spaceId = yield* (yield* LedgerSpaces).spaceOf(i.ledgerId)
+              yield* members.create({ spaceId, handle: Handle.make("sneak"), displayName: "S", email: null })
             }).pipe(Effect.orDie),
         })
         const exit = yield* dispatcher.run(sneaky, { ledgerId: ledger.id }, asha).pipe(Effect.exit)

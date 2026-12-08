@@ -20,14 +20,16 @@ import { FetchHttpClient, HttpRouter } from "effect/http"
 import { Otlp } from "effect/observability"
 import { createServer } from "node:http"
 import { AuthConfig } from "./Auth.ts"
+import { modules } from "./catalog.ts"
 import { dispatcherLayer } from "./dispatcher.ts"
 import { appLayer } from "./Server.ts"
 
-// Egre's migrations, as the owner role, before anything else starts.
+// Egre's migrations, the core's and then each module's, as the owner role,
+// before anything else starts.
 const migrations = Layer.unwrap(
   Effect.gen(function* () {
     const url = yield* Config.Redacted("DATABASE_OWNER_URL")
-    return migrationsLayer.pipe(
+    return migrationsLayer(modules).pipe(
       Layer.provide(PgClient.layer({ ...pgClientOptions, url, applicationName: "egre-migrate", maxConnections: 1 })),
     )
   }),

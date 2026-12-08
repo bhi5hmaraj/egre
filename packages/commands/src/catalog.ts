@@ -9,7 +9,6 @@ import {
   Handle,
   InviteId,
   InviteKind,
-  Ledger,
   LedgerId,
   Member,
   MemberId,
@@ -18,6 +17,7 @@ import {
   UserId,
 } from "@egre/domain"
 import { Schema } from "effect"
+import { EventLedger } from "./bridge.ts"
 
 // The input field of a command on one ledger.
 export const OnLedger = { ledgerId: LedgerId }
@@ -26,12 +26,13 @@ export const OnLedger = { ledgerId: LedgerId }
 export const Limit = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
 
 export const CoreCatalog = {
-  // Creates an event ledger in a new org. The caller becomes its owner and a
-  // member with the given handle, linked to their account.
+  // Creates an event in a new org: its space and, through the S4 bridge, its
+  // ledger. The caller becomes its owner and a member with the given handle,
+  // linked to their account.
   "event.create": {
     effects: ["admin"],
     input: Schema.Struct({ slug: Slug, name: Schema.NonEmptyString, handle: Handle, displayName: Schema.NonEmptyString }),
-    success: Schema.Struct({ ledger: Ledger, member: Member }),
+    success: Schema.Struct({ ledger: EventLedger, member: Member }),
   },
   // Adds a person to the books before they have an account (D47).
   "member.add": {

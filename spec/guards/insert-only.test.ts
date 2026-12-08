@@ -8,7 +8,7 @@ import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, pgError, spend } from "./fixtures.ts"
 
-const insertOnly = ["entries", "postings", "command_log", "row_changes", "snapshots"] as const
+const insertOnly = ["accounting.entries", "accounting.postings", "command_log", "row_changes", "accounting.snapshots"] as const
 
 layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
   it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
@@ -21,7 +21,7 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
       yield* db
         .asOwner(
           (owner) => owner`
-            INSERT INTO snapshots (id, ledger_id, kind, viewer, last_seq, data)
+            INSERT INTO accounting.snapshots (id, ledger_id, kind, viewer, last_seq, data)
             VALUES ('00000000-0000-7000-8000-0000000000c1', ${ledger.id}, 'statement', 'full', 1, '{}')`,
         )
         .pipe(Effect.orDie)
@@ -36,7 +36,7 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
         Effect.gen(function* () {
           yield* seed
           const sql = yield* SqlClient.SqlClient
-          const column = table === "postings" ? "amount" : table === "row_changes" ? "op" : "id"
+          const column = table === "accounting.postings" ? "amount" : table === "row_changes" ? "op" : "id"
           const error = yield* sql`UPDATE ${sql(table)} SET ${sql(column)} = ${sql(column)}`.pipe(Effect.flip)
           const pg = pgError(error)
           assert.strictEqual(pg.reason, "AuthorizationError")
@@ -64,7 +64,7 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
         Effect.gen(function* () {
           yield* seed
           const db = yield* TestDatabase
-          const column = table === "postings" ? "amount" : table === "row_changes" ? "op" : "id"
+          const column = table === "accounting.postings" ? "amount" : table === "row_changes" ? "op" : "id"
           for (const statement of ["UPDATE", "DELETE"] as const) {
             const error = yield* db
               .asOwner((owner) =>
@@ -88,13 +88,15 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
         assert.strictEqual(pgError(error).code, "42501")
       }))
 
-    it.effect("egre_app cannot change a member's handle or a ledger's id", () =>
+    it.effect("egre_app cannot change a member's handle, a space's org or a ledger's space", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
         const handle = yield* sql`UPDATE members SET handle = 'x'`.pipe(Effect.flip)
         assert.strictEqual(pgError(handle).code, "42501")
-        const id = yield* sql`UPDATE ledgers SET org_id = ${ledger.id}`.pipe(Effect.flip)
+        const org = yield* sql`UPDATE spaces SET org_id = ${ledger.id}`.pipe(Effect.flip)
+        assert.strictEqual(pgError(org).code, "42501")
+        const id = yield* sql`UPDATE accounting.ledgers SET space_id = ${ledger.spaceId}`.pipe(Effect.flip)
         assert.strictEqual(pgError(id).code, "42501")
       }))
   })

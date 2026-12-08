@@ -1,5 +1,14 @@
 import { PgClient } from "@effect/sql-pg"
-import { Actor, type CommandId, CommandLogRecord, IdempotencyConflict, type LedgerId, NotFound, RowChange } from "@egre/domain"
+import {
+  Actor,
+  type CommandId,
+  CommandLogRecord,
+  IdempotencyConflict,
+  type LedgerId,
+  NotFound,
+  RowChange,
+  type SpaceId,
+} from "@egre/domain"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { firstRow, isUniqueViolation } from "./internal.ts"
 
@@ -16,15 +25,16 @@ export class CommandLog extends Context.Service<CommandLog, {
   // The successful command of this actor that used this idempotency key, if
   // any. A key is scoped to its actor (D32).
   readonly findByIdempotencyKey: (actor: Actor, key: string) => Effect.Effect<Option.Option<CommandLogRecord>>
-  // Newest first.
+  // Newest first. S4 bridge: S5 lists a space's or a scope's.
   readonly listForLedger: (
     ledgerId: LedgerId,
     options?: { readonly limit?: number },
   ) => Effect.Effect<ReadonlyArray<CommandLogRecord>>
   // The row changes a command made, in order.
   readonly rowChanges: (commandId: CommandId) => Effect.Effect<ReadonlyArray<RowChange>>
-  // The row changes in a ledger, in order.
-  readonly rowChangesForLedger: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<RowChange>>
+  // The row changes in a space, in order: of the space, its members and
+  // invites, and every module's rows that name it.
+  readonly rowChangesForSpace: (spaceId: SpaceId) => Effect.Effect<ReadonlyArray<RowChange>>
 }>()("egre/db/CommandLog") {
   static readonly layer = Layer.effect(
     CommandLog,
@@ -32,10 +42,10 @@ export class CommandLog extends Context.Service<CommandLog, {
       const sql = yield* PgClient.PgClient
 
       const columns = sql.literal(
-        "id, name, ledger_id, actor, roles, input, effects, status, result, error, self_approved, request_id, idempotency_key, trace_id, started_at, finished_at",
+        "id, name, module, space_id, ledger_id, actor, roles, input, effects, status, result, error, self_approved, request_id, idempotency_key, trace_id, started_at, finished_at",
       )
       const changeColumns = sql.literal(
-        "id, table_name, row_id, ledger_id, op, old_row, new_row, command_id, txid, db_user, at",
+        "id, table_name, row_id, space_id, op, old_row, new_row, command_id, txid, db_user, at",
       )
       const decodeRecords = Schema.decodeUnknownEffect(Schema.Array(CommandLogRecord))
       const decodeChanges = Schema.decodeUnknownEffect(Schema.Array(RowChange))
@@ -48,6 +58,8 @@ export class CommandLog extends Context.Service<CommandLog, {
             sql.insert({
               id: record.id,
               name: record.name,
+              module: record.module,
+              spaceId: record.spaceId,
               ledgerId: record.ledgerId,
               actor: sql.json(actor),
               roles: record.roles,
@@ -101,12 +113,12 @@ export class CommandLog extends Context.Service<CommandLog, {
         return yield* decodeChanges(rows)
       }, Effect.orDie)
 
-      const rowChangesForLedger = Effect.fn("CommandLog.rowChangesForLedger")(function* (ledgerId: LedgerId) {
-        const rows = yield* sql`SELECT ${changeColumns} FROM row_changes WHERE ledger_id = ${ledgerId} ORDER BY id`
+      const rowChangesForSpace = Effect.fn("CommandLog.rowChangesForSpace")(function* (spaceId: SpaceId) {
+        const rows = yield* sql`SELECT ${changeColumns} FROM row_changes WHERE space_id = ${spaceId} ORDER BY id`
         return yield* decodeChanges(rows)
       }, Effect.orDie)
 
-      return CommandLog.of({ record, get, findByIdempotencyKey, listForLedger, rowChanges, rowChangesForLedger })
+      return CommandLog.of({ record, get, findByIdempotencyKey, listForLedger, rowChanges, rowChangesForSpace })
     }),
   )
 }

@@ -1,7 +1,7 @@
 // dispatch: the one way a command runs (D36). The steps and their order are
 // in contract.ts, above DispatcherShape.
-import { Authz, scopeOfLedger, spaceOfLedger, type TupleKey } from "@egre/authz"
-import { CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
+import { Authz, scopeOfLedger, spaceOfLedger as spaceIdOfLedger, type TupleKey } from "@egre/authz"
+import { CommandLog, Db, Invites, Members, Spaces } from "@egre/db"
 import {
   Actor,
   CommandId,
@@ -14,11 +14,13 @@ import {
   InvalidInput,
   type LedgerId,
   NotFound,
+  type SpaceId,
   Unauthenticated,
   UserId,
 } from "@egre/domain"
 import { Cause, Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { SqlClient } from "effect/sql"
+import { LedgerSpaces } from "./bridge.ts"
 import { coreRegistry } from "./commands/index.ts"
 import {
   type AnyCommand,
@@ -41,9 +43,10 @@ import { AuthzOutbox } from "./outbox.ts"
 type BodyServices =
   | CurrentCommand
   | Ids
-  | Ledgers
+  | Spaces
   | Members
   | HistoryReader
+  | LedgerSpaces
   | Outbox
   | Invites
   | UserDirectory
@@ -154,15 +157,17 @@ const traceId = Effect.currentSpan.pipe(
 
 // `catalog` is the composed catalog, and `moduleServices` the services every
 // module's layer built. A body gets both; its type allows only what its tags
-// unlock.
+// unlock. `moduleOf` names the module of each module command, for the
+// command log; a core command is not in it.
 export const makeDispatcher = Effect.fnUntraced(function* (
   catalog: ReadonlyMap<string, AnyCommand>,
   moduleServices: Context.Context<never>,
+  moduleOf: ReadonlyMap<string, string> = new Map(),
 ) {
   const db = yield* Db
   const sql = yield* SqlClient.SqlClient
   const log = yield* CommandLog
-  const ledgers = yield* Ledgers
+  const spaces = yield* Spaces
   const members = yield* Members
   const invites = yield* Invites
   const ids = yield* Ids
@@ -177,7 +182,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
   const roleReader = RoleReader.of({
     owners: Effect.fn("RoleReader.owners")(function* (ledgerId: LedgerId) {
       // S3 bridge (docs/tech-debt.md TD1): the ledger's space has its id (spaceOfLedger).
-      const object = `space:${spaceOfLedger(ledgerId)}`
+      const object = `space:${spaceIdOfLedger(ledgerId)}`
       const direct = yield* authz.read({ relation: "owner", object })
       // owner: [user] or admin from org; an org's admin: [user] or owner.
       const orgs = (yield* authz.read({ relation: "org", object })).map((t) => t.user)
@@ -187,9 +192,17 @@ export const makeDispatcher = Effect.fnUntraced(function* (
     }),
   })
 
+  // S4 bridge: the space of the ledger a command touched, for the command
+  // log. S5 names the space with the command's scope instead.
+  const bridge = Context.getOption(moduleServices as Context.Context<LedgerSpaces>, LedgerSpaces)
+  const spaceOfLedger = (ledgerId: LedgerId | null): Effect.Effect<SpaceId | null> =>
+    ledgerId === null || Option.isNone(bridge)
+      ? Effect.succeed(null)
+      : bridge.value.spaceOf(ledgerId).pipe(Effect.orElseSucceed(() => null))
+
   const services = Context.make(Ids, ids).pipe(
     Context.merge(moduleServices),
-    Context.add(Ledgers, ledgers),
+    Context.add(Spaces, spaces),
     Context.add(Members, members),
     Context.add(Invites, invites),
     Context.add(UserDirectory, directory),
@@ -200,7 +213,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
         get: log.get,
         listForLedger: log.listForLedger,
         rowChanges: log.rowChanges,
-        rowChangesForLedger: log.rowChangesForLedger,
+        rowChangesForSpace: log.rowChangesForSpace,
       }),
     ),
   )
@@ -322,6 +335,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       const row = {
         id,
         name: command.name,
+        module: moduleOf.get(command.name) ?? null,
         ledgerId,
         actor,
         roles,
@@ -354,6 +368,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
             status: "succeeded",
             result: encoded === undefined ? null : redact(encoded, command.sensitive?.result),
             error: null,
+            spaceId: yield* spaceOfLedger(resultLedger),
             ledgerId: resultLedger,
             roles: rolesAfter,
             selfApproved,
@@ -403,6 +418,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
                   new CommandLogRecord({
                     ...row,
                     status: "failed",
+                    spaceId: yield* spaceOfLedger(ledgerId),
                     result: null,
                     error: errorJson(command, cause),
                     selfApproved: false,
@@ -452,7 +468,8 @@ export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("
           (all, module) => Layer.merge(all, module.layer),
           Layer.empty as EgreModule["layer"],
         )
-        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers))
+        const moduleOf = new Map(modules.flatMap((m) => m.commands.map((c) => [c.name, m.id] as const)))
+        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers), moduleOf)
       }),
     ).pipe(Layer.provideMerge(AuthzOutbox.layer))
 }

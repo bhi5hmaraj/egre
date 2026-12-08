@@ -4,15 +4,21 @@
 import type { EntryKind, EntrySeq, EntrySource, Posting } from "@egre/accounting"
 import type { Actor, CalendarDate, EntryId, InviteKind } from "@egre/domain"
 
+// An event's ledger, with the space it belongs to (D74). The slug and name
+// are the space's.
 export interface Ledger {
   readonly id: string
+  readonly spaceId: string
   readonly slug: string
   readonly name: string
 }
 
+// A member belongs to a space (D74). The model also keeps the ledger of that
+// space, as the commands still take one (the S4 bridge).
 export interface Member {
   readonly id: string
   readonly ledgerId: string
+  readonly spaceId: string
   readonly handle: string
   readonly displayName: string
   readonly email: string | null
@@ -73,7 +79,7 @@ export interface LogRow {
 
 // A row change a command leaves in a mutable table (D40).
 export interface RowChange {
-  readonly table: "ledgers" | "members" | "invites"
+  readonly table: "spaces" | "accounting.ledgers" | "members" | "invites"
   readonly op: "INSERT" | "UPDATE"
   readonly rowId: string
 }

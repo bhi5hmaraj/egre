@@ -7,11 +7,13 @@ import {
   type Invite,
   type InviteKind,
   InviteUnusable,
+  type LedgerId,
   NotFound,
   Unauthenticated,
   type UserId,
 } from "@egre/domain"
 import { Effect, Option } from "effect"
+import { LedgerSpaces } from "../bridge.ts"
 import { check, defineCommand, Outbox, signedIn, UserDirectory } from "../contract.ts"
 import { currentUser, type In, shapeOf } from "./shared.ts"
 
@@ -27,14 +29,15 @@ const refusal: Record<InviteKind, (input: In<"invite.create">) => string | undef
 // The same address, whatever the case of its letters.
 const sameEmail = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
 
-// What claiming each kind of invite gives the user (D47, D48).
-const claimTuples: Record<InviteKind, (invite: Invite, user: UserId) => ReadonlyArray<TupleKey>> = {
+// What claiming each kind of invite gives the user (D47, D48), on the
+// ledger of the invite's space.
+const claimTuples: Record<InviteKind, (invite: Invite, ledgerId: LedgerId, user: UserId) => ReadonlyArray<TupleKey>> = {
   // Everything that names the member now applies to the user.
-  member: (invite, user) => (invite.memberId === null ? [] : Tuples.claim(invite.memberId, user)),
-  admin: (invite, user) => Tuples.role(scopeOfLedger(invite.ledgerId), "admin", Grantee.user(user)),
+  member: (invite, _ledgerId, user) => (invite.memberId === null ? [] : Tuples.claim(invite.memberId, user)),
+  admin: (_invite, ledgerId, user) => Tuples.role(scopeOfLedger(ledgerId), "admin", Grantee.user(user)),
   // Open links are off (D49): invite.create makes none. A claim would make
   // the user a participant; it makes no member, which needs a handle.
-  open: (invite, user) => Tuples.role(scopeOfLedger(invite.ledgerId), "participant", Grantee.user(user)),
+  open: (_invite, ledgerId, user) => Tuples.role(scopeOfLedger(ledgerId), "participant", Grantee.user(user)),
 }
 
 export const inviteCreate = defineCommand({
@@ -49,7 +52,9 @@ export const inviteCreate = defineCommand({
     const invites = yield* Invites
     const refused = refusal[input.kind](input)
     if (refused !== undefined) return yield* new InvalidInput({ message: refused })
-    const { invite, token } = yield* invites.create(input)
+    // S4 bridge: S5 takes the space from the input.
+    const spaceId = yield* (yield* LedgerSpaces).spaceOf(input.ledgerId)
+    const { invite, token } = yield* invites.create({ ...input, spaceId })
     return { inviteId: invite.id, token }
   }),
 })
@@ -78,8 +83,10 @@ export const inviteClaim = defineCommand({
       }
     }
     const invite = yield* invites.claim(tokenHash, userId)
-    yield* outbox.enqueue({ writes: claimTuples[invite.kind](invite, userId) })
-    return { ledgerId: invite.ledgerId, memberId: invite.kind === "member" ? invite.memberId : null }
+    // S4 bridge: S5 returns the space. Every space has a ledger until then.
+    const ledgerId = yield* (yield* LedgerSpaces).ledgerOf(invite.spaceId).pipe(Effect.orDie)
+    yield* outbox.enqueue({ writes: claimTuples[invite.kind](invite, ledgerId, userId) })
+    return { ledgerId, memberId: invite.kind === "member" ? invite.memberId : null }
   }),
 })
 
@@ -92,8 +99,12 @@ export const inviteRevoke = defineCommand({
   run: Effect.fn("invite.revoke")(function* (input: In<"invite.revoke">) {
     const invites = yield* Invites
     const invite = yield* invites.get(input.inviteId)
-    // An admin of one event may not revoke another event's invites.
-    if (invite.ledgerId !== input.ledgerId) return yield* new NotFound({ resource: "invite", id: input.inviteId })
+    // An admin of one event may not revoke another event's invites. S4
+    // bridge: S5 takes the space from the input.
+    const spaceId = yield* (yield* LedgerSpaces).spaceOf(input.ledgerId).pipe(Effect.option)
+    if (Option.getOrNull(spaceId) !== invite.spaceId) {
+      return yield* new NotFound({ resource: "invite", id: input.inviteId })
+    }
     yield* invites.revoke(input.inviteId)
   }),
 })

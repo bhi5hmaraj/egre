@@ -20,6 +20,7 @@ const command = (name: string) =>
 const moduleOf = (id: string, names: ReadonlyArray<string>): EgreModule => ({
   id,
   commands: names.map(command),
+  migrations: new URL(`file:///modules/${id}/migrations/`),
   layer: Layer.empty,
 })
 

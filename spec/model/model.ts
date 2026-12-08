@@ -42,6 +42,7 @@ export interface Call<N extends CommandName = CommandName> {
 // ids and invite tokens, taken from the real result.
 export interface Fresh {
   readonly ledgerId?: string
+  readonly spaceId?: string
   readonly memberId?: string
   readonly entryId?: string
   readonly inviteId?: string
@@ -73,7 +74,7 @@ export const inviteLifetime = { member: 30 * day, admin: 7 * day, open: 30 * day
 
 export const memberView = (m: Member) => ({
   id: m.id,
-  ledgerId: m.ledgerId,
+  spaceId: m.spaceId,
   handle: m.handle,
   displayName: m.displayName,
   email: m.email,
@@ -189,10 +190,11 @@ const post = (s: State, ledgerId: string, user: string | null, fresh: Fresh, mad
 
 const bodies: { readonly [N in CommandName]: Body<N> } = {
   "event.create": (s, input, { user, fresh }) => {
-    const ledger = { id: fresh.ledgerId ?? "", slug: input.slug, name: input.name }
+    const ledger = { id: fresh.ledgerId ?? "", spaceId: fresh.spaceId ?? "", slug: input.slug, name: input.name }
     const member: Member = {
       id: fresh.memberId ?? "",
       ledgerId: ledger.id,
+      spaceId: ledger.spaceId,
       handle: input.handle,
       displayName: input.displayName,
       email: null,
@@ -203,11 +205,15 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
       { ledgerId: ledger.id, userId: user ?? "", role: "owner" },
     )
     return done(
-      { ledger: { ...ledger, kind: "event", currency: "INR", status: "open" }, member: memberView(member) },
+      {
+        ledger: { id: ledger.id, slug: ledger.slug, name: ledger.name, kind: "event", currency: "INR", status: "open" },
+        member: memberView(member),
+      },
       next,
       {
         changes: [
-          { table: "ledgers", op: "INSERT", rowId: ledger.id },
+          { table: "spaces", op: "INSERT", rowId: ledger.spaceId },
+          { table: "accounting.ledgers", op: "INSERT", rowId: ledger.id },
           { table: "members", op: "INSERT", rowId: member.id },
           { table: "members", op: "UPDATE", rowId: member.id },
         ],
@@ -218,7 +224,8 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
   "member.add": (s, input, { fresh }) => {
     if (membersIn(s, input.ledgerId).some((m) => m.handle === input.handle)) return fail("Conflict")
     if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
-    const member: Member = { ...input, id: fresh.memberId ?? "", userId: null }
+    const spaceId = s.ledgers.find((l) => l.id === input.ledgerId)?.spaceId ?? ""
+    const member: Member = { ...input, spaceId, id: fresh.memberId ?? "", userId: null }
     return done(memberView(member), { ...s, members: [...s.members, member] }, {
       changes: [{ table: "members", op: "INSERT", rowId: member.id }],
     })
