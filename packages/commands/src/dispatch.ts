@@ -178,7 +178,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       const orgs = (yield* authz.read({ relation: "org", object })).map((t) => t.user)
       const viaOrg = yield* Effect.forEach(orgs, (org) =>
         Effect.all([authz.read({ relation: "admin", object: org }), authz.read({ relation: "owner", object: org })]))
-      return [...new Set([...usersOf(direct), ...usersOf(viaOrg.flat(2))])]
+      return { direct: usersOf(direct), throughOrg: [...new Set(usersOf(viaOrg.flat(2)))] }
     }),
   })
 

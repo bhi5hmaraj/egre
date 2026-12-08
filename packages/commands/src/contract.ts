@@ -70,9 +70,12 @@ export class UserDirectory extends Context.Service<UserDirectory, {
 // Who holds a role, as OpenFGA has it now (D50). For the rules about roles
 // that a permission check cannot express, such as keeping an owner.
 export class RoleReader extends Context.Service<RoleReader, {
-  // The users who own the ledger: an owner tuple on it, or an admin (or
-  // owner) of its org, as authz/model.fga defines owner.
-  readonly owners: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<UserId>>
+  // The users who own the ledger, as authz/model.fga defines owner: by an
+  // owner tuple on it (direct), or as an admin or owner of its org.
+  readonly owners: (ledgerId: LedgerId) => Effect.Effect<{
+    readonly direct: ReadonlyArray<UserId>
+    readonly throughOrg: ReadonlyArray<UserId>
+  }>
 }>()("egre/commands/RoleReader") {}
 
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
