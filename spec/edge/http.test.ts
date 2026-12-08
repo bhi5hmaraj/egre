@@ -1,0 +1,344 @@
+// The HTTP edge through the typed client, against the real server, real
+// Better Auth on Postgres, and the fake Dispatcher (D19, D32, D36, D52, D54).
+import { assert, describe, layer } from "@effect/vitest"
+import {
+  Conflict,
+  EntryForm,
+  Forbidden,
+  Handle,
+  IdempotencyConflict,
+  InvalidEntry,
+  InvalidInput,
+  InviteUnusable,
+  LedgerId,
+  NotFound,
+  PeriodClosed,
+  Slug,
+  StaleVersion,
+  Unauthenticated,
+  Unbalanced,
+  UserActor,
+  UserId,
+} from "@egre/domain"
+import { Effect, Schema } from "effect"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import { FakeDispatcher } from "../../apps/api/test-support/FakeDispatcher.ts"
+import { EdgeTest } from "../../apps/api/test-support/harness.ts"
+
+const password = "correct horse battery"
+let users = 0
+
+// A new user, signed up and signed in: the cookie and the user's id.
+const newUser = Effect.gen(function* () {
+  users += 1
+  const email = `organizer${users}@example.com`
+  const cookie = yield* EdgeTest.signUp(email, password, `Organizer ${users}`)
+  return cookie
+})
+
+const lastCall = Effect.gen(function* () {
+  const calls = yield* (yield* FakeDispatcher).calls
+  return calls.at(-1)!
+})
+
+const rawGet = (path: string, cookie?: string) =>
+  Effect.gen(function* () {
+    const http = yield* HttpClient.HttpClient
+    return yield* http.execute(
+      HttpClientRequest.get(path).pipe(
+        cookie === undefined ? (r) => r : HttpClientRequest.setHeader("cookie", cookie),
+      ),
+    )
+  })
+
+const retreat = { slug: Slug.make("retreat-2026"), name: "Retreat 2026", handle: Handle.make("asha"), displayName: "Asha" }
+
+layer(EdgeTest.layer)("HTTP edge", (it) => {
+  describe("sign-in (D52)", () => {
+    it.effect("signs up and signs in with email and password, and the session reaches dispatch as UserActor", () =>
+      Effect.gen(function* () {
+        const http = yield* HttpClient.HttpClient
+        const signUp = yield* http.execute(
+          HttpClientRequest.post("/api/auth/sign-up/email").pipe(
+            HttpClientRequest.bodyJsonUnsafe({ email: "asha@example.com", password, name: "Asha" }),
+          ),
+        )
+        assert.strictEqual(signUp.status, 200)
+        const { user } = (yield* signUp.json) as { readonly user: { readonly id: string } }
+
+        const signIn = yield* EdgeTest.signIn("asha@example.com", password)
+        assert.strictEqual(signIn.status, 200)
+        const cookie = EdgeTest.sessionCookie(signIn)
+        assert.include(cookie, "better-auth.session_token=")
+
+        const client = yield* EdgeTest.client(cookie)
+        const created = yield* client.events.create({ headers: {}, payload: retreat })
+        assert.strictEqual(created.ledger.slug, "retreat-2026")
+
+        const call = yield* lastCall
+        assert.strictEqual(call.name, "event.create")
+        assert.deepStrictEqual(call.actor, new UserActor({ userId: UserId.make(user.id) }))
+      }))
+
+    it.effect("refuses a password shorter than 10 characters", () =>
+      Effect.gen(function* () {
+        const http = yield* HttpClient.HttpClient
+        const response = yield* http.execute(
+          HttpClientRequest.post("/api/auth/sign-up/email").pipe(
+            HttpClientRequest.bodyJsonUnsafe({ email: "short@example.com", password: "123456789", name: "Short" }),
+          ),
+        )
+        assert.strictEqual(response.status, 400)
+      }))
+
+    it.effect("refuses a wrong password", () =>
+      Effect.gen(function* () {
+        yield* EdgeTest.signUp("meera@example.com", password, "Meera")
+        const response = yield* EdgeTest.signIn("meera@example.com", "not the password")
+        assert.strictEqual(response.status, 401)
+        assert.strictEqual(EdgeTest.sessionCookie(response), "")
+      }))
+
+    it.effect("answers 401 Unauthenticated without a session, and dispatch is not called", () =>
+      Effect.gen(function* () {
+        const before = (yield* (yield* FakeDispatcher).calls).length
+        const ledgerId = LedgerId.make("00000000-0000-7000-8000-000000000001")
+
+        const response = yield* rawGet(`/v1/ledgers/${ledgerId}/balances`)
+        assert.strictEqual(response.status, 401)
+        const forged = yield* rawGet(`/v1/ledgers/${ledgerId}/balances`, "better-auth.session_token=forged.value")
+        assert.strictEqual(forged.status, 401)
+
+        const client = yield* EdgeTest.client()
+        const error = yield* client.ledgers.balances({ params: { ledgerId } }).pipe(Effect.flip)
+        assert.strictEqual(error._tag, "Unauthenticated")
+
+        assert.strictEqual((yield* (yield* FakeDispatcher).calls).length, before)
+      }))
+  })
+
+  describe("errors (D54)", () => {
+    // The statuses come from the requirement, one per error.
+    const cases = [
+      [new Forbidden({ action: "can_view_summary", object: "ledger:x" }), 403],
+      [new NotFound({ resource: "ledger", id: "x" }), 404],
+      [new InvalidInput({ message: "bad" }), 422],
+      [new InvalidEntry({ message: "bad" }), 422],
+      [new Unbalanced({ sum: 1 }), 422],
+      [new Conflict({ message: "taken" }), 409],
+      [new IdempotencyConflict({ key: "k" }), 409],
+      [new StaleVersion({ resource: "draft", id: "x" }), 409],
+      [new PeriodClosed({ ledgerId: "x" }), 409],
+      [new Unauthenticated(), 401],
+      [new InviteUnusable({ reason: "expired" }), 410],
+    ] as const
+
+    it.effect("maps each domain error to its status, and the typed client decodes it back", () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeDispatcher
+        const cookie = yield* newUser
+        const client = yield* EdgeTest.client(cookie)
+        const ledgerId = LedgerId.make("00000000-0000-7000-8000-000000000002")
+        for (const [error, status] of cases) {
+          yield* fake.failNext(error)
+          const response = yield* rawGet(`/v1/ledgers/${ledgerId}/balances`, cookie)
+          assert.strictEqual(response.status, status, error._tag)
+
+          yield* fake.failNext(error)
+          const decoded = yield* client.ledgers.balances({ params: { ledgerId } }).pipe(Effect.flip)
+          assert.deepStrictEqual(decoded, error)
+        }
+      }))
+
+    it.effect("turns any other failure into a 500 without detail", () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeDispatcher
+        const cookie = yield* newUser
+        yield* fake.failNext(new Error("database on fire"))
+        const response = yield* rawGet("/v1/ledgers/00000000-0000-7000-8000-000000000003/balances", cookie)
+        assert.strictEqual(response.status, 500)
+        assert.notInclude(yield* response.text, "database on fire")
+      }))
+
+    it.effect("refuses input that fails the command's schema before dispatch", () =>
+      Effect.gen(function* () {
+        const cookie = yield* newUser
+        const before = (yield* (yield* FakeDispatcher).calls).length
+        const response = yield* rawGet("/v1/ledgers/not-a-uuid/balances", cookie)
+        assert.strictEqual(response.status, 400)
+        assert.strictEqual((yield* (yield* FakeDispatcher).calls).length, before)
+      }))
+  })
+
+  describe("Idempotency-Key (D32)", () => {
+    it.effect("passes the header to dispatch, and nothing when it is absent", () =>
+      Effect.gen(function* () {
+        const cookie = yield* newUser
+        const client = yield* EdgeTest.client(cookie)
+        const { ledger } = yield* client.events.create({ headers: { "idempotency-key": "create-1" }, payload: retreat })
+        assert.deepStrictEqual((yield* lastCall).options, { idempotencyKey: "create-1" })
+
+        const http = yield* HttpClient.HttpClient
+        const response = yield* http.execute(
+          HttpClientRequest.post(`/v1/ledgers/${ledger.id}/members`).pipe(
+            HttpClientRequest.setHeader("cookie", cookie),
+            HttpClientRequest.setHeader("Idempotency-Key", "add-ravi-1"),
+            HttpClientRequest.bodyJsonUnsafe({ handle: "ravi", displayName: "Ravi", email: null }),
+          ),
+        )
+        assert.strictEqual(response.status, 200)
+        assert.strictEqual((yield* lastCall).name, "member.add")
+        assert.deepStrictEqual((yield* lastCall).options, { idempotencyKey: "add-ravi-1" })
+
+        yield* client.members.add({
+          params: { ledgerId: ledger.id },
+          headers: {},
+          payload: { handle: Handle.make("kiran"), displayName: "Kiran", email: null },
+        })
+        assert.strictEqual((yield* lastCall).options, undefined)
+      }))
+  })
+
+  describe("routes (D36)", () => {
+    it.effect("reconciles a retreat: each route runs exactly its one command", () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeDispatcher
+        const cookie = yield* newUser
+        const client = yield* EdgeTest.client(cookie)
+        const start = (yield* fake.calls).length
+
+        const { ledger, member: asha } = yield* client.events.create({ headers: {}, payload: retreat })
+        const ledgerId = ledger.id
+        const params = { ledgerId }
+        const ravi = yield* client.members.add({
+          params,
+          headers: {},
+          payload: { handle: Handle.make("ravi"), displayName: "Ravi", email: null },
+        })
+        const members = yield* client.members.list({ params })
+        assert.deepStrictEqual(members.map((m) => m.handle), ["asha", "ravi"])
+
+        const meera = UserId.make("meera")
+        yield* client.roles.grant({ params, headers: {}, payload: { userId: meera, role: "admin" } })
+        yield* client.roles.revoke({ params: { ledgerId, userId: meera, role: "admin" }, headers: {} })
+
+        const form = Schema.decodeUnknownSync(EntryForm)({
+          _tag: "spend",
+          date: "2026-11-02",
+          payee: "Hill Stay",
+          memo: "Rooms",
+          source: "manual",
+          sourceRef: null,
+          amount: 4_500_000,
+          category: "Accommodation",
+          subcategory: null,
+          paidBy: { _tag: "Fronted", member: { id: asha.id, handle: asha.handle } },
+        })
+        const entry = yield* client.entries.record({ params, headers: {}, payload: { form } })
+        assert.strictEqual(entry.seq, 1)
+        const reversal = yield* client.entries.reverse({
+          params: { ledgerId, entryId: entry.id },
+          headers: {},
+          payload: { reason: "Booked twice" },
+        })
+        assert.strictEqual(reversal.reversesId, entry.id)
+        const after1 = yield* client.entries.list({ params, query: { afterSeq: entry.seq } })
+        assert.deepStrictEqual(after1.map((e) => e.seq), [2])
+
+        yield* client.ledgers.balances({ params })
+        const { journal } = yield* client.ledgers.journal({ params })
+        assert.include(journal, "Retreat 2026")
+        yield* client.ledgers.history({ params, query: { limit: 10 } })
+
+        const invite = yield* client.invites.create({
+          params,
+          headers: {},
+          payload: { kind: "member", memberId: ravi.id, email: null },
+        })
+        const claimed = yield* client.invites.claim({ headers: {}, payload: { token: invite.token } })
+        assert.deepStrictEqual(claimed, { ledgerId, memberId: ravi.id })
+        yield* client.invites.revoke({ params: { ledgerId, inviteId: invite.inviteId }, headers: {} })
+
+        const names = (yield* fake.calls).slice(start).map((call) => call.name)
+        assert.deepStrictEqual(names, [
+          "event.create",
+          "member.add",
+          "member.list",
+          "role.grant",
+          "role.revoke",
+          "entry.record",
+          "entry.reverse",
+          "entry.list",
+          "balances.get",
+          "ledger.export",
+          "command.history",
+          "invite.create",
+          "invite.claim",
+          "invite.revoke",
+        ])
+        const inputs = (yield* fake.calls).slice(start).map((call) => call.input)
+        assert.deepStrictEqual(inputs[6], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[7], { ledgerId, afterSeq: 1 })
+      }))
+  })
+
+  describe("OpenAPI (D19)", () => {
+    // Every command has one route, shaped by resource.
+    const expected = [
+      "post /v1/events",
+      "post /v1/ledgers/{ledgerId}/members",
+      "get /v1/ledgers/{ledgerId}/members",
+      "post /v1/ledgers/{ledgerId}/roles",
+      "delete /v1/ledgers/{ledgerId}/roles/{userId}/{role}",
+      "post /v1/ledgers/{ledgerId}/entries",
+      "post /v1/ledgers/{ledgerId}/entries/{entryId}/reversal",
+      "get /v1/ledgers/{ledgerId}/entries",
+      "get /v1/ledgers/{ledgerId}/balances",
+      "get /v1/ledgers/{ledgerId}/journal",
+      "get /v1/ledgers/{ledgerId}/history",
+      "post /v1/ledgers/{ledgerId}/invites",
+      "post /v1/invites/claims",
+      "delete /v1/ledgers/{ledgerId}/invites/{inviteId}",
+    ]
+
+    it.effect("lists every route, its error statuses and the session cookie", () =>
+      Effect.gen(function* () {
+        const response = yield* rawGet("/openapi.json")
+        assert.strictEqual(response.status, 200)
+        const document = (yield* response.json) as {
+          readonly openapi: string
+          readonly paths: Record<string, Record<string, { readonly responses: Record<string, unknown> }>>
+          readonly components: { readonly securitySchemes: Record<string, unknown> }
+        }
+        assert.match(document.openapi, /^3\.1/)
+        const operations = Object.entries(document.paths).flatMap(([path, methods]) =>
+          Object.keys(methods).map((method) => `${method} ${path}`),
+        )
+        assert.sameMembers(operations, expected)
+        for (const [path, methods] of Object.entries(document.paths)) {
+          for (const operation of Object.values(methods)) {
+            assert.includeMembers(Object.keys(operation.responses), ["401", "403", "404", "409", "410", "422"], path)
+          }
+        }
+        assert.deepInclude(Object.values(document.components.securitySchemes), {
+          type: "apiKey",
+          name: "better-auth.session_token",
+          in: "cookie",
+        })
+      }))
+  })
+})
+
+layer(EdgeTest.layerWith({ signInsPerMinute: 3 }))("HTTP edge, sign-in limit", (it) => {
+  it.effect("rate-limits sign-in attempts (D52)", () =>
+    Effect.gen(function* () {
+      yield* EdgeTest.signUp("dev@example.com", password, "Dev")
+      const statuses: Array<number> = []
+      for (let attempt = 0; attempt < 5; attempt++) {
+        statuses.push((yield* EdgeTest.signIn("dev@example.com", "a wrong password")).status)
+      }
+      assert.deepStrictEqual(statuses, [401, 401, 401, 429, 429])
+      // The right password is refused too, until the window passes.
+      assert.strictEqual((yield* EdgeTest.signIn("dev@example.com", password)).status, 429)
+    }))
+})

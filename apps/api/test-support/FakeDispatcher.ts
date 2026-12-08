@@ -1,0 +1,290 @@
+// A Dispatcher for edge tests, until the real one exists (D70). It keeps
+// the promises of the contract that the edge relies on:
+//  - its catalog has every catalog command, with a doc, the catalog's
+//    effects and schemas, and a body that returns a valid success;
+//  - `dispatch` decodes raw input (InvalidInput) and finds the command
+//    (NotFound);
+//  - an agent may not run post or admin commands (Forbidden, D39);
+//  - bodies see the actor through CurrentCommand.
+// It also records every call and can be told to fail the next one, so tests
+// can check what reached dispatch and how each failure maps to a status.
+//
+// The state is in memory: events, members, entries and invite tokens, enough
+// for a client to create an event, add members and record entries.
+import {
+  type AnyCommand,
+  Catalog,
+  type CommandName,
+  CurrentCommand,
+  type DispatchOptions,
+  Dispatcher,
+  defineCommand,
+  signedIn,
+} from "@egre/commands"
+import {
+  type Actor,
+  CommandId,
+  Forbidden,
+  InvalidInput,
+  InviteUnusable,
+  NotFound,
+  Unauthenticated,
+} from "@egre/domain"
+import { Context, Effect, Layer, Schema } from "effect"
+
+type Input<N extends CommandName> = (typeof Catalog)[N]["input"]["Type"]
+type Success<N extends CommandName> = (typeof Catalog)[N]["success"]["Type"]
+
+export interface DispatchCall {
+  readonly name: string
+  readonly input: unknown
+  readonly actor: Actor
+  readonly options: DispatchOptions | undefined
+}
+
+export class FakeDispatcher extends Context.Service<FakeDispatcher, {
+  // Every call that reached run or dispatch, oldest first.
+  readonly calls: Effect.Effect<ReadonlyArray<DispatchCall>>
+  // The next call fails with this error, whatever the command.
+  readonly failNext: (error: unknown) => Effect.Effect<void>
+}>()("egre/api/test-support/FakeDispatcher") {
+  // The fake as both the Dispatcher and its control. Each build has its own
+  // state.
+  static readonly layer: Layer.Layer<Dispatcher | FakeDispatcher> = Layer.effectContext(
+    Effect.sync(() => {
+      const fake = makeFake()
+      return Context.make(Dispatcher, fake.dispatcher).pipe(Context.add(FakeDispatcher, fake.control))
+    }),
+  )
+}
+
+// The doc each fake command carries. The real docs come with the real
+// commands; MCP tool descriptions come from whichever Dispatcher runs.
+export const fakeDocs: Record<CommandName, string> = {
+  "event.create": "Create an event ledger. You become its owner and a member.",
+  "member.add": "Add a person to the books before they have an account.",
+  "member.list": "List the members of a ledger.",
+  "role.grant": "Give a signed-up user a role on a ledger.",
+  "role.revoke": "Take a role on a ledger away from a user.",
+  "entry.record": "Record money from a form.",
+  "entry.reverse": "Reverse an entry, with a reason.",
+  "entry.list": "List a ledger's entries, oldest first.",
+  "balances.get": "Get the balances of accounts and members, and the settlements that clear them.",
+  "ledger.export": "Export the whole ledger as a Ledger journal.",
+  "invite.create": "Create an invite link. The token is shown once.",
+  "invite.claim": "Claim an invite with its token.",
+  "invite.revoke": "Revoke an invite link.",
+  "command.history": "The audit trail of a ledger: who did what.",
+}
+
+const uuid = (n: number) => `00000000-0000-7000-8000-${n.toString(16).padStart(12, "0")}`
+
+const makeFake = () => {
+  let counter = 0
+  const nextId = () => uuid(++counter)
+  const calls: Array<DispatchCall> = []
+  let pending: { readonly error: unknown } | undefined
+
+  interface LedgerState {
+    readonly ledger: Success<"event.create">["ledger"]
+    readonly members: Array<Success<"member.add">>
+    readonly entries: Array<Success<"entry.record">>
+  }
+  const ledgers = new Map<string, LedgerState>()
+  const invites = new Map<string, { readonly ledgerId: string; readonly memberId: string | null }>()
+
+  const decode = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, value: unknown) =>
+    Schema.decodeUnknownSync(schema)(value) as S["Type"]
+
+  const ledgerOf = (ledgerId: string) =>
+    Effect.suspend(() => {
+      const state = ledgers.get(ledgerId)
+      return state === undefined ? Effect.fail(new NotFound({ resource: "ledger", id: ledgerId })) : Effect.succeed(state)
+    })
+
+  const userIdOf = (actor: Actor) =>
+    actor._tag === "user" ? actor.userId : actor._tag === "agent" ? actor.onBehalfOf : null
+
+  const fake = <N extends CommandName, E>(
+    name: N,
+    run: (input: Input<N>) => Effect.Effect<Success<N>, E, CurrentCommand>,
+  ): AnyCommand =>
+    defineCommand({
+      name,
+      doc: fakeDocs[name],
+      effects: Catalog[name].effects,
+      input: Catalog[name].input as Schema.Codec<Input<N>, unknown>,
+      success: Catalog[name].success as Schema.Codec<Success<N>, unknown>,
+      errors: [],
+      ledgerOf: (input) =>
+        typeof input === "object" && input !== null && "ledgerId" in input ? String(input.ledgerId) : null,
+      permission: signedIn,
+      run,
+    })
+
+  const newEntry = (ledgerId: string, state: LedgerState, fields: Record<string, unknown>) =>
+    decode(Catalog["entry.record"].success, {
+      id: nextId(),
+      ledgerId,
+      seq: state.entries.length + 1,
+      postings: [],
+      reversesId: null,
+      reason: null,
+      commandId: nextId(),
+      selfApproved: false,
+      ...fields,
+    })
+
+  const commands: ReadonlyArray<AnyCommand> = [
+    fake("event.create", (input) =>
+      Effect.gen(function* () {
+        const { actor } = yield* CurrentCommand
+        const ledgerId = nextId()
+        const ledger = decode(Catalog["event.create"].success.fields.ledger, {
+          id: ledgerId,
+          orgId: nextId(),
+          kind: "event",
+          slug: input.slug,
+          name: input.name,
+          currency: "INR",
+          status: "open",
+        })
+        const member = decode(Catalog["member.add"].success, {
+          id: nextId(),
+          ledgerId,
+          handle: input.handle,
+          displayName: input.displayName,
+          email: null,
+          userId: userIdOf(actor),
+        })
+        ledgers.set(ledgerId, { ledger, members: [member], entries: [] })
+        return { ledger, member }
+      })),
+    fake("member.add", (input) =>
+      Effect.gen(function* () {
+        const state = yield* ledgerOf(input.ledgerId)
+        const member = decode(Catalog["member.add"].success, {
+          id: nextId(),
+          ledgerId: input.ledgerId,
+          handle: input.handle,
+          displayName: input.displayName,
+          email: input.email,
+          userId: null,
+        })
+        state.members.push(member)
+        return member
+      })),
+    fake("member.list", (input) => Effect.map(ledgerOf(input.ledgerId), (state) => [...state.members])),
+    fake("role.grant", (input) => Effect.asVoid(ledgerOf(input.ledgerId))),
+    fake("role.revoke", (input) => Effect.asVoid(ledgerOf(input.ledgerId))),
+    fake("entry.record", (input) =>
+      Effect.gen(function* () {
+        const state = yield* ledgerOf(input.ledgerId)
+        const { form } = input
+        const entry = newEntry(input.ledgerId, state, {
+          date: form.date,
+          kind: form._tag,
+          payee: form.payee,
+          memo: form.memo,
+          source: form.source,
+          sourceRef: form.sourceRef,
+        })
+        state.entries.push(entry)
+        return entry
+      })),
+    fake("entry.reverse", (input) =>
+      Effect.gen(function* () {
+        const state = yield* ledgerOf(input.ledgerId)
+        const original = state.entries.find((entry) => entry.id === input.entryId)
+        if (original === undefined) return yield* new NotFound({ resource: "entry", id: input.entryId })
+        const entry = newEntry(input.ledgerId, state, {
+          date: original.date,
+          kind: "reversal",
+          payee: original.payee,
+          memo: original.memo,
+          source: "manual",
+          sourceRef: null,
+          reversesId: original.id,
+          reason: input.reason,
+        })
+        state.entries.push(entry)
+        return entry
+      })),
+    fake("entry.list", (input) =>
+      Effect.map(ledgerOf(input.ledgerId), (state) =>
+        state.entries
+          .filter((entry) => input.afterSeq === undefined || entry.seq > input.afterSeq)
+          .slice(0, input.limit ?? Number.MAX_SAFE_INTEGER),
+      )),
+    fake("balances.get", (input) =>
+      Effect.map(ledgerOf(input.ledgerId), () => ({ accounts: [], members: [], settlements: [] }))),
+    fake("ledger.export", (input) =>
+      Effect.map(ledgerOf(input.ledgerId), (state) => ({ journal: `; ${state.ledger.name}\n` }))),
+    fake("invite.create", (input) =>
+      Effect.gen(function* () {
+        yield* ledgerOf(input.ledgerId)
+        const token = `invite-${nextId()}`
+        invites.set(token, { ledgerId: input.ledgerId, memberId: input.memberId })
+        return decode(Catalog["invite.create"].success, { inviteId: nextId(), token })
+      })),
+    fake("invite.claim", (input) =>
+      Effect.gen(function* () {
+        const invite = invites.get(input.token)
+        if (invite === undefined) return yield* new InviteUnusable({ reason: "unknown" })
+        invites.delete(input.token)
+        return decode(Catalog["invite.claim"].success, invite)
+      })),
+    fake("invite.revoke", (input) => Effect.asVoid(ledgerOf(input.ledgerId))),
+    fake("command.history", (input) => Effect.map(ledgerOf(input.ledgerId), () => [])),
+  ]
+  const catalog: ReadonlyMap<string, AnyCommand> = new Map(commands.map((command) => [command.name, command]))
+
+  const execute = (command: AnyCommand, input: unknown, actor: Actor, options: DispatchOptions | undefined) =>
+    Effect.suspend((): Effect.Effect<unknown, unknown> => {
+      calls.push({ name: command.name, input, actor, options })
+      if (pending !== undefined) {
+        const { error } = pending
+        pending = undefined
+        return Effect.fail(error)
+      }
+      if (actor._tag === "agent" && command.effects.some((tag) => tag === "post" || tag === "admin")) {
+        return Effect.fail(new Forbidden({ action: command.name, object: "agent" }))
+      }
+      const userId = userIdOf(actor)
+      if (userId === null && actor._tag !== "system") return Effect.fail(new Unauthenticated())
+      return (command.run(input) as Effect.Effect<unknown, unknown, CurrentCommand>).pipe(
+        Effect.provideService(CurrentCommand, {
+          id: CommandId.make(nextId()),
+          name: command.name,
+          actor,
+          userId,
+          flagSelfApproved: Effect.void,
+        }),
+      )
+    })
+
+  const dispatcher = Dispatcher.of({
+    catalog,
+    run: (command, input, actor, options) =>
+      execute(command, input, actor, options) as Effect.Effect<never, never>,
+    dispatch: (name, input, actor, options) =>
+      Effect.gen(function* () {
+        const command = catalog.get(name)
+        if (command === undefined) return yield* new NotFound({ resource: "command", id: name })
+        const decoded = yield* Schema.decodeUnknownEffect(command.input)(input).pipe(
+          Effect.mapError((error) => new InvalidInput({ message: error.message })),
+        )
+        return yield* execute(command, decoded, actor, options)
+      }),
+  })
+
+  const control = FakeDispatcher.of({
+    calls: Effect.sync(() => [...calls]),
+    failNext: (error) =>
+      Effect.sync(() => {
+        pending = { error }
+      }),
+  })
+
+  return { dispatcher, control }
+}

@@ -7,12 +7,19 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "effect": "4.2.1",
+    "@better-auth/api-key": "1.7.30",
     "@effect/platform-node": "4.2.1",
     "@effect/sql-pg": "4.2.1",
+    "@egre/authz": "workspace:*",
+    "@egre/commands": "workspace:*",
+    "@egre/db": "workspace:*",
     "@egre/domain": "workspace:*",
     "@egre/ledger": "workspace:*",
-    "@egre/db": "workspace:*",
-    "@egre/authz": "workspace:*"
+    "better-auth": "1.7.30",
+    "effect": "4.2.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
   }
 }
