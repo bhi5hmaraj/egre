@@ -4,19 +4,9 @@
 // Egre, such as granting a role or posting an entry. The service writes them,
 // and the outbox (D31) can store them as they are, since `TupleKey` is a
 // schema.
-import type { EntryId, LedgerId, MemberId, OrgId, Role, UserId } from "@egre/domain"
+import type { BankImportId, EntryId, LedgerId, MemberId, OrgId, ReceiptId, Role, UserId } from "@egre/domain"
 import { DateTime, Schema } from "effect"
 import type { FgaType, LedgerRole, OrgRole, RelationOf } from "./model.ts"
-
-// Receipts and bank imports have no id in the domain yet. Promote these when
-// they do.
-const Uuid = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)),
-)
-export const ReceiptId = Uuid.pipe(Schema.brand("ReceiptId"))
-export type ReceiptId = typeof ReceiptId.Type
-export const BankImportId = Uuid.pipe(Schema.brand("BankImportId"))
-export type BankImportId = typeof BankImportId.Type
 
 // The id type of each object type.
 export interface IdOf {

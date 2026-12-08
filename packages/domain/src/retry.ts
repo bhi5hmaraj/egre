@@ -1,8 +1,10 @@
-// Named retry policies for calls to OpenFGA (D57).
-//
-// D57 asks for one module of policies for the whole backend. No shared module
-// exists yet, so the OpenFGA policies live here until one does.
+// Every named retry policy of the backend (D57). Retry only errors that can
+// succeed on a second try, and never a domain error.
 import { Schedule } from "effect"
+
+// SerializationError and DeadlockError: the whole transaction runs again,
+// never one statement. Exponential from 20 ms, jittered, at most 5 retries.
+export const transientDb = Schedule.exponential("20 millis").pipe(Schedule.jittered, Schedule.upTo({ times: 5 }))
 
 // Writes, as the outbox sends them (D31): exponential from 200 ms, jittered,
 // for up to about a minute. After that the write dies and the job runner tries
@@ -25,8 +27,8 @@ export const openFgaSetup = Schedule.max([
   Schedule.recurs(5),
 ])
 
-// Time limits: one attempt, and every attempt together.
-export const Timeouts = {
+// Time limits for OpenFGA calls: one attempt, and every attempt together.
+export const openFgaTimeouts = {
   read: { attempt: "2 seconds", total: "5 seconds" },
   write: { attempt: "5 seconds", total: "75 seconds" },
   setup: { attempt: "10 seconds", total: "60 seconds" },
