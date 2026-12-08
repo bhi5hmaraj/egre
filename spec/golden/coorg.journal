@@ -1,0 +1,232 @@
+; Coorg retreat 2026
+
+commodity INR
+    format INR 1,000.00
+
+account Assets:Bank:hdfc
+account Assets:Members:aditya
+account Assets:Members:ananya
+account Assets:Members:arjun
+account Assets:Members:asha
+account Assets:Members:divya
+account Assets:Members:karthik
+account Assets:Members:kavya
+account Assets:Members:kiran
+account Assets:Members:lakshmi
+account Assets:Members:manoj
+account Assets:Members:meera
+account Assets:Members:nisha
+account Assets:Members:pooja
+account Assets:Members:priya
+account Assets:Members:rahul
+account Assets:Members:ravi
+account Assets:Members:rohan
+account Assets:Members:siddharth
+account Assets:Members:sneha
+account Assets:Members:vikram
+account Income:Sponsorship
+account Income:Tickets
+account Expenses:Accommodation
+account Expenses:Activities
+account Expenses:Food
+account Expenses:Transport
+
+tag egre-entry
+tag egre-kind
+tag egre-links
+tag egre-covers
+
+2026-01-05 * Coorg retreat tickets
+    ; egre-entry: 1
+    ; egre-kind: charge
+    Assets:Members:asha         INR 12,000.00
+    Assets:Members:kiran        INR 12,000.00
+    Assets:Members:ravi         INR 12,000.00
+    Assets:Members:meera        INR 12,000.00
+    Assets:Members:priya        INR 12,000.00
+    Assets:Members:arjun        INR 12,000.00
+    Assets:Members:divya        INR 12,000.00
+    Assets:Members:rahul        INR 12,000.00
+    Assets:Members:sneha        INR 12,000.00
+    Assets:Members:vikram       INR 12,000.00
+    Assets:Members:ananya       INR 12,000.00
+    Assets:Members:karthik      INR 12,000.00
+    Assets:Members:lakshmi      INR 12,000.00
+    Assets:Members:rohan        INR 12,000.00
+    Assets:Members:pooja        INR 12,000.00
+    Assets:Members:siddharth    INR 12,000.00
+    Assets:Members:nisha        INR 12,000.00
+    Assets:Members:aditya       INR 12,000.00
+    Assets:Members:kavya         INR 8,000.00
+    Assets:Members:manoj         INR 8,000.00
+    Income:Tickets            INR -232,000.00
+
+2026-01-06 * Asha
+    ; egre-entry: 2
+    ; egre-kind: payment
+    Assets:Bank:hdfc      INR 12,000.00
+    Assets:Members:asha  INR -12,000.00
+
+2026-01-07 * Meera
+    ; egre-entry: 3
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:meera  INR -12,000.00
+
+2026-01-08 * Priya
+    ; egre-entry: 4
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:priya  INR -12,000.00
+
+2026-01-08 * Arjun
+    ; egre-entry: 5
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:arjun  INR -12,000.00
+
+2026-01-09 * Divya
+    ; egre-entry: 6
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:divya  INR -12,000.00
+
+2026-01-10 * Rahul
+    ; egre-entry: 7
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:rahul  INR -12,000.00
+
+2026-01-11 * Sneha
+    ; egre-entry: 8
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:sneha  INR -12,000.00
+
+2026-01-12 * Vikram
+    ; egre-entry: 9
+    ; egre-kind: payment
+    Assets:Bank:hdfc        INR 12,000.00
+    Assets:Members:vikram  INR -12,000.00
+
+2026-01-12 * Ananya
+    ; egre-entry: 10
+    ; egre-kind: payment
+    Assets:Bank:hdfc        INR 12,000.00
+    Assets:Members:ananya  INR -12,000.00
+
+2026-01-14 * Karthik
+    ; egre-entry: 11
+    ; egre-kind: payment
+    Assets:Bank:hdfc         INR 12,000.00
+    Assets:Members:karthik  INR -12,000.00
+
+2026-01-15 * Lakshmi
+    ; egre-entry: 12
+    ; egre-kind: payment
+    Assets:Bank:hdfc         INR 12,000.00
+    Assets:Members:lakshmi  INR -12,000.00
+
+2026-01-16 * Rohan
+    ; egre-entry: 13
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:rohan  INR -12,000.00
+
+2026-01-18 * Pooja
+    ; egre-entry: 14
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 12,000.00
+    Assets:Members:pooja  INR -12,000.00
+
+2026-01-18 * Kavya
+    ; egre-entry: 15
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 8,000.00
+    Assets:Members:kavya  INR -8,000.00
+
+2026-01-19 * Ravi
+    ; egre-entry: 16
+    ; egre-kind: payment
+    Assets:Bank:hdfc      INR 15,000.00
+    Assets:Members:ravi  INR -15,000.00
+
+2026-01-20 * Sahyadri Coffee Co. | Sponsorship
+    ; egre-entry: 17
+    ; egre-kind: donation
+    Assets:Bank:hdfc     INR 20,000.00
+    Income:Sponsorship  INR -20,000.00
+
+2026-01-22 * Manoj
+    ; egre-entry: 18
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 5,000.00
+    Assets:Members:manoj  INR -5,000.00
+
+2026-01-25 * Siddharth
+    ; egre-entry: 19
+    ; egre-kind: payment
+    Assets:Bank:hdfc           INR 6,000.00
+    Assets:Members:siddharth  INR -6,000.00
+
+2026-01-28 * Nisha
+    ; egre-entry: 20
+    ; egre-kind: payment
+    Assets:Bank:hdfc       INR 9,000.00
+    Assets:Members:nisha  INR -9,000.00
+
+2026-02-02 * Aditya
+    ; egre-entry: 21
+    ; egre-kind: payment
+    Assets:Bank:hdfc        INR 11,000.00
+    Assets:Members:aditya  INR -11,000.00
+
+2026-02-13 * Misty Hills Homestay | 3 nights
+    ; egre-entry: 22
+    ; egre-kind: spend
+    Expenses:Accommodation   INR 150,000.00
+    Assets:Bank:hdfc        INR -150,000.00
+
+2026-02-13 * Coorg Travels | Bus
+    ; egre-entry: 23
+    ; egre-kind: spend
+    Expenses:Transport    INR 22,000.00
+    Assets:Members:asha  INR -22,000.00
+
+2026-02-14 * Madikeri market | Groceries
+    ; egre-entry: 24
+    ; egre-kind: spend
+    Expenses:Food          INR 6,500.00
+    Assets:Members:kiran  INR -6,500.00
+
+2026-02-15 * Honey Valley Estate | Coffee tour
+    ; egre-entry: 25
+    ; egre-kind: spend
+    ; egre-links: 27
+    Expenses:Activities   INR 45,000.00
+    Assets:Bank:hdfc     INR -45,000.00
+
+2026-02-16 * Kodava Kitchen | Caterer
+    ; egre-entry: 26
+    ; egre-kind: spend
+    Expenses:Food      INR 48,000.00
+    Assets:Bank:hdfc  INR -48,000.00
+
+2026-02-15 * Honey Valley Estate | Coffee tour
+    ; egre-entry: 27
+    ; egre-kind: reversal
+    ; egre-links: 25
+    Expenses:Activities  INR -45,000.00
+    Assets:Bank:hdfc      INR 45,000.00
+
+2026-02-15 * Honey Valley Estate | Coffee tour
+    ; egre-entry: 28
+    ; egre-kind: spend
+    Expenses:Activities   INR 4,500.00
+    Assets:Bank:hdfc     INR -4,500.00
+
+2026-02-20 * Kiran | Groceries
+    ; egre-entry: 29
+    ; egre-kind: reimbursement
+    Assets:Members:kiran   INR 6,500.00
+    Assets:Bank:hdfc      INR -6,500.00
