@@ -40,7 +40,7 @@ export const PgLive: Layer.Layer<PgClient.PgClient | SqlClient.SqlClient, SqlErr
 )
 
 // Whether a failure (typed or a defect) is a transient database error.
-export const isTransientSqlError = (u: unknown): u is SqlError =>
+const isTransientSqlError = (u: unknown): u is SqlError =>
   u instanceof SqlError && (u.reason._tag === "SerializationError" || u.reason._tag === "DeadlockError")
 
 // Internal marker: an attempt failed for a reason that a retry may fix. It is
