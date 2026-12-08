@@ -1,13 +1,28 @@
 import {
   type AccountPath,
+  type ChargeForm,
+  type ContributionForm,
+  type DonationForm,
   type Entry,
+  type EntryForm,
   type EntryKind,
+  type HandoverForm,
+  type Holder,
   InvalidEntry,
   type MemberId,
+  type MemberRef,
   NewEntry,
+  type PaidBy,
   type Paise,
+  type PaymentForm,
   Posting,
+  type ReimbursementForm,
+  type ReversalInput,
+  type Share,
   Slug,
+  type SpendForm,
+  type SpendSplitForm,
+  type SplitForm,
   Unbalanced,
 } from "@egre/domain"
 import { Result, Schema } from "effect"
@@ -25,23 +40,6 @@ import {
   memberAccount,
   OTHERS_HANDLE,
 } from "./accounts.ts"
-import type {
-  ChargeForm,
-  ContributionForm,
-  DonationForm,
-  EntryForm,
-  HandoverForm,
-  Holder,
-  MemberRef,
-  PaidBy,
-  PaymentForm,
-  ReimbursementForm,
-  ReversalInput,
-  Share,
-  SpendForm,
-  SpendSplitForm,
-  SplitForm,
-} from "./forms.ts"
 import { splitByWeights } from "./split.ts"
 
 const isSlug = Schema.is(Slug)

@@ -2,17 +2,24 @@
 // (docs/testing.md, "Entries").
 
 import { describe, expect, it } from "@effect/vitest"
-import { AccountPath, InvalidEntry, NewEntry, type Paise, Posting, Unbalanced } from "@egre/domain"
+import {
+  AccountPath,
+  type EntryForm,
+  type Holder,
+  InvalidEntry,
+  type MemberRef,
+  NewEntry,
+  type PaidBy,
+  type Paise,
+  Posting,
+  Unbalanced,
+} from "@egre/domain"
 import {
   accountBalances,
   buildEntry,
   canonicalEntry,
   decodeCanonicalEntry,
-  type EntryForm,
-  type Holder,
-  type MemberRef,
   membersOf,
-  type PaidBy,
   reverse,
   splitByWeights,
   validateEntry,

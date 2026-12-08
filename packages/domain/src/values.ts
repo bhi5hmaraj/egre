@@ -8,6 +8,11 @@ export type Paise = typeof Paise.Type
 export const Weight = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.brand("Weight"))
 export type Weight = typeof Weight.Type
 
+// A weight in a split: a positive Weight, or 0 for someone who is listed but
+// takes no share. A member with weight 0 always gets 0 (docs/testing.md).
+export const ShareWeight = Schema.Union([Weight, Schema.Literal(0)])
+export type ShareWeight = typeof ShareWeight.Type
+
 // The number of an entry in its ledger: 1, 2, 3 and so on, with no gaps (D3).
 export const EntrySeq = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)), Schema.brand("EntrySeq"))
 export type EntrySeq = typeof EntrySeq.Type

@@ -2,17 +2,19 @@
 // schemas through effect/Arbitrary, then are bent towards realistic ledgers:
 // a small roster of members, a few banks and categories, valid dates.
 
-import { type CalendarDate, Category, type EntryId, type Paise, Slug } from "@egre/domain"
 import {
-  buildEntry,
+  type CalendarDate,
+  Category,
+  type EntryId,
   EntryForm,
-  type ExportEntry,
   type Holder,
   MemberRef,
   type PaidBy,
-  reverse,
+  type Paise,
   type ShareWeight,
-} from "@egre/ledger"
+  Slug,
+} from "@egre/domain"
+import { buildEntry, type ExportEntry, reverse } from "@egre/ledger"
 import { Arbitrary, Result, Schema } from "effect"
 
 /** Runs for each property: more at night (EGRE_NIGHTLY=1). */
