@@ -4,7 +4,8 @@
 //   DATABASE_URL          Postgres as egre_app, for the commands (D41)
 //   DATABASE_OWNER_URL    Postgres as the owner, for migrations and Better Auth
 //   FGA_API_URL, FGA_STORE_ID, FGA_MODEL_ID?, FGA_API_TOKEN?   OpenFGA (D7)
-//   BETTER_AUTH_SECRET    signs sessions; BETTER_AUTH_URL? the public URL
+//   BETTER_AUTH_SECRET    signs sessions, at least 32 characters
+//   BETTER_AUTH_URL?      the public URL
 //   OTEL_EXPORTER_OTLP_ENDPOINT?   traces, logs and metrics, when set (D58)
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
@@ -53,12 +54,14 @@ const server = NodeHttpServer.layerConfig(createServer, {
   gracefulShutdownTimeout: Config.succeed("10 seconds"),
 })
 
+// The last layer provided is built first. AuthConfig goes last, so a bad
+// secret stops main before it touches the database.
 export const mainLayer = HttpRouter.serve(appLayer).pipe(
   Layer.provide(dispatcherLayer.pipe(Layer.provide(infraLayer))),
-  Layer.provide(AuthConfig.layer),
   Layer.provide(server),
   Layer.provide(migrations),
   Layer.provide(telemetry),
+  Layer.provide(AuthConfig.layer),
 )
 
 Layer.launch(mainLayer).pipe(NodeRuntime.runMain)

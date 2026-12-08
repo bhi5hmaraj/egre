@@ -12,6 +12,20 @@ import { getMigrations } from "better-auth/db/migration"
 import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
 import pg from "pg"
 
+// Better Auth signs sessions with the secret. A short one can be guessed, so
+// main refuses to start without at least this many characters.
+export const minSecretLength = 32
+
+// The secret, checked at the config boundary. The message never shows the
+// value.
+const Secret = Schema.Redacted(
+  Schema.String.check(
+    Schema.isMinLength(minSecretLength, {
+      message: `BETTER_AUTH_SECRET must have at least ${minSecretLength} characters`,
+    }),
+  ),
+)
+
 export class AuthConfig extends Context.Service<AuthConfig, {
   readonly secret: Redacted.Redacted
   // Better Auth's database. Its migrations create a schema and tables, so
@@ -27,7 +41,7 @@ export class AuthConfig extends Context.Service<AuthConfig, {
     AuthConfig,
     Effect.gen(function* () {
       return AuthConfig.of({
-        secret: yield* Config.Redacted("BETTER_AUTH_SECRET"),
+        secret: yield* Config.schema(Secret, "BETTER_AUTH_SECRET"),
         databaseUrl: yield* Config.Redacted("DATABASE_OWNER_URL"),
         baseUrl: yield* Config.option(Config.String("BETTER_AUTH_URL")),
         signInsPerMinute: yield* Config.Int("SIGN_INS_PER_MINUTE").pipe(Config.withDefault(10)),
