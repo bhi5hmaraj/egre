@@ -2,7 +2,7 @@
 // allows (D59: parse at the boundary, then trust the type).
 
 import { describe, expect, it } from "@effect/vitest"
-import { CalendarDate } from "@egre/domain"
+import { CalendarDate, UserId } from "@egre/domain"
 import { Arbitrary, Schema } from "effect"
 import { runs } from "../ledger/generators.ts"
 
@@ -40,6 +40,34 @@ describe("CalendarDate", () => {
   it("accepts leap days and month ends", () => {
     for (const text of ["2024-02-29", "2000-02-29", "2027-01-31", "2027-04-30", "0001-01-01", "9999-12-31"]) {
       expect(isDate(text), text).toBe(true)
+    }
+  })
+})
+
+describe("UserId", () => {
+  const isUserId = Schema.is(UserId)
+  // OpenFGA writes a user as `user:<id>`: ":" and "#" would change what the
+  // tuple names, whitespace is not allowed, and `user:*` is every user.
+  const forbidden = /[:#*\s]/
+
+  it.prop(
+    "accepts a non-empty string exactly when it has no character OpenFGA forbids",
+    [Arbitrary.schema(Schema.String)],
+    ([text]) => {
+      expect(isUserId(text)).toBe(text.length > 0 && !forbidden.test(text))
+    },
+    options,
+  )
+
+  it("refuses ids that would break an OpenFGA tuple", () => {
+    for (const text of ["", "a:b", "user:x", "a#b", "member#user", "a b", "a\tb", "a\nb", "*"]) {
+      expect(isUserId(text), JSON.stringify(text)).toBe(false)
+    }
+  })
+
+  it("accepts ids a sign-in provider gives", () => {
+    for (const text of ["tara", "user-asha", "aB3xY9kLmN0pQ", "0192f3a4-5b6c-7d8e-9f01-23456789abcd", "a.b_c@d"]) {
+      expect(isUserId(text), text).toBe(true)
     }
   })
 })
