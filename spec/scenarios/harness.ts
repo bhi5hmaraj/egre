@@ -11,7 +11,8 @@
 //   layer(Scenario.layer, { excludeTestServices: true })("A story", (it) => {
 //     it.effect("...", () => Effect.gen(function* () {
 //       const asha = yield* Scenario.signUp("Asha")
-//       const { ledger } = yield* asha.api.events.create({ ... })
+//       const { space } = yield* asha.api.spaces.create({ payload: { ... } })
+//       const ledger = yield* asha.api.ledgers.open({ payload: { spaceId: space.id } })
 //     }))
 //   })
 import type { Paise } from "@egre/accounting"

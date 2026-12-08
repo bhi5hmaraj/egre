@@ -35,20 +35,12 @@ Real problems, known and accepted for now.
 | TD19 | **Model-based shrinking is slow:** each attempt starts a fresh database and OpenFGA store | Reuse one store per run with a fresh id prefix, or reset tables instead of databases |
 | TD20 | **meld is emulated** with git worktrees and background workers | Install the real plugin before a session starts |
 
-## 3. Docs that drift
-
-| # | What | Fix |
-|---|---|---|
-| TD21 | CLAUDE.md still mentions `packages/ledger` and names `Books` as core | S7 |
-| TD22 | `docs/spec.md`, `docs/accounting.md` and `docs/testing.md` describe ledgers as owning people | S7: rewrite around spaces (D74) |
-| TD23 | `docs/decisions.md` links to `authz/model.fga`, which no longer exists. Decisions are not edited in place | Add a note at the top of the file that the model now lives in `fga.mod` |
-
-## 4. Needs a person
+## 3. Needs a person
 
 | # | What |
 |---|---|
 | TD24 | **Accept the golden Coorg export** `spec/golden/coorg.journal` (D66): read it, and keep it if it looks right |
 | TD25 | **Look at the test changes** made during slice 1. None removes a check; each changes setup or an expectation, for a stated reason: `spec/guards/repositories.test.ts` (an agent now drafts instead of posting), `spec/regressions/outbox-poison-row.test.ts`, `huge-amounts-break-balances.test.ts`, `failed-command-unlogged.test.ts` (invalid input is not logged), and the history expectations that now include `event.create` and `invite.claim` |
-| TD30 | **Look at the test changes of the core and modules split (S5 to S7).** Setups now open a space and then its ledger, so histories and outbox drains have one more row (`spec/commands/outbox.test.ts` drains 4, not 3). `member.list` and `command.history` are checked against the space's new relations. The model-based test generates `space.create` with a kind and `ledger.open` on its own |
+| TD30 | **Look at the test changes of the core and modules split (S5 to S7).** Setups now open a space and then its ledger, so histories and outbox drains have one more row (`spec/commands/outbox.test.ts` drains 4, not 3). `member.list` and `command.history` are checked against the space's new relations. The model-based test generates `space.create` with a kind and `ledger.open` on its own. `spec/regressions/audit-attribution.test.ts` now inserts `space_id` (the ledger column is gone); the grants refuse the insert either way. At the edge, people routes declare only the core's errors, so a money error there is a 500 (`spec/edge/http.test.ts`) |
 | TD26 | **Decisions still marked Proposed:** D15 to D18 (who sees what), D30 (Better Auth, which D52 already relies on), D33 (PDFs with Typst) and D67 (formal methods) |
 | TD27 | **Deploy is not set up.** On Railway, set `TRUSTED_PROXY_HOPS=1` (otherwise everyone shares the proxy's sign-in limit), `BETTER_AUTH_SECRET` (at least 32 characters), `DATABASE_URL` (as `egre_app`) and `DATABASE_OWNER_URL` |

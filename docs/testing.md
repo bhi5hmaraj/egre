@@ -50,7 +50,7 @@ Inputs come from the schemas of D59, through `effect/Arbitrary` and `it.effect.p
 
 ### The model
 
-`spec/model` holds a pure, in-memory model of Egre: events, members (claimed or not), roles per event, invites, entries, drafts, self-approval flags and shared statements. It uses the ledger core and nothing else. It is the executable specification (D63).
+`spec/model` holds a pure, in-memory model of Egre: the core's spaces, members (claimed or not), roles per space, invites and history, and accounting's ledgers (one per space, opened by `ledger.open`), entries, drafts, self-approval flags and shared statements. Each rule names its module and the space it acts in, read from the input or, for a command that makes the space, from the result. It uses the ledger core and nothing else. It is the executable specification (D63).
 
 ### Model commands
 
@@ -58,21 +58,22 @@ Each Egre command has a model command: a generator for its input, a precondition
 
 | Command | Precondition (examples) | Expected errors the model can produce |
 |---|---|---|
-| `event.create` | None | None |
-| `member.add` | The event exists | `Forbidden` |
-| `member.merge` | Both members exist in the same event | `Forbidden`, `NotFound` |
+| `space.create` | None | None |
+| `ledger.open` | The actor owns the space | `Forbidden`, `NotFound`, `Conflict` (the space already has books) |
+| `member.add` | The space exists | `Forbidden` |
+| `member.merge` | Both members exist in the same space | `Forbidden`, `NotFound` |
 | `role.grant`, `role.revoke` | The actor is the owner | `Forbidden` |
 | `invite.create`, `invite.revoke` | The member exists | `Forbidden`, `NotFound` |
 | `invite.claim` | An invite was made earlier | The invite errors: expired, revoked, claimed |
-| `entry.record` | The actor is an admin | `Forbidden`, `Unbalanced`, `PeriodClosed` |
+| `entry.record` | The actor is an admin, and the space has a ledger | `Forbidden`, `Unbalanced`, `PeriodClosed` |
 | `entry.reverse` | The entry exists and is not reversed | `Forbidden`, `NotFound`, `PeriodClosed` |
 | `draft.create` | The actor is a person or an agent | `Forbidden` |
 | `draft.approve`, `draft.reject` | The draft is pending | `Forbidden`, `StaleVersion` |
 | `statement.share` | The actor is an admin | `Forbidden` |
-| `event.close` | The actor is the owner | `Forbidden` |
+| `space.close` | The actor is the owner | `Forbidden` |
 | Reads: balances, history, a participant's view | None | `Forbidden`, `NotFound` |
 
-The generator also chooses the actor of each command: a person in some role, an agent acting for a person, or a person with no role in the event. Many commands are meant to fail with `Forbidden`.
+The generator also chooses the actor of each command: a person in some role, an agent acting for a person, or a person with no role in the space. Many commands are meant to fail with `Forbidden`.
 
 ### Checks after every step
 
@@ -83,7 +84,7 @@ The generator also chooses the actor of each command: a person in some role, an 
 - Each changed row in a mutable table has a matching row change linked to its command (D40).
 - An entry that an admin posted or approved with their own posting carries the self-approval flag (D51).
 - An agent never posted or ran an `admin` command (D39).
-- **Permissions.** For a sample of actors, OpenFGA's answers for viewing and acting match the model's. That includes members who have not signed up yet (D47).
+- **Permissions.** For a sample of actors, OpenFGA's answers for viewing and acting match the model's, on each space and on each ledger. That includes members who have not signed up yet (D47).
 
 ### Shrinking, seeds and coverage
 
@@ -93,7 +94,7 @@ The generator also chooses the actor of each command: a person in some role, an 
 
 ## 3. Scenarios
 
-Scenarios are stories written as given / when / then. They use the typed `HttpApiClient` and Effect's MCP client against a running app. They are few, and a person should be able to read each one in a minute.
+Scenarios are stories written as given / when / then. They use the typed `HttpApiClient` and Effect's MCP client against a running app. A story starts by creating a space (`spaces.create`) and opening its books (`ledgers.open`); people, roles and invites go through the space's routes, and money through the ledger's. They are few, and a person should be able to read each one in a minute.
 
 | Scenario | It shows that |
 |---|---|
@@ -102,8 +103,8 @@ Scenarios are stories written as given / when / then. They use the typed `HttpAp
 | **A participant joins later** | Ravi's payments are recorded before he signs up. He claims his invite with a password. He then sees the summary, the expenses and his own history, and nobody else's contributions |
 | **An edit after sharing** | A statement is shared. An admin reverses and replaces an entry with a reason. Participants see "changed since you saw it", and the history shows who changed what and why |
 | **An agent does the data entry** | An agent signs in with a personal token, creates drafts through MCP, and cannot post them. An admin approves them, and the command log shows the agent acting for its person |
-| **Roles in two events** | Asha is an admin in one event and a participant in another. Each event allows her exactly what her role there allows |
-| **An invite cannot be reused** | An invite is claimed once. A second claim, a revoked invite and an expired invite each fail with their own error |
+| **Roles in two events** | Asha is an admin in one event's space and a participant in another's. Each space and its ledger allow her exactly what her role there allows |
+| **An invite cannot be reused** | An invite to a space with no books is claimed once. A second claim, a revoked invite and an expired invite each fail with their own error |
 | **Closing the event** | After closing, new entries are refused with `PeriodClosed`, and the final statement is frozen |
 
 **Golden files.** `spec/golden` holds the expected full export and the expected participant statements for the Coorg scenario. A golden file changes only when a person accepts the new output (D66).

@@ -129,15 +129,18 @@
 
 ## S7. Model, scenarios and docs
 
-- [ ] Depends on: S5 and S6.
-- [ ] Files:
-  - `spec/model/*`, the model-based test, `spec/scenarios/*`;
-  - `docs/accounting.md`, `docs/authz.md`, `docs/testing.md`, `CLAUDE.md`, `README.md`.
-- [ ] Change: the reference model is the core model plus accounting's model commands. The scenarios use space routes for people.
-- [ ] Result: the Coorg golden export is unchanged, because the books did not change.
-- [ ] Verify:
-  - `pnpm test` passes, and so does one `EGRE_NIGHTLY=1` run.
-  - `git diff spec/golden` is empty.
+- [x] Depends on: S5 and S6.
+- [x] Files:
+  - `spec/model/*`, the model-based test, `spec/scenarios/*`, `spec/structure/dependencies.test.ts`;
+  - `docs/spec.md`, `docs/accounting.md`, `docs/authz.md`, `docs/testing.md`, `docs/decisions.md` (a note at the top), `CLAUDE.md`, `README.md`.
+- [x] Change:
+  - The reference model is the core's spaces, members, roles and invites plus accounting's ledgers; each rule names its module and the space it acts in. The scenarios use space routes for people and ledger routes for money. (Done with S5, as the commands changed.)
+  - The docs describe spaces owning people and ledgers owning money, the module contract and where each part lives. `docs/decisions.md` says at the top where moved files now live, since decisions are not edited.
+  - The dependency test also checks that no core source names a ledger outside comments, except the domain's `LedgerId`.
+- [x] Result: the Coorg golden export is unchanged, because the books did not change.
+- [x] Verify:
+  - `pnpm test` passes, and so does one `EGRE_NIGHTLY=1` run of the model-based test.
+  - `git diff slice-1 -- spec/golden` is empty.
 
 ## Done means
 

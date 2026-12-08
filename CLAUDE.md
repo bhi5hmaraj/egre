@@ -40,11 +40,11 @@ Agents working on Egre follow [pstack](docs/agents/pstack/README.md). The files 
 
 ## How the backend fits together
 
-- **Egre is a core plus modules** (D75, D76). The core owns spaces, people, roles, invites, commands, permissions and the audit trail. Accounting is the first module. A module goes through the module contract, never imports another module, and keeps its tables in its own Postgres schema. The move is planned in [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md).
+- **Egre is a core plus modules** (D75, D76). The core (`packages/`) owns spaces, people, roles, invites, commands, permissions and the audit trail, and knows nothing about money. Accounting (`modules/accounting`) is the first module: ledgers, entries, `Books` and the money commands. A module exports one `EgreModule` (its commands, migrations, `.fga` file, roles, services and HTTP `api`), never imports another module, and keeps its tables in its own Postgres schema. `spec/structure/dependencies.test.ts` checks the lanes. The split is recorded in [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md).
 - A **command** has a name, a doc string, an input schema, effect tags (`read`, `draft`, `post`, `admin`, `external`, `spend`) and a body (D36, D37).
-- **`dispatch`** validates the input, checks permission, opens the transaction, runs the command, writes the command log and commits (D36). HTTP routes and MCP tools both call it (D44).
-- A command gets only the **services** its tags allow. Only `post` commands get `Books` (D55).
-- The **ledger core** (`packages/ledger`) is pure functions with no `Effect` (D59, D61): balance check, splitting, balances, projections and the Ledger export.
+- **`dispatch`** validates the input, checks permission, opens the transaction, runs the command, writes the command log and commits (D36). Each command says which space it acts in (`scopeOf`), and the log records it. HTTP routes and MCP tools both call it (D44). People routes are under `/v1/spaces/{spaceId}/...`; a module serves its own, such as accounting's `/v1/ledgers/{ledgerId}/...`.
+- A command gets only the **services** its tags allow, and a module's commands also get the module's own services by tag. In accounting, only `post` commands get `Books` (D55).
+- The **ledger core** (`modules/accounting/src/ledger`) is pure functions with no `Effect` (D59, D61): balance check, splitting, balances, projections and the Ledger export.
 - **Roles depend on context** (D50). Never store a global role on a user.
 
 <!-- effect-solutions:start -->
@@ -115,7 +115,7 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 - The primary layer is `static readonly layer`. A test layer is `static readonly layerTest`.
 - Build the application layer once, in `main`, and provide it once. Do not scatter `Effect.provide` through the code.
 - Layers are memoized by reference. Store a parameterized layer, such as the Postgres pool, in a module-level constant. If you call the constructor twice, you get two pools.
-- Sketch leaf services first (`Authz`, `Books`, `CommandLog`, `Outbox`, `Ids`). Then write `dispatch` and the commands against them, and they type-check before any real layer exists.
+- Sketch leaf services first: the core's (`Authz`, `CommandLog`, `Outbox`, `Ids`) and a module's own (accounting's `Books`). Then write `dispatch` and the commands against them, and they type-check before any real layer exists.
 - **Capabilities.** A command's effect tags limit the services it may require. A `read` command that does `yield* Books` must not compile (D37, D55).
 
 ### Errors (D54)
@@ -127,13 +127,13 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 - If no caller can act on a failure, such as an unexpected database error, turn it into a defect with `Effect.orDie`.
 - To carry an unknown library error inside a typed error, add a field `cause: Schema.Defect()`.
 - Catch defects only at the edge: log them, send them to Sentry, and return a 500.
-- Every error tag maps to one HTTP status and one problem `type` (RFC 9457). A test checks the mapping is complete. Use `Match.value(...).pipe(Match.tag(...), Match.exhaustive)` so that a new error without a mapping does not compile.
+- Every error tag maps to one HTTP status and one problem `type` (RFC 9457). The core's statuses are `coreErrors` in `@egre/commands/edge`, and each module lists its own errors' statuses in its `api`; a test checks the mapping. Where a status is chosen by matching on a tag, use `Match.value(...).pipe(Match.tag(...), Match.exhaustive)` so that a new error without a mapping does not compile.
 
 ### Data modeling (D59)
 
 - **Brand nearly every primitive**, not only ids:
   - `Paise`, an integer;
-  - `LedgerId`, `MemberId`, `EntryId`, `CommandId`, `UserId`;
+  - `SpaceId`, `LedgerId`, `MemberId`, `EntryId`, `CommandId`, `UserId`;
   - `EntrySeq`, `AccountPath`, `Email`, `Slug`.
 
   A raw `number` must never be passed where `Paise` is expected.

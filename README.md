@@ -33,11 +33,11 @@ Later modules use the same base, for example schedules and sessions, tasks and s
 
 ## Status
 
-Slice 1 is built: the accounting module, its commands, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). The split into core and modules is in progress ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)).
+Slice 1 is built: the core, the accounting module, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). Egre is split into a core and modules ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)): people are under `/v1/spaces/{spaceId}/...` and money under `/v1/ledgers/{ledgerId}/...`.
 
 ## Stack
 
-One backend serves every client (D19): a TypeScript modular monolith written with Effect 4 (D53 to D60), on Node 24, with PostgreSQL through Effect SQL, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The core lives in `packages/`, and each module lives in `modules/` (accounting is in `modules/accounting`). Every write is a command run through one `dispatch` function, which checks permissions, records the actor and writes the audit trail (D36 to D41). People, jobs and agents (through MCP, D44) all use the same commands. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
+One backend serves every client (D19): a TypeScript modular monolith written with Effect 4 (D53 to D60), on Node 24, with PostgreSQL through Effect SQL, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The core lives in `packages/` (`domain`, `db`, `authz`, `commands`), each module lives in `modules/` (accounting, with the ledger core, is in `modules/accounting`), and the server is `apps/api`. Every write is a command run through one `dispatch` function, which checks permissions, records the actor and writes the audit trail (D36 to D41). People, jobs and agents (through MCP, D44) all use the same commands. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
 
 ## Documents
 

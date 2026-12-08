@@ -8,6 +8,8 @@ Each decision has a number that other documents refer to, and a status:
 
 A decision never changes in place. A new decision replaces it, and the old one stays as a record.
 
+> **Paths that moved.** Decisions are records and are not edited, so some links below point at files that have since moved. The permission model that D7 and D47 link to as `authz/model.fga` now lives in [../fga.mod](../fga.mod), which lists the core's file ([../packages/authz/core.fga](../packages/authz/core.fga)) and each module's, such as [../modules/accounting/accounting.fga](../modules/accounting/accounting.fga); its tests are [../fga.tests.yaml](../fga.tests.yaml). The ledger core named as `packages/ledger` is now `modules/accounting/src/ledger` (D75, D76).
+
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
 **Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D76), How agents build Egre (D68 to D71), Open questions.

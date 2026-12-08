@@ -1,10 +1,10 @@
 # Accounting model
 
-Egre keeps double-entry books. This document says what a ledger holds, which entries the app writes, and how it exports them.
+Egre keeps double-entry books in its accounting module (D75, D76), in `modules/accounting`. This document says what a ledger holds, which entries the app writes, and how it exports them.
 
 ## The entity
 
-Each group and each event is its own entity with its own books, called a **ledger** (D2). An org may also have a ledger, for money it keeps between events. A person is never an entity: a person appears in a ledger through accounts.
+Each group and each event is a **space** of the core (D74). The space owns its people, their roles, its invites and its history. When the space's owner turns accounting on (`ledger.open`, `POST /v1/ledgers`), the space gets its own books, called a **ledger** (D2): one ledger per space for now. An org may later have a ledger too, for money it keeps between events. A person is never an entity: a person is a member of the space, and appears in its ledger through accounts that name that member.
 
 ## Chart of accounts
 
@@ -119,26 +119,27 @@ The examples in [examples/](examples/) are the same retreat exported twice: [the
 
 ## Tables
 
-A sketch, not a final schema:
+A sketch, not the full schema. The core's tables are in `public` (`packages/db/migrations`); accounting's are in the `accounting` schema (`modules/accounting/migrations`), and point at the core's spaces and members, never the other way:
 
 ```
-ledgers      (id, org_id, kind: group|event, slug, name, currency, status, settings)
-members      (id, ledger_id, display_name, email null, phone null, user_id null)   -- D47
-invites      (id, ledger_id, kind: member|admin|open, member_id null, email null,
+-- the core
+spaces       (id, org_id, kind: group|event, slug, name, status, settings)    -- D74
+members      (id, space_id, handle, display_name, email null, phone null, user_id null)   -- D47
+invites      (id, space_id, kind: member|admin|open, member_id null, email null,
               token_hash, expires_at, revoked_at null, claimed_by null)         -- D48
-accounts     (id, ledger_id, path, type, member_id null)
+command_log  (id, name, module null, space_id null, input jsonb, actor, on_behalf_of null,
+              request_id, idempotency_key, result jsonb, effects, at)           -- D36, D40, D76
+row_changes  (id, table_name, row_id, space_id null, op, old jsonb, new jsonb,
+              command_id null, txid, db_user, at)                              -- D40
+
+-- accounting
+ledgers      (id, space_id unique, currency, status, next_seq)
 entries      (id, ledger_id, seq, date, kind, payee, memo, command_id, created_at,
               reverses_id null, reason null,
               source: manual|spreadsheet|bank_import|close|agent_draft, source_ref null)  -- D40, D42
-postings     (id, entry_id, account_id, amount_minor bigint, currency, dims jsonb)
-drafts       (id, ledger_id, submitted_by, payload jsonb, status, decided_by, decided_at)
-balances     (ledger_id, account_id, currency, amount_minor)   -- materialized
-snapshots    (id, ledger_id, viewer, last_seq, data jsonb, shared_at)          -- D43
-
-command_log  (id, ledger_id null, name, input jsonb, actor, on_behalf_of null,
-              request_id, idempotency_key, result jsonb, effects, at)           -- D36, D40
-row_changes  (id, table_name, row_id, op, old jsonb, new jsonb,
-              command_id null, txid, db_user, at)                              -- D40
+postings     (entry_id, ledger_id, position, account, amount bigint, member_id null, space_id)
+drafts       (id, ledger_id, space_id, submitted_by, payload jsonb, status, decided_by, decided_at)
+snapshots    (id, ledger_id, space_id, kind, viewer, last_seq, data jsonb, shared_at)  -- D43
 ```
 
 The app's database role may only insert into `entries`, `postings`, `command_log` and `row_changes` (D41). A generic trigger fills `row_changes` for every table that can change.

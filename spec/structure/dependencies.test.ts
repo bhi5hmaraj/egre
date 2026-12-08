@@ -1,6 +1,8 @@
 // D76: dependencies point one way. The core (packages/*) never depends on a
 // module, and a module (modules/*) never depends on another module. Apps
-// compose the core with modules, so they may depend on both.
+// compose the core with modules, so they may depend on both. And the core
+// knows nothing about money (D75): outside comments, no core source names a
+// ledger, except the id that the domain brands for every package.
 import { assert, describe, it } from "@effect/vitest"
 import * as Fs from "node:fs"
 import * as Path from "node:path"
@@ -49,5 +51,45 @@ describe("package dependencies", () => {
 
   it("has no module that depends on another module", () => {
     assert.deepStrictEqual(modules.flatMap(onModules), [])
+  })
+})
+
+// Every source file under the folder: TypeScript, SQL and OpenFGA.
+const sourcesIn = (folder: string): ReadonlyArray<string> =>
+  (Fs.readdirSync(Path.join(root, folder), { recursive: true, encoding: "utf8" }) as ReadonlyArray<string>)
+    .filter((file) => !file.split(Path.sep).includes("node_modules") && /\.(ts|sql|fga)$/.test(file))
+    .map((file) => Path.join(folder, file))
+
+// The code of a source file without its comments: /* */ and // in
+// TypeScript, -- in SQL, # in OpenFGA. A // inside a string such as a URL
+// follows a non-space, so it stays.
+const withoutComments = (file: string, text: string): string => {
+  if (file.endsWith(".sql")) return text.replace(/--.*$/gm, "")
+  if (file.endsWith(".fga")) return text.replace(/#.*$/gm, "")
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1")
+}
+
+// The one place the core may name a ledger: the branded id in the domain.
+const allowed = new Set([Path.join("packages", "domain", "src", "ids.ts")])
+
+const namesLedger = (file: string, text: string) => /ledger/i.test(withoutComments(file, text))
+
+describe("the core and money", () => {
+  it("strips comments and keeps code", () => {
+    assert.isFalse(namesLedger("a.ts", "// a ledger\n/* the ledger */\nconst x = 1"))
+    assert.isTrue(namesLedger("a.ts", "const url = 'file:///ledger' // fine"))
+    assert.isTrue(namesLedger("a.ts", "const doc = \"opens the ledger\""))
+    assert.isFalse(namesLedger("a.sql", "-- accounting.ledgers\nCREATE TABLE spaces ();"))
+    assert.isTrue(namesLedger("a.sql", "CREATE TABLE ledgers ();"))
+    assert.isFalse(namesLedger("a.fga", "# its ledger\ntype space"))
+  })
+
+  it("has no core source that names a ledger outside comments, but the domain's id", () => {
+    const sources = sourcesIn("packages")
+    assert.isAbove(sources.length, 0)
+    const offenders = sources.filter(
+      (file) => !allowed.has(file) && namesLedger(file, Fs.readFileSync(Path.join(root, file), "utf8")),
+    )
+    assert.deepStrictEqual(offenders, [])
   })
 })

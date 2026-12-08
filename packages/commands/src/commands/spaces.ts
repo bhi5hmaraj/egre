@@ -7,7 +7,7 @@ import { currentUser, type In, shapeOf } from "./shared.ts"
 
 export const spaceCreate = defineCommand({
   ...shapeOf("space.create"),
-  doc: "Create an event or a group, in a new org. The caller becomes its owner, and a member with the given handle who takes part in it. Modules are turned on by their own commands: ledger.open keeps its books.",
+  doc: "Create an event or a group, in a new org. The caller becomes its owner, and a member with the given handle who takes part in it. Modules are turned on by their own commands, such as the one that opens its books.",
   errors: [Unauthenticated],
   // The space does not exist until the body makes it.
   scopeOf: (_input, result) => Effect.succeed(result?.space.id ?? null),

@@ -4,28 +4,34 @@ Egre decides who may do and see what with [OpenFGA](https://openfga.dev) (D7). T
 
 ## Roles
 
-**Roles depend on context (D50).** A user has no global role. Every role is a relation between a user and one ledger or org, so Asha can keep the books of one retreat and only attend another. Every permission check asks about one ledger.
+**Roles depend on context (D50).** A user has no global role. Every role is a relation between a user and one space or org, so Asha can organize one retreat and only attend another. Every permission check asks about one object: a space for people, roles and history, or an object of a module, such as a ledger, for that module's data.
 
-**Members before accounts (D47).** Each ledger has its own member records, which exist before people sign up. Entries, receipts and the participant role name `member:x#user`. Claiming an invite writes one tuple, `user:ravi user member:x`, and everything already recorded for that member becomes visible to Ravi.
+**Members before accounts (D47).** Each space has its own member records, which exist before people sign up. Roles, entries and receipts name `member:x#user`. Claiming an invite writes one tuple, `user:ravi user member:x`, and everything already recorded for that member becomes visible to Ravi.
 
-**Org roles** reach into every ledger of the org:
+**Org roles** reach into every space of the org:
 
-| Role | In the org's ledgers |
+| Role | In the org's spaces |
 |---|---|
-| owner | Owner of every ledger, and finance |
-| admin | Owner of every ledger |
-| finance | Auditor of every ledger: sees the full books, changes nothing |
-| member | Belongs to the org. Sees nothing in a ledger without a ledger role |
+| owner | Owner of every space, and finance |
+| admin | Owner of every space |
+| finance | Sees every space's members and history, and audits every ledger: sees the full books, changes nothing |
+| member | Belongs to the org. Sees nothing in a space without a role there |
 
-**Ledger roles.** A person can hold several. An organizer who also attends is an organizer and a participant.
+**Space roles** (the core, `core.fga`). A person can hold several. An organizer who also attends is an organizer and a participant.
 
 | Role | Who | Does |
 |---|---|---|
-| owner | Whoever created the ledger, or an org admin | Everything, plus roles, the visibility policy and closing the books |
-| organizer | The core team | Manages members, approves expenses, reverses entries |
-| treasurer | Whoever holds or counts money | Records payments, contributions and custody, issues receipts, imports bank statements |
-| auditor | A committee, sponsor or donor | Reads everything and changes nothing. Access can expire on a date |
-| participant | An attendee or group member | Submits expenses and sees what the policy allows |
+| owner | Whoever created the space, or an org admin | Everything, plus roles, turning modules on (opening the books) and closing the space |
+| admin | Named by the owner (D46) | Organizes the space. Each module gives admins what they need: in accounting, admins are treasurers |
+| organizer | The core team, and every admin | Manages members and invites, sees the members and the history |
+| participant | An attendee or group member | Takes part. In a group, participants see each other and the history |
+
+**Ledger roles** (accounting, `accounting.fga`). A ledger takes owner, organizer and participant from its space. Its own roles:
+
+| Role | Who | Does |
+|---|---|---|
+| treasurer | The space's admins, or a user named on the ledger | Records payments, contributions and custody, issues receipts, imports bank statements |
+| auditor | The org's finance people, or a committee, sponsor or donor named on the ledger | Reads all of the books and changes nothing. Access can expire on a date |
 
 ## What each role sees
 
@@ -62,6 +68,18 @@ Defaults:
 
 ## Permissions
 
+On a space (the core):
+
+| Permission | Who has it |
+|---|---|
+| `can_manage_members` | Organizers: add members, create and revoke invites |
+| `can_manage_roles` | Owners |
+| `can_manage_modules` | Owners: turn a module on, such as `ledger.open` |
+| `can_close` | Owners |
+| `can_view_members`, `can_view_history` | Organizers, the org's finance people, and in a group its participants (`member_viewer`) |
+
+On a ledger (accounting):
+
 | Permission | Who has it |
 |---|---|
 | `can_view_summary` | Summary viewers, and everyone who may see expenses |
@@ -70,8 +88,7 @@ Defaults:
 | `can_submit_expense` | Participants, organizers, treasurers |
 | `can_approve_expense` | Organizers, treasurers |
 | `can_record_money` | Treasurers |
-| `can_manage_members` | Organizers |
-| `can_manage_roles`, `can_change_visibility`, `can_close` | Owners |
+| `can_change_visibility` | Owners |
 | `can_issue_receipt`, `can_import_statement` | Treasurers |
 | `can_export_full` | Those who see both expenses and member detail. Everyone else exports their own view ([accounting.md § Ledger export](accounting.md#ledger-export)) |
 
@@ -93,7 +110,8 @@ On receipts:
 ## How the app uses it
 
 - **OpenFGA decides which objects a person may see; the app decides which fields.** The API never sends raw postings to a client. It builds a projection for the viewer's tier (summary, expenses or member detail) and sums what they may not see. One function builds every projection, and screens, exports, receipts and the Sankey view all use it.
+- **A command checks one object.** A core command checks its space. A module's command checks its own object, and the module says which space that object is in, so the command log records the space (D76).
 - **Check the ledger first, then entries.** A list of entries checks `can_view_member_detail` on the ledger once. If that passes, the list is everything. If not, the list comes from the database: spending entries if the viewer may see expenses, plus the entries the viewer is a party to. Per-entry checks are for single objects, not for lists, because `ListObjects` over thousands of entries is slow.
-- **The database and OpenFGA change together.** A change to roles or policy writes its tuples to an outbox in the same database transaction, and a worker sends them to OpenFGA. `party`, `spending_of` and `ledger` tuples are written the same way when an entry is posted.
+- **The database and OpenFGA change together.** A change to roles or policy writes its tuples to an outbox in the same database transaction, and a worker sends them to OpenFGA. Opening a ledger links it and its space both ways. `party`, `spending_of` and `ledger` tuples are written the same way when an entry is posted.
 - **Changes of roles and policy are in the activity log.** Who made Bob an auditor, and when, is itself a question of transparency.
 - **Every change to the model comes with tests.** `fga model test` runs in CI.
