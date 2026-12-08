@@ -281,6 +281,10 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
         done.set(key, (done.get(key) ?? 0) + 1)
       }
       assert.deepStrictEqual(Object.fromEntries(done), {
+        // The event's creation and Kiran's claim are writes on the event too
+        // (D40): they name it in their result.
+        "Asha event.create": 1,
+        "Kiran invite.claim": 1,
         "Asha member.add": 19,
         "Asha role.grant": 1,
         "Asha invite.create": 1,

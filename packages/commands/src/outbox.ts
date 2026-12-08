@@ -13,7 +13,21 @@
 //  - a crash between the send and the mark leaves the row unsent, and OpenFGA
 //    ignores a duplicate write or a missing delete, so sending it again
 //    changes nothing.
-import { Authz, TupleKey } from "@egre/authz"
+//
+// A row that OpenFGA refuses for what it says (TuplesRefused, a 400) would be
+// refused on every try, so it must not hold back the rows after it, which may
+// belong to anyone's ledger. It is marked sent and failed, with the error, and
+// logged as an error; the drain goes on. Any other failure (OpenFGA down, a
+// timeout, a 5xx) stops the drain at that row, which the next drain tries
+// again first.
+//
+// Order: rows are applied one at a time, in id order, under the lock, and a
+// refused row is final: it is never sent again. So for any tuple key, the
+// grants and revokes that reach OpenFGA arrive in the order their commands
+// committed, and the last one applied is the last one queued. A refused row
+// changes nothing in OpenFGA (one write call is atomic; only a change of more
+// than 100 tuples, or one that replaces a condition, goes in several calls).
+import { Authz, TupleKey, type TuplesRefused } from "@egre/authz"
 import { Db } from "@egre/db"
 import { Context, Effect, Layer, Schedule, Schema } from "effect"
 import { SqlClient } from "effect/sql"
@@ -33,7 +47,8 @@ export class AuthzOutbox extends Context.Service<AuthzOutbox, {
     readonly writes?: ReadonlyArray<TupleChange>
     readonly deletes?: ReadonlyArray<TupleChange>
   }) => Effect.Effect<void>
-  // Sends every unsent row, oldest first, and returns how many it sent.
+  // Sends every unsent row, oldest first, and returns how many it sent,
+  // refused rows included.
   readonly drain: Effect.Effect<number>
 }>()("egre/commands/AuthzOutbox") {
   static readonly layer = Layer.effect(
@@ -64,8 +79,21 @@ export class AuthzOutbox extends Context.Service<AuthzOutbox, {
             WHERE sent_at IS NULL ORDER BY id LIMIT 1`
           const row = rows[0]
           if (row === undefined) return false
-          yield* authz.apply({ writes: decodeTuples(row.writes), deletes: decodeTuples(row.deletes) })
-          yield* sql`UPDATE authz_outbox SET sent_at = now() WHERE id = ${row.id}`
+          const refused = yield* authz.apply({ writes: decodeTuples(row.writes), deletes: decodeTuples(row.deletes) }).pipe(
+            Effect.as(undefined),
+            Effect.catchTag("TuplesRefused", (e): Effect.Effect<TuplesRefused> => Effect.succeed(e)),
+          )
+          if (refused === undefined) {
+            yield* sql`UPDATE authz_outbox SET sent_at = now() WHERE id = ${row.id}`
+            return true
+          }
+          const error = { status: refused.status, code: refused.code ?? null, message: refused.message }
+          yield* sql`
+            UPDATE authz_outbox SET sent_at = now(), failed_at = now(), error = ${JSON.stringify(error)}::jsonb
+            WHERE id = ${row.id}`
+          yield* Effect.logError("OpenFGA refused an authz outbox row; it is marked failed and skipped").pipe(
+            Effect.annotateLogs({ outboxId: row.id, ...error }),
+          )
           return true
         }).pipe(Effect.orDie),
       )

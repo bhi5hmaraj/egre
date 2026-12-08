@@ -5,7 +5,7 @@ import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
 import { ConditionalRelations, type FgaType, LedgerRole, loadModel, type RelationOf, sameModel } from "./model.ts"
-import { maxTuplesPerWrite, OpenFga, type ReadFilter } from "./OpenFga.ts"
+import { maxTuplesPerWrite, OpenFga, type ReadFilter, type TuplesRefused } from "./OpenFga.ts"
 import {
   type EntryTuples,
   type FgaObject,
@@ -81,17 +81,24 @@ export class Authz extends Context.Service<
     // tuple replaces a stored one with the same key and another condition,
     // such as an auditor's end date; deleting a missing one is not an error.
     // A change of at most 100 tuples that replaces no condition is atomic.
+    // TuplesRefused (apply only): OpenFGA refused a tuple, such as a user it
+    // cannot hold, and will refuse it again; a larger change may have been
+    // applied in part. `write` and `delete` treat it as a defect.
     readonly write: (tuples: ReadonlyArray<TupleKey>) => Effect.Effect<void>
     readonly delete: (tuples: ReadonlyArray<TupleKey>) => Effect.Effect<void>
-    readonly apply: (changes: TupleChanges) => Effect.Effect<void>
+    readonly apply: (changes: TupleChanges) => Effect.Effect<void, TuplesRefused>
     readonly read: (filter: ReadFilter) => Effect.Effect<ReadonlyArray<TupleKey>>
 
     // Every ledger role the user holds in one ledger, for the command log
     // (D50): held directly, through another role (an owner is also organizer
     // and treasurer), or through an org role (org finance is an auditor). An
     // auditor whose access has expired holds nothing. `appRolesOf` gives the
-    // app's three roles (D46).
-    readonly roles: (user: UserId, ledger: LedgerId) => Effect.Effect<ReadonlyArray<LedgerRole>>
+    // app's three roles (D46). With contextual tuples, as if they were stored.
+    readonly roles: (
+      user: UserId,
+      ledger: LedgerId,
+      options?: CheckOptions,
+    ) => Effect.Effect<ReadonlyArray<LedgerRole>>
 
     // Typed changes, built from `Tuples`.
     readonly grantRole: <R extends Role>(ledger: LedgerId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
@@ -203,17 +210,17 @@ export class Authz extends Context.Service<
       }
     })
 
-    const write = (tuples: ReadonlyArray<TupleKey>) => apply({ writes: tuples })
-    const delete_ = (tuples: ReadonlyArray<TupleKey>) => apply({ deletes: tuples })
+    const write = (tuples: ReadonlyArray<TupleKey>) => Effect.orDie(apply({ writes: tuples }))
+    const delete_ = (tuples: ReadonlyArray<TupleKey>) => Effect.orDie(apply({ deletes: tuples }))
 
     const read = Effect.fn("Authz.read")(function* (filter: ReadFilter) {
       return yield* fga.read(storeId, filter)
     })
 
-    const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId) {
+    const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId, options?: CheckOptions) {
       const object = Obj.ledger(ledger)
       const all = LedgerRole.literals
-      const held = yield* Effect.forEach(all, (role) => check(user, role, object), { concurrency: all.length })
+      const held = yield* Effect.forEach(all, (role) => check(user, role, object, options), { concurrency: all.length })
       return all.filter((_, i) => held[i])
     })
 

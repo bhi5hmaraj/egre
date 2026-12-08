@@ -15,12 +15,23 @@ export const EntryId = Uuid.pipe(Schema.brand("EntryId"))
 export type EntryId = typeof EntryId.Type
 export const CommandId = Uuid.pipe(Schema.brand("CommandId"))
 export type CommandId = typeof CommandId.Type
+// The length of a string in UTF-8 bytes, as OpenFGA and Postgres count it.
+const utf8Bytes = (s: string): number => new TextEncoder().encode(s).length
+
 // A user id comes from the sign-in provider, so it is not a UUID. It becomes
 // the id of an OpenFGA object, `user:<id>`, which cannot hold ":", "#" or
 // whitespace; and `user:*` means every user, so "*" is refused too. OpenFGA
-// takes a user of at most 512 characters, so the id has at most 507.
+// takes a user of at most 512 bytes of UTF-8, so the id has at most 507:
+// 507 ASCII characters, but only 253 "é". Every other id that reaches
+// OpenFGA is a UUID.
+export const maxUserIdBytes = 512 - "user:".length
 export const UserId = Schema.String.pipe(
-  Schema.check(Schema.isPattern(/^[^:#*\s]+$/), Schema.isMaxCodePoints(512 - "user:".length)),
+  Schema.check(
+    Schema.isPattern(/^[^:#*\s]+$/),
+    Schema.makeFilter((s: string) => utf8Bytes(s) <= maxUserIdBytes, {
+      expected: `at most ${maxUserIdBytes} bytes of UTF-8`,
+    }),
+  ),
   Schema.brand("UserId"),
 )
 export type UserId = typeof UserId.Type

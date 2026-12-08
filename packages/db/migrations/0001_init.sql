@@ -139,7 +139,8 @@ CREATE TABLE command_log (
   error           jsonb NULL,
   self_approved   boolean NOT NULL DEFAULT false,
   request_id      text NULL,
-  idempotency_key text NULL,
+  -- 1 to 255 printable ASCII characters, as the IdempotencyKey brand says.
+  idempotency_key text NULL CHECK (idempotency_key ~ '^[\x20-\x7E]{1,255}$'),
   trace_id        text NULL,
   started_at      timestamptz NOT NULL,
   finished_at     timestamptz NOT NULL,
@@ -303,8 +304,8 @@ CREATE TABLE postings (
   position  smallint NOT NULL CHECK (position >= 0),
   account   text NOT NULL
             CHECK (account ~ '^(Assets|Liabilities|Income|Expenses|Equity)(:[A-Za-z0-9][A-Za-z0-9-]*)+$'),
-  -- Paise (D26).
-  amount    bigint NOT NULL,
+  -- Paise (D26), at most 10^12 either way, as maxPostingPaise in @egre/domain.
+  amount    bigint NOT NULL CONSTRAINT postings_amount_bound CHECK (amount BETWEEN -1000000000000 AND 1000000000000),
   -- A member or custody account names its member, and no other account does.
   member_id uuid NULL,
   PRIMARY KEY (entry_id, position),

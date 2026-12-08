@@ -1,6 +1,6 @@
 // dispatch: the one way a command runs (D36). The steps and their order are
 // in contract.ts, above DispatcherShape.
-import { Authz, type FgaType, type RelationOf } from "@egre/authz"
+import { Authz, type FgaType, type RelationOf, type TupleKey } from "@egre/authz"
 import { Books, CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
 import {
   Actor,
@@ -9,12 +9,13 @@ import {
   type EffectTag,
   Forbidden,
   IdempotencyConflict,
+  IdempotencyKey,
   Ids,
   InvalidInput,
   type LedgerId,
   NotFound,
   Unauthenticated,
-  type UserId,
+  UserId,
 } from "@egre/domain"
 import { Cause, Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { SqlClient } from "effect/sql"
@@ -29,6 +30,8 @@ import {
   type DispatchOptions,
   HistoryReader,
   Outbox,
+  RoleReader,
+  UserDirectory,
 } from "./contract.ts"
 import { AuthzOutbox } from "./outbox.ts"
 
@@ -44,6 +47,8 @@ type BodyServices =
   | Outbox
   | Books
   | Invites
+  | UserDirectory
+  | RoleReader
 
 // The user whose permissions apply (D38, D50). An agent has its person's
 // permissions at most (D39); the system has none to check.
@@ -71,6 +76,52 @@ const canonicalJson = (value: unknown): string =>
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : v)
+
+// Where in an encoded input a string holds text that Postgres cannot store as
+// given: NUL (U+0000), which text and jsonb refuse, or half of a surrogate
+// pair, which is not Unicode at all. Undefined when there is none. Keys are
+// checked as well as values.
+const badTextAt = (value: unknown, path: string): string | undefined => {
+  if (typeof value === "string") return /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value) ? path : undefined
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const at = badTextAt(value[i], `${path}[${i}]`)
+      if (at !== undefined) return at
+    }
+    return undefined
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, v] of Object.entries(value)) {
+      const at = badTextAt(key, path) ?? badTextAt(v, `${path}.${key}`)
+      if (at !== undefined) return at
+    }
+  }
+  return undefined
+}
+
+// Step 1, after the schema: every string of the input is text Postgres can
+// store, so a bad character is InvalidInput here and not a database error
+// inside the command (D54). One check for every command and every edge.
+const checkText = (encodedInput: unknown) => {
+  const at = badTextAt(encodedInput, "input")
+  return at === undefined
+    ? Effect.void
+    : Effect.fail(new InvalidInput({ message: `${at} holds a NUL character or a broken surrogate pair` }))
+}
+
+const decodeKey = (key: string | undefined) =>
+  Schema.decodeUnknownEffect(Schema.UndefinedOr(IdempotencyKey))(key).pipe(
+    Effect.mapError(() => new InvalidInput({ message: "An Idempotency-Key is 1 to 255 printable ASCII characters" })),
+  )
+
+// What the command log keeps of a sensitive field.
+export const redacted = "[redacted]"
+
+// The encoded value with the named top-level fields replaced by "[redacted]".
+const redact = (value: unknown, fields: ReadonlyArray<string> | undefined): unknown =>
+  fields === undefined || fields.length === 0 || value === null || typeof value !== "object" || Array.isArray(value)
+    ? value
+    : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fields.includes(k) ? redacted : v]))
 
 // The failures dispatch itself raises, for encoding a failed log row.
 const dispatchErrors: ReadonlyArray<Schema.Top> = [
@@ -113,6 +164,23 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
   const ids = yield* Ids
   const authz = yield* Authz
   const outbox = yield* AuthzOutbox
+  const directory = yield* UserDirectory
+
+  // The users named by `user:<id>` tuples. `user:*` is no one in particular.
+  const usersOf = (tuples: ReadonlyArray<TupleKey>): ReadonlyArray<UserId> =>
+    tuples.flatMap((t) => (t.user.startsWith("user:") && t.user !== "user:*" ? [UserId.make(t.user.slice(5))] : []))
+
+  const roleReader = RoleReader.of({
+    owners: Effect.fn("RoleReader.owners")(function* (ledgerId: LedgerId) {
+      const object = `ledger:${ledgerId}`
+      const direct = yield* authz.read({ relation: "owner", object })
+      // owner: [user] or admin from org; an org's admin: [user] or owner.
+      const orgs = (yield* authz.read({ relation: "org", object })).map((t) => t.user)
+      const viaOrg = yield* Effect.forEach(orgs, (org) =>
+        Effect.all([authz.read({ relation: "admin", object: org }), authz.read({ relation: "owner", object: org })]))
+      return { direct: usersOf(direct), throughOrg: [...new Set(usersOf(viaOrg.flat(2)))] }
+    }),
+  })
 
   const catalog: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.name, c]))
 
@@ -121,6 +189,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
     Context.add(Members, members),
     Context.add(Books, books),
     Context.add(Invites, invites),
+    Context.add(UserDirectory, directory),
+    Context.add(RoleReader, roleReader),
     Context.add(
       BooksReader,
       BooksReader.of({
@@ -151,7 +221,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       const found = yield* findByKey(actor, key)
       if (Option.isNone(found)) return Option.none<A>()
       const first = found.value
-      if (first.name !== command.name || canonicalJson(first.input) !== canonicalJson(input)) {
+      if (first.name !== command.name || canonicalJson(first.input) !== canonicalJson(redact(input, command.sensitive?.input))) {
         return yield* new IdempotencyConflict({ key })
       }
       // A void result is stored as null.
@@ -188,6 +258,9 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
     Effect.gen(function* () {
       const selfApproved = yield* Ref.make(false)
       const enqueued = yield* Ref.make(false)
+      // The tuples the command queued for writing, to count its own grants
+      // in the roles of a command whose ledger is known only from its result.
+      const written = yield* Ref.make<ReadonlyArray<TupleKey>>([])
       const context = services.pipe(
         Context.add(
           CurrentCommand,
@@ -205,13 +278,21 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
             enqueue: (changes) =>
               (changes.writes?.length ?? 0) + (changes.deletes?.length ?? 0) === 0
                 ? Effect.void
-                : Effect.andThen(outbox.enqueue(changes), Ref.set(enqueued, true)),
+                : outbox.enqueue(changes).pipe(
+                  Effect.andThen(Ref.set(enqueued, true)),
+                  Effect.andThen(Ref.update(written, (w) => [...w, ...(changes.writes ?? [])])),
+                ),
           }),
         ),
       )
       const run = command.run(input) as Effect.Effect<A, E, BodyServices>
       const result = yield* Effect.provideContext(run, context)
-      return { result, selfApproved: yield* Ref.get(selfApproved), enqueued: yield* Ref.get(enqueued) }
+      return {
+        result,
+        selfApproved: yield* Ref.get(selfApproved),
+        enqueued: yield* Ref.get(enqueued),
+        written: yield* Ref.get(written),
+      }
     })
 
   const execute = <A, E>(
@@ -224,6 +305,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       const encodedInput = yield* Schema.encodeUnknownEffect(command.input as Schema.Codec<unknown, unknown>)(input).pipe(
         Effect.mapError((e) => new InvalidInput({ message: e.message })),
       )
+      yield* checkText(encodedInput)
+      const key = yield* decodeKey(options.idempotencyKey)
       const userId = userOf(actor)
       const id = CommandId.make(yield* ids.next)
 
@@ -235,7 +318,10 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
         return result
       }
 
-      const ledgerId = command.ledgerOf(input) as LedgerId | null
+      // The ledger as the input names it. A command that makes its ledger
+      // (event.create) or finds it from a token (invite.claim) names it only
+      // in its result; a failed run of it is logged without one.
+      const ledgerId = command.ledgerOf(input, undefined) as LedgerId | null
       const startedAt = yield* now
       // D50: the roles held when the command ran, kept even if they change.
       const roles = userId !== null && ledgerId !== null ? [...(yield* authz.roles(userId, ledgerId))] : []
@@ -245,16 +331,26 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
         ledgerId,
         actor,
         roles,
-        input: encodedInput,
+        input: redact(encodedInput, command.sensitive?.input),
         effects: command.effects,
         requestId: options.requestId ?? null,
-        idempotencyKey: options.idempotencyKey ?? null,
+        idempotencyKey: key ?? null,
         traceId: yield* traceId,
         startedAt,
       }
 
       const commit = Effect.gen(function* () {
-        const { result, selfApproved, enqueued } = yield* body<A, E>(command, input, id, actor, userId)
+        const { result, selfApproved, enqueued, written } = yield* body<A, E>(command, input, id, actor, userId)
+        // The ledger the result names. If the input did not name it, the
+        // user held no role there before the command; the roles logged are
+        // the ones the command gave them (its own tuples counted, D50), such
+        // as owner for event.create or admin for an admin invite's claim.
+        const resultLedger = command.ledgerOf(input, result) as LedgerId | null
+        const rolesAfter = resultLedger === ledgerId
+          ? roles
+          : userId === null || resultLedger === null
+          ? []
+          : [...(yield* authz.roles(userId, resultLedger, { contextualTuples: written }))]
         const encoded = yield* Schema.encodeUnknownEffect(command.success as Schema.Codec<unknown, unknown>)(result).pipe(
           Effect.orDie,
         )
@@ -262,8 +358,10 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
           new CommandLogRecord({
             ...row,
             status: "succeeded",
-            result: encoded === undefined ? null : encoded,
+            result: encoded === undefined ? null : redact(encoded, command.sensitive?.result),
             error: null,
+            ledgerId: resultLedger,
+            roles: rolesAfter,
             selfApproved,
             finishedAt: yield* now,
           }),
@@ -273,7 +371,6 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
 
       const attempt = Effect.gen(function* () {
         yield* authorize(command, input, actor, userId)
-        const key = options.idempotencyKey
         if (key !== undefined) {
           const first = yield* replay<A>(command, actor, key, encodedInput)
           if (Option.isSome(first)) return first.value
@@ -347,8 +444,9 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
 })
 
 export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("egre/commands/Dispatcher") {
-  // Every command of the catalog, over the database services and Authz.
-  // Also provides AuthzOutbox, so the app can drain it in the background.
+  // Every command of the catalog, over the database services, Authz and a
+  // UserDirectory. Also provides AuthzOutbox, so the app can drain it in the
+  // background.
   static readonly layer = Layer.effect(Dispatcher, makeDispatcher(Object.values(registry))).pipe(
     Layer.provideMerge(AuthzOutbox.layer),
   )

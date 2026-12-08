@@ -1,13 +1,15 @@
 import { Schema } from "effect"
 import { MemberId } from "./ids.ts"
 import { EntrySource } from "./records.ts"
-import { CalendarDate, Category, Handle, Paise, ShareWeight, Slug } from "./values.ts"
+import { CalendarDate, Category, Handle, maxPostingPaise, Paise, ShareWeight, Slug } from "./values.ts"
 
 // The inputs of the entry forms (docs/accounting.md, "Entry kinds"). The app
 // shows forms, not postings. Each form becomes one entry of one kind.
 
-/** A positive amount in paise. */
-export const Amount = Paise.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
+/** A positive amount in paise, at most `maxPostingPaise`. */
+export const Amount = Paise.pipe(
+  Schema.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(maxPostingPaise)),
+)
 export type Amount = typeof Amount.Type
 
 /**

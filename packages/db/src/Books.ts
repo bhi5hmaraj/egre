@@ -12,6 +12,7 @@ import {
   Ids,
   InvalidEntry,
   LedgerId,
+  maxPostingPaise,
   MemberBalance,
   MemberId,
   NewEntry,
@@ -84,9 +85,12 @@ export class Books extends Context.Service<Books, {
   // Entries in number order, with their postings.
   readonly list: (ledgerId: LedgerId, options?: ListOptions) => Effect.Effect<ReadonlyArray<Entry>>
   // The balance of every account that has a posting, by account path.
-  readonly accountBalances: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<AccountBalance>>
-  // The balance of every member account, by member and then account.
-  readonly memberBalances: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<MemberBalance>>
+  // Summed as bigint. Conflict: a balance is beyond the numbers Paise holds
+  // exactly, so it cannot be shown as one.
+  readonly accountBalances: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<AccountBalance>, Conflict>
+  // The balance of every member account, by member and then account. As
+  // accountBalances, Conflict for a balance beyond Paise.
+  readonly memberBalances: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<MemberBalance>, Conflict>
 }>()("egre/db/Books") {
   static readonly layer = Layer.effect(
     Books,
@@ -117,12 +121,19 @@ export class Books extends Context.Service<Books, {
       })
       const decodeEntries = Schema.decodeUnknownEffect(Schema.Array(EntryRow))
       const decodePostings = Schema.decodeUnknownEffect(Schema.Array(PostingRow))
+      // Sums stay bigint until they are checked, so a total beyond Paise is
+      // a typed failure, not a decoding defect.
       const decodeAccountBalances = Schema.decodeUnknownEffect(
-        Schema.Array(Schema.Struct({ account: AccountPath, amount: PaiseFromBigInt })),
+        Schema.Array(Schema.Struct({ account: AccountPath, amount: Schema.BigInt })),
       )
       const decodeMemberBalances = Schema.decodeUnknownEffect(
-        Schema.Array(Schema.Struct({ memberId: MemberId, account: AccountPath, amount: PaiseFromBigInt })),
+        Schema.Array(Schema.Struct({ memberId: MemberId, account: AccountPath, amount: Schema.BigInt })),
       )
+      const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
+      const toPaise = (account: AccountPath, total: bigint): Effect.Effect<Paise, Conflict> =>
+        total > maxSafe || total < -maxSafe
+          ? Effect.fail(new Conflict({ message: `The balance of ${account} is too large to show` }))
+          : Effect.succeed(Paise.make(Number(total)))
 
       const entryColumns = sql.literal(
         "id, ledger_id, seq, date, kind, payee, memo, reverses_id, reason, source, source_ref, command_id, self_approved",
@@ -169,6 +180,11 @@ export class Books extends Context.Service<Books, {
       const insert = Effect.fnUntraced(function* (ledgerId: LedgerId, entry: NewEntry, options?: AppendOptions) {
         if (entry.postings.length > maxPostings) {
           return yield* new InvalidEntry({ message: "An entry has too many postings" })
+        }
+        // postings_amount_bound: a charge of many lines can total more than
+        // one amount may be.
+        if (entry.postings.some((p) => Math.abs(p.amount) > maxPostingPaise)) {
+          return yield* new InvalidEntry({ message: "A posting is over ₹1,000 crore, the most one may be" })
         }
         const id = EntryId.make(yield* ids.next)
         const selfApproved = options?.selfApproved ?? false
@@ -291,7 +307,8 @@ export class Books extends Context.Service<Books, {
           SELECT account, sum(amount)::bigint AS amount FROM postings
           WHERE ledger_id = ${ledgerId} GROUP BY account ORDER BY account`.pipe(Effect.orDie)
         const decoded = yield* Effect.orDie(decodeAccountBalances(rows))
-        return decoded.map((b) => new AccountBalance(b))
+        return yield* Effect.forEach(decoded, (b) =>
+          Effect.map(toPaise(b.account, b.amount), (amount) => new AccountBalance({ account: b.account, amount })))
       })
 
       const memberBalances = Effect.fn("Books.memberBalances")(function* (ledgerId: LedgerId) {
@@ -300,7 +317,8 @@ export class Books extends Context.Service<Books, {
           WHERE ledger_id = ${ledgerId} AND member_id IS NOT NULL
           GROUP BY member_id, account ORDER BY member_id, account`.pipe(Effect.orDie)
         const decoded = yield* Effect.orDie(decodeMemberBalances(rows))
-        return decoded.map((b) => new MemberBalance(b))
+        return yield* Effect.forEach(decoded, (b) =>
+          Effect.map(toPaise(b.account, b.amount), (amount) => new MemberBalance({ ...b, amount })))
       })
 
       return Books.of({ append, reverse, get, list, accountBalances, memberBalances })

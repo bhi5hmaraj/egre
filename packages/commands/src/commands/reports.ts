@@ -1,6 +1,6 @@
 import { Obj } from "@egre/authz"
 import { Ledgers } from "@egre/db"
-import { type MemberId, NotFound, type Paise } from "@egre/domain"
+import { Conflict, type MemberId, NotFound, type Paise } from "@egre/domain"
 import { exportJournal, isMemberAccount, suggestSettlements } from "@egre/ledger"
 import { Effect } from "effect"
 import { Settlement } from "../catalog.ts"
@@ -9,8 +9,8 @@ import { type In, shapeOf } from "./shared.ts"
 
 export const balancesGet = defineCommand({
   ...shapeOf("balances.get"),
-  doc: "The balance of every account and every member in an event, and the transfers between members that would clear their balances (D61). Shows each member's position, so it needs the right to see member detail.",
-  errors: [],
+  doc: "The balance of every account and every member in an event, and the transfers between members that would clear their balances (D61). Shows each member's position, so it needs the right to see member detail. Conflict: a balance is too large to show exactly.",
+  errors: [Conflict],
   ledgerOf: (input) => input.ledgerId,
   permission: check("can_view_member_detail", (input: In<"balances.get">) => Obj.ledger(input.ledgerId)),
   run: Effect.fn("balances.get")(function* (input: In<"balances.get">) {
