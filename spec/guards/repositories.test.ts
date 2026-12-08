@@ -255,7 +255,10 @@ layer(PgTestServer.layer)("database services", (it) => {
             { kind: "split" },
           ),
         )
-        const third = yield* append(ledger.id, spend(big))
+        const third = yield* append(
+          ledger.id,
+          newEntry([posting("Expenses:Accommodation", big), posting("Assets:Custody:asha", -big, asha.id)]),
+        )
         assert.deepStrictEqual(yield* books.get(ledger.id, first.id), first)
         assert.deepStrictEqual(yield* books.list(ledger.id), [first, second, third])
         assert.deepStrictEqual(yield* books.list(ledger.id, { afterSeq: 1, limit: 1 }), [second])
@@ -280,7 +283,10 @@ layer(PgTestServer.layer)("database services", (it) => {
         const byMember = yield* books.memberBalances(ledger.id)
         const amountOf = (memberId: string) =>
           byMember.filter((b) => b.memberId === memberId).map((b) => [b.account, b.amount])
-        assert.deepStrictEqual(amountOf(asha.id), [["Assets:Members:asha", 2_250]])
+        assert.deepStrictEqual(amountOf(asha.id), [
+          ["Assets:Custody:asha", -big],
+          ["Assets:Members:asha", 2_250],
+        ])
         assert.deepStrictEqual(amountOf(dev.id), [["Assets:Members:dev", -2_250]])
       }))
 

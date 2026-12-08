@@ -2,11 +2,11 @@
 // reversed at most once, by an entry of its own ledger.
 import { Books } from "@egre/db"
 import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
-import { CalendarDate, type EntryId, type LedgerId, ReversalInput } from "@egre/domain"
+import { CalendarDate, type EntryId, type LedgerId, NewEntry, ReversalInput } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
-import { append, makeLedger, pgError, rawCommand, rawEntry, rawId, spend } from "./fixtures.ts"
+import { append, makeLedger, newEntry, pgError, posting, rawCommand, rawEntry, rawId, spend } from "./fixtures.ts"
 
 const reversal = (reason: string) =>
   new ReversalInput({ date: CalendarDate.make("2026-01-11"), reason, source: "manual", sourceRef: null })
@@ -109,6 +109,38 @@ layer(PgTestServer.layer)("guard: reversals", (it) => {
         const books = yield* Books
         const balances = yield* books.accountBalances(ledger.id)
         assert.isTrue(balances.every((b) => b.amount === 0))
+      }))
+
+    it.effect("Books.append refuses a reversal that is not its target negated, with its payee and memo", () =>
+      Effect.gen(function* () {
+        const ledger = yield* makeLedger()
+        const target = yield* append(ledger.id, spend(10_000))
+        const asReversal = { kind: "reversal", reversesId: target.id, reason: "Typo" } as const
+        const negated = [posting("Expenses:Accommodation", -10_000), posting("Assets:Bank:main", 10_000)]
+        for (const fake of [
+          newEntry([posting("Expenses:Accommodation", -1), posting("Assets:Bank:main", 1)], asReversal),
+          newEntry([posting("Expenses:Food", -10_000), posting("Assets:Bank:main", 10_000)], asReversal),
+          newEntry([negated[1]!, negated[0]!], asReversal),
+          new NewEntry({ ...newEntry(negated, asReversal), payee: "Someone else" }),
+        ]) {
+          const error = yield* append(ledger.id, fake).pipe(Effect.flip)
+          assert.strictEqual(error._tag, "InvalidEntry")
+        }
+        // The exact negation, with the target's payee and memo, is a reversal.
+        const real = yield* append(ledger.id, newEntry(negated, asReversal))
+        assert.strictEqual(real.reversesId, target.id)
+        const books = yield* Books
+        assert.isTrue((yield* books.accountBalances(ledger.id)).every((b) => b.amount === 0))
+      }))
+
+    it.effect("Books.reverse keeps the payee and memo of the entry it reverses", () =>
+      Effect.gen(function* () {
+        const ledger = yield* makeLedger()
+        const entry = yield* append(ledger.id, new NewEntry({ ...spend(100), memo: "Two nights" }))
+        const reversed = yield* reverse(ledger.id, entry.id, "Booked twice")
+        assert.strictEqual(reversed.payee, entry.payee)
+        assert.strictEqual(reversed.memo, "Two nights")
+        assert.strictEqual(reversed.reason, "Booked twice")
       }))
 
     it.effect("Books.reverse twice fails with Conflict and leaves one reversal", () =>

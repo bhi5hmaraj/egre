@@ -58,9 +58,10 @@ export const newEntry = (
     sourceRef: null,
   })
 
-// A spend of `amount` paise from Asha's custody into Expenses:Accommodation.
+// A spend of `amount` paise from the ledger's bank account into
+// Expenses:Accommodation. A bank account needs no member, so it fits any ledger.
 export const spend = (amount: number) =>
-  newEntry([posting("Expenses:Accommodation", amount), posting("Assets:Custody:asha", -amount)])
+  newEntry([posting("Expenses:Accommodation", amount), posting("Assets:Bank:main", -amount)])
 
 export const append = (ledgerId: LedgerId, entry: NewEntry) =>
   asCommand(
