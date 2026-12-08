@@ -98,27 +98,29 @@ const onEntry = (relation: EntryRelation): Who => ({ _tag: "entry", relation })
 export interface Rule {
   readonly effects: ReadonlyArray<EffectTag>
   readonly who: Who
-  // Whether the command names a ledger in its input: the log row's ledger.
-  readonly onLedger: boolean
+  // Where the log row's ledger comes from: the input, or the result of a
+  // command that makes its ledger or finds it from a token. A failed run of
+  // the second kind is logged without a ledger.
+  readonly ledger: "input" | "result"
 }
 
 // The rule of every command. A read is not logged; reads and drafts are open
 // to agents, posts and admin commands are not (D39).
 export const rules: { readonly [N in CommandName]: Rule } = {
-  "event.create": { effects: ["admin"], who: signedIn, onLedger: false },
-  "member.add": { effects: ["draft"], who: onLedger("can_manage_members"), onLedger: true },
-  "member.list": { effects: ["read"], who: onLedger("can_view_member_detail"), onLedger: true },
-  "role.grant": { effects: ["admin"], who: onLedger("can_manage_roles"), onLedger: true },
-  "role.revoke": { effects: ["admin"], who: onLedger("can_manage_roles"), onLedger: true },
-  "entry.record": { effects: ["post"], who: onLedger("can_record_money"), onLedger: true },
-  "entry.reverse": { effects: ["post"], who: onEntry("can_reverse"), onLedger: true },
-  "entry.list": { effects: ["read"], who: onLedger("can_export_full"), onLedger: true },
-  "balances.get": { effects: ["read"], who: onLedger("can_view_member_detail"), onLedger: true },
-  "ledger.export": { effects: ["read"], who: onLedger("can_export_full"), onLedger: true },
-  "invite.create": { effects: ["admin"], who: onLedger("can_manage_members"), onLedger: true },
-  "invite.claim": { effects: ["admin"], who: signedIn, onLedger: false },
-  "invite.revoke": { effects: ["admin"], who: onLedger("can_manage_members"), onLedger: true },
-  "command.history": { effects: ["read"], who: onLedger("can_export_full"), onLedger: true },
+  "event.create": { effects: ["admin"], who: signedIn, ledger: "result" },
+  "member.add": { effects: ["draft"], who: onLedger("can_manage_members"), ledger: "input" },
+  "member.list": { effects: ["read"], who: onLedger("can_view_member_detail"), ledger: "input" },
+  "role.grant": { effects: ["admin"], who: onLedger("can_manage_roles"), ledger: "input" },
+  "role.revoke": { effects: ["admin"], who: onLedger("can_manage_roles"), ledger: "input" },
+  "entry.record": { effects: ["post"], who: onLedger("can_record_money"), ledger: "input" },
+  "entry.reverse": { effects: ["post"], who: onEntry("can_reverse"), ledger: "input" },
+  "entry.list": { effects: ["read"], who: onLedger("can_export_full"), ledger: "input" },
+  "balances.get": { effects: ["read"], who: onLedger("can_view_member_detail"), ledger: "input" },
+  "ledger.export": { effects: ["read"], who: onLedger("can_export_full"), ledger: "input" },
+  "invite.create": { effects: ["admin"], who: onLedger("can_manage_members"), ledger: "input" },
+  "invite.claim": { effects: ["admin"], who: signedIn, ledger: "result" },
+  "invite.revoke": { effects: ["admin"], who: onLedger("can_manage_members"), ledger: "input" },
+  "command.history": { effects: ["read"], who: onLedger("can_export_full"), ledger: "input" },
 }
 
 const refusedToAgents: ReadonlyArray<EffectTag> = ["post", "admin"]

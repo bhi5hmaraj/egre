@@ -57,6 +57,10 @@ export interface Step {
   readonly changes: ReadonlyArray<RowChange>
 }
 
+// Every person signed up with the address <their id>@example.com: the test
+// user directory, a fact of the world the model runs in.
+export const emailOf = (user: string) => `${user}@example.com`
+
 // How long an invite lives (D48).
 const day = 24 * 60 * 60 * 1000
 export const inviteLifetime = { member: 30 * day, admin: 7 * day, open: 30 * day } as const
@@ -222,13 +226,19 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
 
   "role.grant": (s, input) => done(null, withGrant(s, { ledgerId: input.ledgerId, userId: input.userId, role: input.role })),
 
-  "role.revoke": (s, input) =>
-    done(null, {
+  "role.revoke": (s, input) => {
+    // D46: an event always keeps an owner.
+    const others = s.grants.filter((g) =>
+      g.ledgerId === input.ledgerId && g.role === "owner" && g.userId !== input.userId
+    )
+    if (input.role === "owner" && others.length === 0) return fail("Conflict")
+    return done(null, {
       ...s,
       grants: s.grants.filter((g) =>
         !(g.ledgerId === input.ledgerId && g.userId === input.userId && g.role === input.role)
       ),
-    }),
+    })
+  },
 
   "entry.record": (s, input, { user, fresh }) => {
     // Every member the form names is a member of this ledger, by that handle.
@@ -285,6 +295,8 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
   "invite.create": (s, input, { fresh }) => {
     if (input.kind === "member" && input.memberId === null) return fail("InvalidInput")
     if (input.kind === "admin" && input.email === null) return fail("InvalidInput")
+    // Open join links are off (D48, D49).
+    if (input.kind === "open") return fail("InvalidInput")
     if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
     if (input.memberId !== null && !membersIn(s, input.ledgerId).some((m) => m.id === input.memberId)) {
       return fail("NotFound")
@@ -312,6 +324,11 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
     if (invite.revoked) return fail("InviteUnusable", "revoked")
     if (invite.claimedBy !== null) return fail("InviteUnusable", "claimed")
     if (invite.expiresAt <= s.now) return fail("InviteUnusable", "expired")
+    // D48: an invite bound to an email is only for the person with that
+    // address, in any case of letters.
+    if (invite.email !== null && invite.email.toLowerCase() !== emailOf(userId).toLowerCase()) {
+      return fail("Forbidden")
+    }
     const result = { ledgerId: invite.ledgerId, memberId: invite.kind === "member" ? invite.memberId : null }
     switch (invite.kind) {
       // Many people use an open link, so it is never marked claimed.
@@ -370,14 +387,22 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
 // ---------------------------------------------------------------------------
 // One step
 
-const ledgerOf = (call: Call): string | null =>
-  rules[call.name].onLedger ? (call.input as { readonly ledgerId: string }).ledgerId : null
+const inputLedger = (call: Call): string | null =>
+  rules[call.name].ledger === "input" ? (call.input as { readonly ledgerId: string }).ledgerId : null
+
+// The ledger a successful command names in its result.
+const resultLedger = (call: Call, value: unknown): string | null =>
+  call.name === "event.create"
+    ? (value as { readonly ledger: { readonly id: string } }).ledger.id
+    : call.name === "invite.claim"
+    ? (value as { readonly ledgerId: string }).ledgerId
+    : null
 
 // Runs one command in the model: permission first, then the command's own
 // rules. A write command leaves one log row, whether it succeeded or not.
 export const step = (s: State, call: Call, fresh: Fresh): Step => {
   const user = userOf(call.actor)
-  const ledgerId = ledgerOf(call)
+  const ledgerId = inputLedger(call)
   const entryId = call.name === "entry.reverse" ? (call.input as In<"entry.reverse">).entryId : undefined
   const refused = refusal(s, call.name, call.actor, {
     ...(ledgerId === null ? {} : { ledgerId }),
@@ -386,13 +411,17 @@ export const step = (s: State, call: Call, fresh: Fresh): Step => {
   const body = bodies[call.name] as Body<CommandName>
   const result: Fail | Done = refused !== undefined ? fail(refused) : body(s, call.input as never, { user, fresh })
   const after = result._tag === "done" ? result.state : s
+  // A ledger known only from the result is logged with the roles the
+  // command left the person with there (D50).
+  const fromResult = rules[call.name].ledger === "result"
+  const logLedger = !fromResult ? ledgerId : result._tag === "done" ? resultLedger(call, result.value) : null
   const row: LogRow | undefined = isWrite(call.name)
     ? {
       name: call.name,
-      ledgerId,
+      ledgerId: logLedger,
       actor: call.actor,
       // D50: the roles held when the command ran.
-      roles: user !== null && ledgerId !== null ? rolesOf(s, user, ledgerId) : [],
+      roles: user !== null && logLedger !== null ? rolesOf(fromResult ? after : s, user, logLedger) : [],
       status: result._tag === "done" ? "succeeded" : "failed",
       error: result._tag === "done" ? null : result.error,
       selfApproved: result._tag === "done" ? result.selfApproved ?? false : false,

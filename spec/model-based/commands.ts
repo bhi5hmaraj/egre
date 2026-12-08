@@ -2,9 +2,9 @@
 // precondition on the model state, and how its picks become a call. The
 // model's transition for the call is in spec/model/model.ts.
 import type { CommandName } from "@egre/commands"
-import { Email, EntryId, EntrySeq, Handle, InviteId, Slug } from "@egre/domain"
+import { Email, EntryId, EntrySeq, Handle, InviteId, Slug, UserActor } from "@egre/domain"
 import fc from "fast-check"
-import type { Call } from "../model/model.ts"
+import { type Call, emailOf } from "../model/model.ts"
 import type { Invite, State } from "../model/state.ts"
 import {
   type ActorPick,
@@ -55,11 +55,11 @@ const sometimes = <A>(arbitrary: fc.Arbitrary<A>) =>
 
 // Any invite; one that can be used now; one that has been claimed, or
 // revoked; or none.
-type InvitePick = Existing | { readonly _tag: "usable" | "claimed" | "revoked"; readonly n: number }
+type InvitePick = Existing | { readonly _tag: "usable" | "claimed" | "revoked" | "expired"; readonly n: number }
 const inviteOrUsed: fc.Arbitrary<InvitePick> = fc.oneof(
   { weight: 3, arbitrary: existing(3) },
-  ...(["usable", "claimed", "revoked"] as const).map((_tag, i) => ({
-    weight: [3, 3, 1][i]!,
+  ...(["usable", "claimed", "revoked", "expired"] as const).map((_tag, i) => ({
+    weight: [3, 3, 1, 1][i]!,
     arbitrary: fc.nat(99).map((n): InvitePick => ({ _tag, n })),
   })),
 )
@@ -69,6 +69,7 @@ const pickInvite = (s: State, pick: InvitePick) => {
     usable: (i: Invite) => !i.revoked && i.claimedBy === null && i.expiresAt > s.now,
     claimed: (i: Invite) => i.claimedBy !== null,
     revoked: (i: Invite) => i.revoked,
+    expired: (i: Invite) => i.expiresAt <= s.now,
   }[pick._tag]
   const known = { _tag: "known", n: pick.n } as const
   return pickKnown(s.invites.filter(matches), known) ?? pickKnown(s.invites, known)
@@ -215,7 +216,8 @@ export const modelCommands = {
     weight: 5,
     input: fc.record({
       ledger: ledgerPick,
-      kind: fc.constantFrom("member" as const, "admin" as const, "open" as const),
+      // Open links are refused (D49); a few runs still ask for one.
+      kind: fc.constantFrom("member" as const, "member" as const, "admin" as const, "admin" as const, "open" as const),
       // Mostly a member of this ledger, sometimes of another; null 1 time in 6.
       member: fc.option(
         fc.record({
@@ -225,7 +227,19 @@ export const modelCommands = {
         }),
         { freq: 6 },
       ),
-      email: fc.option(fc.constant("new@example.com"), { freq: 6 }),
+      // Mostly one of the people's addresses, in any case of letters, so a
+      // claim by them works and by anyone else is refused (D48).
+      email: fc.option(
+        fc.oneof(
+          { weight: 4, arbitrary: fc.record({ who: fc.constantFrom(...people), upper: fc.boolean() }) },
+          { weight: 1, arbitrary: fc.constant(null) },
+        ).map((e) => {
+          if (e === null) return "new@example.com"
+          const address = emailOf(e.who)
+          return e.upper ? address.toUpperCase() : address
+        }),
+        { freq: 6 },
+      ),
     }),
     ready: hasLedger,
     resolve: (s, input, actor) =>
@@ -243,11 +257,18 @@ export const modelCommands = {
     weight: 6,
     input: fc.record({ invite: inviteOrUsed }),
     ready: (s) => s.invites.length > 0,
-    resolve: (s, input, actor) => ({
-      name: "invite.claim",
-      input: { token: pickInvite(s, input.invite)?.token ?? `no-such-token-${input.invite._tag}` },
-      actor: resolveActor(s, actor, null),
-    }),
+    resolve: (s, input, actor) => {
+      const invite = pickInvite(s, input.invite)
+      // The "manager" pick is the person the invite is addressed to, if any.
+      const addressee = people.find((u) => emailOf(u) === invite?.email?.toLowerCase())
+      return {
+        name: "invite.claim",
+        input: { token: invite?.token ?? `no-such-token-${input.invite._tag}` },
+        actor: actor.kind === "manager" && addressee !== undefined
+          ? new UserActor({ userId: addressee })
+          : resolveActor(s, actor, null),
+      }
+    },
   }),
 
   "invite.revoke": make({

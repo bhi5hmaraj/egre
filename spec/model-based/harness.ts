@@ -33,7 +33,7 @@ const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
   "member.add": ["Conflict"],
   "member.list": [],
   "role.grant": [],
-  "role.revoke": [],
+  "role.revoke": ["Conflict"],
   "entry.record": ["InvalidEntry"],
   "entry.reverse": ["Conflict", "NotFound"],
   "entry.list": [],
@@ -41,6 +41,7 @@ const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
   "ledger.export": [],
   "invite.create": ["InvalidInput", "NotFound"],
   "invite.claim": [
+    "Forbidden",
     "Conflict",
     "InviteUnusable:unknown",
     "InviteUnusable:revoked",
