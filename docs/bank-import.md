@@ -59,4 +59,4 @@ A change of model or prompt ships only if it does not make these worse.
 
 ## Access
 
-Only treasurers import and review statements. Auditors can read imports. Uploaded files are stored encrypted, and the raw file is deleted after a retention period that the org sets, while the posted entries remain. See `bank_import` in [../authz/model.fga](../authz/model.fga).
+Only treasurers import and review statements. Auditors can read imports. Uploaded files are stored encrypted, and the raw file is deleted after a retention period that the org sets, while the posted entries remain. See `bank_import` in [../modules/accounting/accounting.fga](../modules/accounting/accounting.fga).

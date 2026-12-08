@@ -159,7 +159,7 @@ pnpm test:nightly
 ```
 
 ```bash
-fga model test --tests authz/model.fga.yaml
+fga model test --tests fga.tests.yaml
 ```
 
 | When | What runs |

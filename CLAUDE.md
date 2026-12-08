@@ -8,7 +8,7 @@ Egre keeps the books of groups and events with double-entry accounting. Read [RE
 
 - **Decisions.** Never change a decision in place. Add a new decision that supersedes it, and mark the old one "Superseded by Dnn". A change of status is the only edit allowed.
 - **Writing.** Docs use plain, short sentences. One idea per sentence, active voice, no jargon that a careful reader would have to look up.
-- **The permission model.** After any change to [authz/model.fga](authz/model.fga), run `fga model test --tests authz/model.fga.yaml`. Every test must pass.
+- **The permission model.** After any change to the model ([fga.mod](fga.mod), [packages/authz/core.fga](packages/authz/core.fga) or a module's `.fga` file), run `pnpm test:authz` (`fga model test --tests fga.tests.yaml`). Every test must pass.
 - **Ask first** before you add a dependency, change `tsconfig.json`, or change a decision.
 - **The specification in `spec/`** (model, properties, scenarios, guards, golden files, regressions) may be added to. Do not remove or weaken anything there without a person's approval (D66). When a test fails, fix the code, not the test.
 
@@ -248,5 +248,5 @@ pnpm test
 Now:
 
 ```bash
-fga model test --tests authz/model.fga.yaml
+fga model test --tests fga.tests.yaml
 ```

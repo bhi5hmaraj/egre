@@ -1,6 +1,6 @@
 # Roles, permissions and visibility
 
-Egre decides who may do and see what with [OpenFGA](https://openfga.dev) (D7). The model is [../authz/model.fga](../authz/model.fga), and [../authz/model.fga.yaml](../authz/model.fga.yaml) tests it.
+Egre decides who may do and see what with [OpenFGA](https://openfga.dev) (D7). The model is split by module (D76): [../fga.mod](../fga.mod) lists [../packages/authz/core.fga](../packages/authz/core.fga) (users, orgs, spaces, members) and [../modules/accounting/accounting.fga](../modules/accounting/accounting.fga) (ledgers, entries, receipts, bank imports). [../fga.tests.yaml](../fga.tests.yaml) tests them together.
 
 ## Roles
 

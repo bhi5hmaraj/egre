@@ -51,10 +51,10 @@ One backend serves every client (D19): a TypeScript modular monolith written wit
 | [docs/testing.md](docs/testing.md) | How Egre is tested: properties, model-based tests, scenarios, faults and database guards |
 | [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md) | The plan for splitting Egre into a core and modules |
 | [docs/decisions.md](docs/decisions.md) | Every important decision: context, alternatives, trade-offs and the choice. Open questions |
-| [authz/model.fga](authz/model.fga) | The OpenFGA model, tested by [authz/model.fga.yaml](authz/model.fga.yaml) |
+| [fga.mod](fga.mod) | The OpenFGA model: the core in [packages/authz/core.fga](packages/authz/core.fga), and each module's own file, such as [modules/accounting/accounting.fga](modules/accounting/accounting.fga). Tested by [fga.tests.yaml](fga.tests.yaml) |
 
 Test the authorization model with the [OpenFGA CLI](https://github.com/openfga/cli):
 
 ```bash
-fga model test --tests authz/model.fga.yaml
+fga model test --tests fga.tests.yaml
 ```
