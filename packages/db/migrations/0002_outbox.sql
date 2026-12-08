@@ -8,7 +8,8 @@
 CREATE TABLE authz_outbox (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   -- Filled from the running command, so no tuple is queued outside a command.
-  -- The command's log row must exist by commit.
+  -- The app cannot set it (see the grants), and authz_outbox_command checks
+  -- at commit that the command was logged in this transaction (D36).
   command_id uuid NOT NULL DEFAULT egre_command_id(),
   -- Arrays of OpenFGA tuple keys: { user, relation, object, condition? }.
   writes     jsonb NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(writes) = 'array'),
@@ -22,7 +23,17 @@ CREATE TABLE authz_outbox (
 CREATE INDEX authz_outbox_unsent ON authz_outbox (id) WHERE sent_at IS NULL;
 CREATE INDEX authz_outbox_command ON authz_outbox (command_id);
 
--- The app queues rows and marks them sent. It cannot change what a row says
--- or delete it.
-GRANT SELECT, INSERT ON authz_outbox TO egre_app;
+-- A row names a successful draft, post or admin command whose log row was
+-- written in the same transaction, as for entries and row changes. So the app
+-- cannot queue a tuple outside a command, or file one under an earlier
+-- command (D36, D38).
+CREATE CONSTRAINT TRIGGER authz_outbox_command
+  AFTER INSERT ON authz_outbox
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION egre_check_command('draft', 'post', 'admin');
+
+-- The app queues rows and marks them sent. It cannot name the command, change
+-- what a row says, or delete it.
+GRANT SELECT ON authz_outbox TO egre_app;
+GRANT INSERT (writes, deletes) ON authz_outbox TO egre_app;
 GRANT UPDATE (sent_at) ON authz_outbox TO egre_app;
