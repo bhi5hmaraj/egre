@@ -4,6 +4,7 @@ import {
   conditionalRelationsOf,
   CoreRelations,
   ensureModel,
+  ensureStore,
   FgaConfig,
   loadModel,
   modelFromDsl,
@@ -76,12 +77,24 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
       yield* fga.deleteStore(storeId)
     }))
 
+  it.effect("ensureStore creates the named store once, then finds it", () =>
+    Effect.gen(function* () {
+      const fga = yield* OpenFga
+      const name = `egre-ensure-${Date.now()}`
+      assert.isTrue(Option.isNone(yield* fga.findStore(name)))
+      const created = yield* ensureStore(name)
+      const found = yield* ensureStore(name)
+      assert.strictEqual(found, created)
+      assert.deepStrictEqual(yield* fga.findStore(name), Option.some(created))
+      yield* fga.deleteStore(created)
+    }))
+
   it.effect("the application layer reads its store and model from FgaConfig", () =>
     Effect.gen(function* () {
       const fga = yield* OpenFga
       const storeId = yield* fga.createStore("egre-test-config")
       const config = (modelId: Option.Option<string>) =>
-        Layer.succeed(FgaConfig, { apiUrl: fga.apiUrl, apiToken: Option.none(), storeId, modelId })
+        Layer.succeed(FgaConfig, { apiUrl: fga.apiUrl, apiToken: Option.none(), storeId: Option.some(storeId), modelId })
       const useIt = Effect.gen(function* () {
         const authz = yield* Authz
         yield* authz.grantRole(spaces.coorg, "owner", Grantee.user(users.tara))

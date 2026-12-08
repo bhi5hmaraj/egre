@@ -133,7 +133,7 @@ const dispatcherLayer = Dispatcher.layer(modules, { defaultModules }).pipe(
         FgaConfig.of({
           apiUrl: process.env.EGRE_OPENFGA_URL!,
           apiToken: Option.none(),
-          storeId: app.storeId,
+          storeId: Option.some(app.storeId),
           modelId: Option.none(),
         })),
     ),

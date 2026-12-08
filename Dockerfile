@@ -26,8 +26,7 @@ COPY spec/package.json spec/
 
 # The web app, built to apps/web/dist.
 FROM manifests AS web
-# The store is a build cache, not part of the image.
-RUN --mount=type=secret,id=ca --mount=type=cache,id=pnpm-store,target=/pnpm/store NODE_EXTRA_CA_CERTS=/run/secrets/ca \
+RUN --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca \
     pnpm install --frozen-lockfile --ignore-scripts --filter @egre/web
 COPY apps/web apps/web
 RUN pnpm --filter @egre/web build
@@ -35,8 +34,7 @@ RUN pnpm --filter @egre/web build
 # The API with its production dependencies only, and the web build.
 FROM manifests AS app
 ENV NODE_ENV=production
-# The store is a build cache, not part of the image.
-RUN --mount=type=secret,id=ca --mount=type=cache,id=pnpm-store,target=/pnpm/store NODE_EXTRA_CA_CERTS=/run/secrets/ca \
+RUN --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca \
     pnpm install --frozen-lockfile --prod --ignore-scripts --filter "@egre/api..."
 COPY fga.mod ./
 COPY packages packages

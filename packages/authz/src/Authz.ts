@@ -262,11 +262,15 @@ export class Authz extends Context.Service<
     Authz,
     Effect.gen(function* () {
       const config = yield* FgaConfig
-      const modelId = yield* Option.match(config.modelId, {
-        onNone: () => ensureModel(config.storeId),
+      const storeId = yield* Option.match(config.storeId, {
+        onNone: () => ensureStore(defaultStoreName),
         onSome: Effect.succeed,
       })
-      return yield* Authz.make(config.storeId, modelId)
+      const modelId = yield* Option.match(config.modelId, {
+        onNone: () => ensureModel(storeId),
+        onSome: Effect.succeed,
+      })
+      return yield* Authz.make(storeId, modelId)
     }),
   )
 
@@ -289,6 +293,16 @@ export class Authz extends Context.Service<
     }),
   )
 }
+
+// The store Egre uses when FGA_STORE_ID is not set.
+export const defaultStoreName = "egre"
+
+// The id of the store with this name, created when there is none.
+export const ensureStore = Effect.fn("Authz.ensureStore")(function* (name: string) {
+  const fga = yield* OpenFga
+  const found = yield* fga.findStore(name)
+  return Option.isSome(found) ? found.value : yield* fga.createStore(name)
+})
 
 // Write the model of fga.mod to the store unless the latest model there is the
 // same, and return the id of the model to use.

@@ -19,7 +19,7 @@ Railway's Postgres gives one superuser, `postgres`. Egre uses it as the **owner*
 - The owner must be allowed to create roles. Railway's `postgres` user is a superuser, so it is. With an owner that may not, egre logs a warning, and someone runs `ALTER ROLE egre_app PASSWORD '...'` once.
 - Better Auth creates its own tables in the schema `auth`, as the owner, at startup.
 
-For OpenFGA, create a second database in the same server once, from Railway's Postgres console:
+OpenFGA needs a database of its own. Either add a second Railway Postgres for it (what the `egre` project does: no step by hand), or create a second database in the same server once, from Railway's Postgres console:
 
 ```sql
 CREATE DATABASE openfga;
@@ -42,15 +42,7 @@ Run `openfga/openfga:v1.23.0` with a Postgres datastore.
 - **Start command:** `openfga run`.
 - Do not give OpenFGA a public domain. egre reaches it on the private network.
 
-**Create the store once.** egre needs a store id. From a Railway shell on the OpenFGA service, or with the [fga CLI](https://github.com/openfga/cli):
-
-```bash
-curl -s -X POST http://localhost:8080/stores \
-  -H "authorization: Bearer $OPENFGA_AUTHN_PRESHARED_KEYS" \
-  -H 'content-type: application/json' -d '{"name":"egre"}'
-```
-
-Put the `id` it returns in egre's `FGA_STORE_ID`. egre writes the permission model (`fga.mod`) to the store at startup when the store's latest model differs, unless `FGA_MODEL_ID` pins one.
+**The store.** egre uses the store named `egre`, and creates it at startup when there is none, so a fresh OpenFGA needs no step by hand. `FGA_STORE_ID` pins another store. egre writes the permission model (`fga.mod`) to the store at startup when the store's latest model differs, unless `FGA_MODEL_ID` pins one.
 
 ## egre
 
@@ -62,7 +54,7 @@ Build from the repository's `Dockerfile`. Set the health check path to `/healthz
 | `DATABASE_URL` | yes | `postgres://egre_app:<a new password>@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/${{Postgres.PGDATABASE}}`: the app's role. Choose the password; egre sets it at startup |
 | `DATABASE_MAX_CONNECTIONS` | no | The app's pool size (default 10) |
 | `FGA_API_URL` | yes | `http://${{OpenFGA.RAILWAY_PRIVATE_DOMAIN}}:8080` |
-| `FGA_STORE_ID` | yes | The store id from above |
+| `FGA_STORE_ID` | no | Pins a store; without it, egre uses or creates the store named `egre` |
 | `FGA_API_TOKEN` | yes, with preshared keys | The same key as `OPENFGA_AUTHN_PRESHARED_KEYS` |
 | `FGA_MODEL_ID` | no | Pins a model; without it, egre writes `fga.mod` when it changed |
 | `BETTER_AUTH_SECRET` | yes | At least 32 random characters. egre refuses to start with fewer |

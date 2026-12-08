@@ -65,6 +65,9 @@ const ErrorBody = Schema.Struct({
 })
 
 const CreateStoreResponse = Schema.Struct({ id: Schema.String })
+const ListStoresResponse = Schema.Struct({
+  stores: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+})
 const WriteModelResponse = Schema.Struct({ authorization_model_id: Schema.String })
 const ReadModelsResponse = Schema.Struct({
   authorization_models: Schema.Array(
@@ -158,6 +161,8 @@ export class OpenFga extends Context.Service<
   {
     readonly apiUrl: string
     readonly createStore: (name: string) => Effect.Effect<string>
+    // The id of a store with this name, if one exists.
+    readonly findStore: (name: string) => Effect.Effect<Option.Option<string>>
     readonly deleteStore: (storeId: string) => Effect.Effect<void>
     readonly writeModel: (storeId: string, model: AuthorizationModel) => Effect.Effect<string>
     readonly latestModel: (storeId: string) => Effect.Effect<Option.Option<StoredModel>>
@@ -245,6 +250,16 @@ export class OpenFga extends Context.Service<
     const createStore = Effect.fn("OpenFga.createStore")(function* (name: string) {
       const store = yield* send("createStore", "setup", post("/stores", { name }), CreateStoreResponse)
       return store.id
+    })
+
+    const findStore = Effect.fn("OpenFga.findStore")(function* (name: string) {
+      const page = yield* send(
+        "findStore",
+        "setup",
+        HttpClientRequest.get("/stores").pipe(HttpClientRequest.setUrlParam("name", name)),
+        ListStoresResponse,
+      )
+      return Option.map(Option.fromNullishOr(page.stores.find((s) => s.name === name)), (s) => s.id)
     })
 
     const deleteStore = Effect.fn("OpenFga.deleteStore")(function* (storeId: string) {
@@ -370,6 +385,7 @@ export class OpenFga extends Context.Service<
     return OpenFga.of({
       apiUrl: options.apiUrl,
       createStore,
+      findStore,
       deleteStore,
       writeModel,
       latestModel,

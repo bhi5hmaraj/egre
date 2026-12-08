@@ -8,7 +8,9 @@ export class FgaConfig extends Context.Service<
     readonly apiUrl: string
     // The preshared key, when OpenFGA requires one (D28).
     readonly apiToken: Option.Option<Redacted.Redacted>
-    readonly storeId: string
+    // When absent, the layer uses the store named "egre", and creates it if
+    // there is none, so a fresh OpenFGA needs no step by hand.
+    readonly storeId: Option.Option<string>
     // When absent, the layer writes the model of fga.mod to the store at startup,
     // unless the latest model there is already the same, and uses that.
     readonly modelId: Option.Option<string>
@@ -20,7 +22,7 @@ export class FgaConfig extends Context.Service<
       return FgaConfig.of({
         apiUrl: yield* Config.schema(Schema.NonEmptyString, "FGA_API_URL"),
         apiToken: yield* Config.option(Config.Redacted("FGA_API_TOKEN")),
-        storeId: yield* Config.schema(Schema.NonEmptyString, "FGA_STORE_ID"),
+        storeId: yield* Config.option(Config.schema(Schema.NonEmptyString, "FGA_STORE_ID")),
         modelId: yield* Config.option(Config.schema(Schema.NonEmptyString, "FGA_MODEL_ID")),
       })
     }),
