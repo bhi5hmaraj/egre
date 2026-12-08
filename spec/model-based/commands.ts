@@ -1,0 +1,288 @@
+// One model command for each catalog command (D64): an input generator, a
+// precondition on the model state, and how its picks become a call. The
+// model's transition for the call is in spec/model/model.ts.
+import type { CommandName } from "@egre/commands"
+import { Email, EntryId, EntrySeq, Handle, InviteId, Slug } from "@egre/domain"
+import fc from "fast-check"
+import type { Call } from "../model/model.ts"
+import type { Invite, State } from "../model/state.ts"
+import {
+  type ActorPick,
+  type Existing,
+  existing,
+  formPick,
+  handles,
+  type LedgerPick,
+  ledgerPick,
+  people,
+  resolveActor,
+  resolveForm,
+  resolveLedger,
+  resolveMember,
+} from "./generators.ts"
+
+export interface ModelCommand<N extends CommandName, A> {
+  // How often the generator picks it, against the others.
+  readonly weight: number
+  readonly input: fc.Arbitrary<A>
+  // Whether the command makes sense in this state. A command that fails its
+  // precondition is skipped, not run.
+  readonly ready: (s: State) => boolean
+  readonly resolve: (s: State, input: A, actor: ActorPick) => Call<N>
+}
+
+const hasLedger = (s: State) => s.ledgers.length > 0
+const noId = "00000000-0000-0000-0000-000000000000"
+
+const pickKnown = <T>(list: ReadonlyArray<T>, pick: Existing): T | undefined =>
+  pick._tag === "known" && list.length > 0 ? list[pick.n % list.length] : undefined
+
+// A call on one ledger, with an actor chosen for that ledger.
+const onLedger = <N extends CommandName, I extends { readonly ledgerId: string }>(
+  name: N,
+  s: State,
+  pick: LedgerPick,
+  actor: ActorPick,
+  rest: (ledgerId: string) => Omit<I, "ledgerId">,
+): Call<N> => {
+  const ledgerId = resolveLedger(s, pick)
+  return { name, input: { ledgerId, ...rest(ledgerId) } as never, actor: resolveActor(s, actor, ledgerId) }
+}
+
+// A value 1 time in 4, else null.
+const sometimes = <A>(arbitrary: fc.Arbitrary<A>) =>
+  fc.oneof({ weight: 3, arbitrary: fc.constant(null) }, { weight: 1, arbitrary })
+
+// Any invite; one that can be used now; one that has been claimed, or
+// revoked; or none.
+type InvitePick = Existing | { readonly _tag: "usable" | "claimed" | "revoked"; readonly n: number }
+const inviteOrUsed: fc.Arbitrary<InvitePick> = fc.oneof(
+  { weight: 3, arbitrary: existing(3) },
+  ...(["usable", "claimed", "revoked"] as const).map((_tag, i) => ({
+    weight: [3, 3, 1][i]!,
+    arbitrary: fc.nat(99).map((n): InvitePick => ({ _tag, n })),
+  })),
+)
+const pickInvite = (s: State, pick: InvitePick) => {
+  if (pick._tag === "known" || pick._tag === "unknown") return pickKnown(s.invites, pick)
+  const matches = {
+    usable: (i: Invite) => !i.revoked && i.claimedBy === null && i.expiresAt > s.now,
+    claimed: (i: Invite) => i.claimedBy !== null,
+    revoked: (i: Invite) => i.revoked,
+  }[pick._tag]
+  const known = { _tag: "known", n: pick.n } as const
+  return pickKnown(s.invites.filter(matches), known) ?? pickKnown(s.invites, known)
+}
+
+const make = <N extends CommandName, A>(command: ModelCommand<N, A>) => command
+
+export const modelCommands = {
+  "event.create": make({
+    weight: 3,
+    input: fc.record({
+      slug: fc.constantFrom("coorg", "hampi"),
+      name: fc.constantFrom("Coorg retreat", "Hampi trip"),
+      handle: fc.constantFrom(...handles),
+    }),
+    ready: (s) => s.ledgers.length < 4,
+    resolve: (s, input, actor) => ({
+      name: "event.create",
+      input: {
+        slug: Slug.make(input.slug),
+        name: input.name,
+        handle: Handle.make(input.handle),
+        displayName: input.handle,
+      },
+      actor: resolveActor(s, actor, null),
+    }),
+  }),
+
+  "member.add": make({
+    weight: 4,
+    input: fc.record({ ledger: ledgerPick, handle: fc.constantFrom(...handles), email: fc.boolean() }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("member.add", s, input.ledger, actor, () => ({
+        handle: Handle.make(input.handle),
+        displayName: input.handle,
+        email: input.email ? Email.make(`${input.handle}@example.com`) : null,
+      })),
+  }),
+
+  "member.list": make({
+    weight: 2,
+    input: fc.record({ ledger: ledgerPick }),
+    ready: hasLedger,
+    resolve: (s, input, actor) => onLedger("member.list", s, input.ledger, actor, () => ({})),
+  }),
+
+  "role.grant": make({
+    weight: 3,
+    input: fc.record({
+      ledger: ledgerPick,
+      user: fc.constantFrom(...people),
+      role: fc.constantFrom("owner" as const, "admin" as const, "participant" as const),
+    }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("role.grant", s, input.ledger, actor, () => ({ userId: input.user, role: input.role })),
+  }),
+
+  "role.revoke": make({
+    weight: 2,
+    input: fc.record({
+      ledger: ledgerPick,
+      user: fc.constantFrom(...people),
+      role: fc.constantFrom("owner" as const, "admin" as const, "participant" as const),
+    }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("role.revoke", s, input.ledger, actor, () => ({ userId: input.user, role: input.role })),
+  }),
+
+  "entry.record": make({
+    weight: 6,
+    input: fc.record({ ledger: ledgerPick, form: formPick }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("entry.record", s, input.ledger, actor, (ledgerId) => ({ form: resolveForm(s, ledgerId, input.form) })),
+  }),
+
+  "entry.reverse": make({
+    weight: 5,
+    input: fc.record({
+      // Any entry; one that has been reversed already; or none.
+      entry: fc.oneof(
+        { weight: 5, arbitrary: existing(1) },
+        { weight: 4, arbitrary: fc.nat(99).map((n) => ({ _tag: "reversed", n }) as const) },
+      ),
+      // Usually the entry's own ledger; sometimes another one.
+      elsewhere: sometimes(ledgerPick),
+      reason: fc.constantFrom("Typed the wrong amount", "Duplicate", "Wrong payer", "Paid twice", " "),
+    }),
+    ready: (s) => s.entries.length > 0,
+    resolve: (s, input, actor) => {
+      const reversed = s.entries.filter((e) => s.entries.some((r) => r.reversesId === e.id))
+      const entry = input.entry._tag === "reversed"
+        ? pickKnown(reversed, { _tag: "known", n: input.entry.n }) ?? pickKnown(s.entries, { _tag: "known", n: input.entry.n })
+        : pickKnown(s.entries, input.entry)
+      const ledgerId = input.elsewhere === null && entry !== undefined
+        ? entry.ledgerId
+        : resolveLedger(s, input.elsewhere ?? { _tag: "known", n: 0 })
+      return {
+        name: "entry.reverse",
+        input: {
+          ledgerId: ledgerId as never,
+          entryId: entry?.id ?? EntryId.make(input.entry._tag === "unknown" ? input.entry.id : noId),
+          reason: input.reason,
+        },
+        // The actor is chosen for the entry's ledger, where the permission is.
+        actor: resolveActor(s, actor, entry?.ledgerId ?? ledgerId),
+      }
+    },
+  }),
+
+  "entry.list": make({
+    weight: 2,
+    input: fc.record({
+      ledger: ledgerPick,
+      afterSeq: fc.option(fc.integer({ min: 1, max: 4 }), { nil: undefined }),
+      limit: fc.option(fc.integer({ min: 1, max: 4 }), { nil: undefined }),
+    }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("entry.list", s, input.ledger, actor, () => ({
+        ...(input.afterSeq === undefined ? {} : { afterSeq: EntrySeq.make(input.afterSeq) }),
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
+      })),
+  }),
+
+  "balances.get": make({
+    weight: 2,
+    input: fc.record({ ledger: ledgerPick }),
+    ready: hasLedger,
+    resolve: (s, input, actor) => onLedger("balances.get", s, input.ledger, actor, () => ({})),
+  }),
+
+  "ledger.export": make({
+    weight: 2,
+    input: fc.record({ ledger: ledgerPick }),
+    ready: hasLedger,
+    resolve: (s, input, actor) => onLedger("ledger.export", s, input.ledger, actor, () => ({})),
+  }),
+
+  "invite.create": make({
+    weight: 5,
+    input: fc.record({
+      ledger: ledgerPick,
+      kind: fc.constantFrom("member" as const, "admin" as const, "open" as const),
+      // Mostly a member of this ledger, sometimes of another; null 1 time in 6.
+      member: fc.option(
+        fc.record({
+          from: fc.constantFrom("here", "here", "here", "here", "elsewhere"),
+          n: fc.nat(99),
+          ghost: fc.uuid(),
+        }),
+        { freq: 6 },
+      ),
+      email: fc.option(fc.constant("new@example.com"), { freq: 6 }),
+    }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("invite.create", s, input.ledger, actor, (ledgerId) => ({
+        kind: input.kind,
+        // Only a member link names a member, unless the pick says otherwise.
+        memberId: input.member === null || (input.kind !== "member" && input.member.from === "here")
+          ? null
+          : resolveMember(s, ledgerId, input.member).id,
+        email: input.email === null ? null : Email.make(input.email),
+      })),
+  }),
+
+  "invite.claim": make({
+    weight: 6,
+    input: fc.record({ invite: inviteOrUsed }),
+    ready: (s) => s.invites.length > 0,
+    resolve: (s, input, actor) => ({
+      name: "invite.claim",
+      input: { token: pickInvite(s, input.invite)?.token ?? `no-such-token-${input.invite._tag}` },
+      actor: resolveActor(s, actor, null),
+    }),
+  }),
+
+  "invite.revoke": make({
+    weight: 4,
+    input: fc.record({ invite: inviteOrUsed, elsewhere: sometimes(ledgerPick) }),
+    ready: (s) => s.invites.length > 0,
+    resolve: (s, input, actor) => {
+      const invite = pickInvite(s, input.invite)
+      const ledgerId = input.elsewhere === null && invite !== undefined
+        ? invite.ledgerId
+        : resolveLedger(s, input.elsewhere ?? { _tag: "known", n: 0 })
+      return {
+        name: "invite.revoke",
+        input: {
+          ledgerId: ledgerId as never,
+          inviteId: InviteId.make(invite?.id ?? (input.invite._tag === "unknown" ? input.invite.id : noId)),
+        },
+        actor: resolveActor(s, actor, ledgerId),
+      }
+    },
+  }),
+
+  "command.history": make({
+    weight: 2,
+    input: fc.record({ ledger: ledgerPick, limit: fc.option(fc.integer({ min: 1, max: 5 }), { nil: undefined }) }),
+    ready: hasLedger,
+    resolve: (s, input, actor) =>
+      onLedger("command.history", s, input.ledger, actor, () => (input.limit === undefined ? {} : { limit: input.limit })),
+  }),
+  // biome-ignore lint: each command has its own input type
+} satisfies { readonly [N in CommandName]: ModelCommand<N, any> }
+
+// Steps of the world that are not commands: time passes, and invites expire.
+export const clockStep = {
+  weight: 2,
+  input: fc.constantFrom(8, 31),
+  ready: (s: State) => s.invites.length > 0,
+} as const
