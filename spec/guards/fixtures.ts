@@ -76,13 +76,13 @@ export const rawEntry = (input: {
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     yield* sql`
-      INSERT INTO entries (id, ledger_id, seq, date, kind, payee, source, reverses_id, reason)
+      INSERT INTO accounting.entries (id, ledger_id, seq, date, kind, payee, source, reverses_id, reason)
       VALUES (${input.id}, ${input.ledgerId}, ${input.seq}, '2026-01-10', ${input.kind ?? "spend"}, 'Raw',
               'manual', ${input.reversesId ?? null}, ${input.reason ?? null})`
     let position = 0
     for (const amount of input.amounts) {
       yield* sql`
-        INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+        INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount)
         VALUES (${input.id}, ${input.ledgerId}, ${position}, ${input.accounts?.[position] ?? "Expenses:Food"}, ${amount})`
       position += 1
     }

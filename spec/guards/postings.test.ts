@@ -22,10 +22,10 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
           Effect.gen(function* () {
             yield* rawCommand(rawId())
             yield* sql`
-              INSERT INTO entries (id, ledger_id, date, kind, payee, source)
+              INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source)
               VALUES (${id}, ${ledgerId}, '2026-01-10', 'settlement', 'Raw', 'manual')`
             yield* sql`
-              INSERT INTO postings (entry_id, ledger_id, position, account, amount, member_id)
+              INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount, member_id)
               VALUES (${id}, ${ledgerId}, 0, ${first[0]}, 300, ${first[1]}),
                      (${id}, ${ledgerId}, 1, ${second[0]}, -300, ${second[1]})`
           }),
@@ -43,7 +43,7 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
               // Even inside a command of its own.
               yield* rawCommand(rawId())
               yield* sql`
-                INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+                INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount)
                 VALUES (${entry.id}, ${ledger.id}, 2, 'Expenses:Food', 400), (${entry.id}, ${ledger.id}, 3, 'Assets:Bank:main', -400)`
             }),
           )
@@ -64,7 +64,7 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
             Effect.gen(function* () {
               yield* rawCommand(rawId())
               yield* sql`
-                INSERT INTO entries (id, ledger_id, date, kind, payee, source, txid)
+                INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source, txid)
                 VALUES (${rawId()}, ${ledger.id}, '2026-01-10', 'spend', 'Raw', 'manual', 1)`
             }),
           )

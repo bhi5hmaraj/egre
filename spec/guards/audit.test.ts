@@ -45,12 +45,12 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
         }
         for (const column of ["created_at", "command_id", "txid"]) {
           const error = yield* sql`
-            INSERT INTO entries (id, ledger_id, date, kind, payee, source, ${sql(column)})
+            INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source, ${sql(column)})
             VALUES (${rawId()}, ${ledger.id}, '2026-01-10', 'spend', 'X', 'manual', NULL)`.pipe(Effect.flip)
           assert.strictEqual(pgError(error).code, "42501", column)
         }
         const snapshot = yield* sql`
-          INSERT INTO snapshots (id, ledger_id, kind, viewer, last_seq, data, shared_at)
+          INSERT INTO accounting.snapshots (id, ledger_id, kind, viewer, last_seq, data, shared_at)
           VALUES (${rawId()}, ${ledger.id}, 'statement', 'full', 0, '{}', '2025-01-01')`.pipe(Effect.flip)
         assert.strictEqual(pgError(snapshot).code, "42501")
       }))
@@ -98,7 +98,7 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
         const ledger = yield* makeLedger()
         const earlier = yield* append(ledger.id, spend(100))
         const share = sql`
-          INSERT INTO snapshots (id, ledger_id, kind, viewer, last_seq, data)
+          INSERT INTO accounting.snapshots (id, ledger_id, kind, viewer, last_seq, data)
           VALUES (${rawId()}, ${ledger.id}, 'statement', 'full', 1, '{}')`
         assert.deepStrictEqual(
           yield* refusal(Effect.andThen(sql`SELECT set_config('egre.command_id', ${earlier.commandId}, true)`, share)),

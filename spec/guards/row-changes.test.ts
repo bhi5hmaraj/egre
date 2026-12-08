@@ -106,10 +106,10 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
             const sql = yield* SqlClient.SqlClient
             const draft = rawId()
             yield* sql`
-              INSERT INTO drafts (id, ledger_id, submitted_by, payload)
+              INSERT INTO accounting.drafts (id, ledger_id, submitted_by, payload)
               VALUES (${draft}, ${ledger.id}, '{"_tag":"system","job":"test"}', '{}')`
             yield* sql`
-              UPDATE drafts SET status = 'approved', decided_at = now(), entry_id = ${entry.id}, version = 2
+              UPDATE accounting.drafts SET status = 'approved', decided_at = now(), entry_id = ${entry.id}, version = 2
               WHERE id = ${draft}`
           }),
           { ledgerId: ledger.id },
@@ -119,7 +119,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
           SELECT table_name, op FROM row_changes WHERE ledger_id = ${ledger.id} ORDER BY id`
         assert.deepStrictEqual(
           rows.map((r) => `${r.tableName} ${r.op}`),
-          ["ledgers INSERT", "members INSERT", "invites INSERT", "drafts INSERT", "drafts UPDATE"],
+          ["ledgers INSERT", "members INSERT", "invites INSERT", "accounting.drafts INSERT", "accounting.drafts UPDATE"],
         )
       }))
 

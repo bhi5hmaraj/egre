@@ -27,7 +27,7 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
             }),
           )
           .pipe(Effect.exit)
-        const entries = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM entries`
+        const entries = yield* sql<{ n: number }>`SELECT count(*)::int AS n FROM accounting.entries`
         return { exit, bodyDone: yield* Ref.get(bodyDone), stored: entries[0]!.n }
       })
 
@@ -93,7 +93,7 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
         const entry = yield* append(ledger.id, newEntry([posting("Expenses:Food", 500), posting("Assets:Bank:main", -500)]))
         const error = yield* sql
           .withTransaction(
-            sql`INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+            sql`INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount)
                 VALUES (${entry.id}, ${ledger.id}, 2, 'Expenses:Food', 1)`,
           )
           .pipe(Effect.flip)

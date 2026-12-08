@@ -131,14 +131,14 @@ export class Books extends Context.Service<Books, {
       const load = (where: ReturnType<typeof sql.and>, limit: number | undefined) =>
         Effect.gen(function* () {
           const entryRows = yield* decodeEntries(
-            yield* sql`SELECT ${entryColumns} FROM entries WHERE ${where} ORDER BY seq ${
+            yield* sql`SELECT ${entryColumns} FROM accounting.entries WHERE ${where} ORDER BY seq ${
               limit === undefined ? sql.literal("") : sql`LIMIT ${limit}`
             }`,
           )
           if (entryRows.length === 0) return []
           const postingRows = yield* decodePostings(
             yield* sql`
-              SELECT entry_id, account, amount, member_id FROM postings
+              SELECT entry_id, account, amount, member_id FROM accounting.postings
               WHERE entry_id = ANY(${entryRows.map((e) => e.id)}::uuid[])
               ORDER BY entry_id, position`,
           )
@@ -178,10 +178,10 @@ export class Books extends Context.Service<Books, {
         const selfApproved = options?.selfApproved ?? false
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            // The database numbers the entry (egre_entry_number) and fills in
+            // The database numbers the entry (accounting.entry_number) and fills in
             // the command from egre.command_id.
             const inserted = yield* sql<{ seq: number; commandId: string }>`
-              INSERT INTO entries ${
+              INSERT INTO accounting.entries ${
                 sql.insert({
                   id,
                   ledgerId,
@@ -219,7 +219,7 @@ export class Books extends Context.Service<Books, {
               amount: p.amount,
               memberId: p.memberId,
             }))
-            yield* sql`INSERT INTO postings ${sql.insert([first!, ...rest])}`.pipe(
+            yield* sql`INSERT INTO accounting.postings ${sql.insert([first!, ...rest])}`.pipe(
               Effect.catchIf(isForeignKeyViolation("postings_member_fk"), () =>
                 Effect.fail(new InvalidEntry({ message: "A posting names a member that is not in this ledger" })),
               ),
@@ -292,7 +292,7 @@ export class Books extends Context.Service<Books, {
 
       const accountBalances = Effect.fn("Books.accountBalances")(function* (ledgerId: LedgerId) {
         const rows = yield* sql`
-          SELECT account, sum(amount)::bigint AS amount FROM postings
+          SELECT account, sum(amount)::bigint AS amount FROM accounting.postings
           WHERE ledger_id = ${ledgerId} GROUP BY account ORDER BY account`.pipe(Effect.orDie)
         const decoded = yield* Effect.orDie(decodeAccountBalances(rows))
         return yield* Effect.forEach(decoded, (b) =>
@@ -301,7 +301,7 @@ export class Books extends Context.Service<Books, {
 
       const memberBalances = Effect.fn("Books.memberBalances")(function* (ledgerId: LedgerId) {
         const rows = yield* sql`
-          SELECT member_id, account, sum(amount)::bigint AS amount FROM postings
+          SELECT member_id, account, sum(amount)::bigint AS amount FROM accounting.postings
           WHERE ledger_id = ${ledgerId} AND member_id IS NOT NULL
           GROUP BY member_id, account ORDER BY member_id, account`.pipe(Effect.orDie)
         const decoded = yield* Effect.orDie(decodeMemberBalances(rows))

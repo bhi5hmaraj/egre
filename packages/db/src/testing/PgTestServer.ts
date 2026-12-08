@@ -2,7 +2,7 @@ import { PgClient } from "@effect/sql-pg"
 import { Config, Context, Effect, Layer, Redacted } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient } from "effect/sql"
-import { runMigrations } from "../migrations.ts"
+import { type ModuleMigrations, runMigrations } from "../migrations.ts"
 import { startPostgres } from "./container.ts"
 
 export const templateDatabase = "egre_template"
@@ -68,29 +68,31 @@ export const withOwnerClient = <A, E, R>(
     }),
   ).pipe(Effect.provide(Reactivity.layer))
 
-// Starts a Postgres container for the scope and builds the migrated template
-// in it. Returns the variable that PgTestServer.layer reads, and its value.
-export const startPgTestServer = Effect.gen(function* () {
-  const container = yield* Effect.acquireRelease(
-    Effect.tryPromise(() => startPostgres()),
-    (started) => Effect.promise(() => started.stop()),
-  )
-  const info: PgServerInfo = {
-    host: container.getHost(),
-    port: container.getPort(),
-    ownerUser: container.getUsername(),
-    ownerPassword: container.getPassword(),
-  }
-  yield* createTemplate(info)
-  return [serverUrlVariable, container.getConnectionUri()] as const
-}).pipe(Effect.orDie)
+// Starts a Postgres container for the scope and builds the template in it,
+// migrated with the core's migrations and then the modules'. Returns the
+// variable that PgTestServer.layer reads, and its value.
+export const startPgTestServer = (modules: ReadonlyArray<ModuleMigrations>) =>
+  Effect.gen(function* () {
+    const container = yield* Effect.acquireRelease(
+      Effect.tryPromise(() => startPostgres()),
+      (started) => Effect.promise(() => started.stop()),
+    )
+    const info: PgServerInfo = {
+      host: container.getHost(),
+      port: container.getPort(),
+      ownerUser: container.getUsername(),
+      ownerPassword: container.getPassword(),
+    }
+    yield* createTemplate(info, modules)
+    return [serverUrlVariable, container.getConnectionUri()] as const
+  }).pipe(Effect.orDie)
 
-const createTemplate = (info: PgServerInfo) =>
+const createTemplate = (info: PgServerInfo, modules: ReadonlyArray<ModuleMigrations>) =>
   withOwnerClient(info, "postgres", (admin) =>
     Effect.gen(function* () {
       yield* admin.unsafe(`CREATE DATABASE ${templateDatabase}`).unprepared
       yield* withOwnerClient(info, templateDatabase, (owner) =>
-        runMigrations.pipe(Effect.provideService(SqlClient.SqlClient, owner)),
+        runMigrations(modules).pipe(Effect.provideService(SqlClient.SqlClient, owner)),
       )
       // Roles belong to the cluster, so this outlives the template.
       yield* admin.unsafe(`ALTER ROLE egre_app WITH LOGIN PASSWORD '${testAppPassword}'`).unprepared

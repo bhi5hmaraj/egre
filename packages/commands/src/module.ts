@@ -3,9 +3,9 @@
 // modules; the core never imports a module, and a module never imports
 // another module (spec/structure/dependencies.test.ts).
 //
-// The fields that exist today: the module's id, its commands and the layer of
-// services they use. Migrations, the permission model file and the HTTP group
-// join the contract when the core can use them (plan S3 to S6).
+// The fields that exist today: the module's id, its commands, its migrations
+// and the layer of services they use. The permission model file and the HTTP
+// group join the contract when the core can use them (plan S3, S5, S6).
 import type { Ids } from "@egre/domain"
 import { Effect, type Layer, Schema } from "effect"
 import type { SqlClient } from "effect/sql"
@@ -17,11 +17,16 @@ export type CoreServices = SqlClient.SqlClient | Ids
 // A Layer is contravariant in what it provides, so EgreModule, with the
 // default `never`, is the type of any module.
 export interface EgreModule<Services = never> {
-  // A slug, such as "accounting". It will also name the module's Postgres
-  // schema (plan S4).
+  // A slug, such as "accounting". It also names the module's Postgres
+  // schema, which holds every table of the module.
   readonly id: string
   // Added to the catalog (D36). Each module owns its nouns.
   readonly commands: ReadonlyArray<AnyCommand>
+  // A directory of SQL files, <id>_<name>.sql, run after the core's (D76).
+  // They create the module's schema and attach the core's guards to each of
+  // its tables (packages/db/migrations/0001_init.sql, "Attaching the core's
+  // guards").
+  readonly migrations: URL
   // The services its commands use, built over the core's. dispatch gives a
   // command only those its effect tags allow (D37, D55).
   readonly layer: Layer.Layer<Services, never, CoreServices>

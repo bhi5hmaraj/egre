@@ -28,7 +28,7 @@ layer(PgTestServer.layer)("regression: postings added to a posted entry", (it) =
         // No command, no set_config: a plain transaction as egre_app.
         const outcome = yield* sql
           .withTransaction(
-            sql`INSERT INTO postings (entry_id, ledger_id, position, account, amount, member_id)
+            sql`INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount, member_id)
                 VALUES (${entry.id}, ${ledger.id}, 2, 'Assets:Members:asha', 400, ${asha.id}),
                        (${entry.id}, ${ledger.id}, 3, 'Assets:Members:ravi', -400, ${ravi.id})`,
           )

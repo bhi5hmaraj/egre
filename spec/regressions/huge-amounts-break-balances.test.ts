@@ -75,14 +75,14 @@ layer(commandsTestServers)("regression: accepted entries keep the balances reada
           Effect.gen(function* () {
             yield* rawCommand(rawId())
             yield* sql`
-              INSERT INTO entries (id, ledger_id, date, kind, payee, source)
+              INSERT INTO accounting.entries (id, ledger_id, date, kind, payee, source)
               SELECT ('00000000-0000-7000-9000-' || lpad(to_hex(g), 12, '0'))::uuid, ${ledger.id}::uuid,
                      '2026-01-10', 'spend', 'Raw', 'manual'
               FROM generate_series(1, ${n}::int) g ORDER BY g`
             yield* sql`
-              INSERT INTO postings (entry_id, ledger_id, position, account, amount)
+              INSERT INTO accounting.postings (entry_id, ledger_id, position, account, amount)
               SELECT e.id, e.ledger_id, p.position, p.account, p.amount
-              FROM entries e
+              FROM accounting.entries e
               CROSS JOIN (VALUES (0, 'Expenses:Food', ${maxPostingPaise}::bigint),
                                  (1, 'Assets:Bank:main', ${-maxPostingPaise}::bigint)) p(position, account, amount)
               WHERE e.ledger_id = ${ledger.id}::uuid AND e.payee = 'Raw'`

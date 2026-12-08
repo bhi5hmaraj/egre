@@ -12,5 +12,6 @@ export const accountingLayer = BooksReader.layer.pipe(Layer.provideMerge(Books.l
 export const accountingModule: EgreModule<Books | BooksReader> = {
   id: "accounting",
   commands: Object.values(accountingRegistry),
+  migrations: new URL("../migrations/", import.meta.url),
   layer: accountingLayer,
 }
