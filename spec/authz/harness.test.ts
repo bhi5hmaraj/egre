@@ -1,7 +1,18 @@
-import { Authz, ensureModel, FgaConfig, loadModel, modelFromDsl, OpenFga, Relations, sameModel } from "@egre/authz"
+import {
+  Authz,
+  ConditionalRelations,
+  ensureModel,
+  FgaConfig,
+  loadModel,
+  modelFromDsl,
+  OpenFga,
+  Relations,
+  sameModel,
+} from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { assert, layer } from "@effect/vitest"
-import { Effect, Layer, Option } from "effect"
+import { DateTime, Effect, Layer, Option } from "effect"
+import { TestClock } from "effect/testing"
 import { Grantee, Obj, Tuples } from "@egre/authz"
 import { entries, ledgers, members, users } from "./fixtures.ts"
 
@@ -90,6 +101,26 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
       assert.deepStrictEqual(fromTs, fromModel)
     }))
 
+  it.effect("the relations that take a condition in TypeScript match authz/model.fga", () =>
+    Effect.gen(function* () {
+      const model = yield* loadModel()
+      type Metadata = { relations?: Record<string, { directly_related_user_types?: Array<{ condition?: string }> }> }
+      const fromModel = Object.fromEntries(
+        model.type_definitions.flatMap((t) => {
+          const def = t as { type: string; metadata?: Metadata | null }
+          const conditional = Object.entries(def.metadata?.relations ?? {})
+            .filter(([, r]) => (r.directly_related_user_types ?? []).some((u) => (u.condition ?? "") !== ""))
+            .map(([name]) => name)
+            .sort()
+          return conditional.length === 0 ? [] : [[def.type, conditional]]
+        }),
+      )
+      const fromTs = Object.fromEntries(
+        Object.entries(ConditionalRelations).map(([k, v]) => [k, [...(v as ReadonlyArray<string>)].sort()]),
+      )
+      assert.deepStrictEqual(fromTs, fromModel)
+    }))
+
   it.layer(Authz.layerTest, { buildPerTest: true })((it) => {
     it.effect("writes and deletes are idempotent, and large changes go in pieces", () =>
       Effect.gen(function* () {
@@ -108,6 +139,35 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("the OpenFGA harness", (i
         yield* authz.write(many)
         assert.lengthOf(yield* authz.read({ object: `ledger:${ledgers.flat}` }), 250)
         assert.isTrue(yield* authz.check(`p249` as typeof users.bob, "can_submit_expense", Obj.ledger(ledgers.flat)))
+      }))
+
+    it.effect("a write replaces a stored condition, and a key both deleted and written ends written", () =>
+      Effect.gen(function* () {
+        const authz = yield* Authz
+        const ledger = Obj.ledger(ledgers.coorg)
+        const until = (iso: string) => Tuples.auditor(ledgers.coorg, users.sponsor, DateTime.makeUnsafe(iso))
+        yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2027-03-01T00:00:00Z")))
+
+        // The same end date twice: one tuple, as written.
+        yield* authz.write(until("2027-02-01T00:00:00Z"))
+        yield* authz.write(until("2027-02-01T00:00:00Z"))
+        assert.deepStrictEqual(yield* authz.read({ object: `ledger:${ledgers.coorg}` }), until("2027-02-01T00:00:00Z"))
+        assert.isFalse(yield* authz.check(users.sponsor, "auditor", ledger))
+
+        // The end date removed: the auditor keeps access.
+        yield* authz.write(Tuples.auditor(ledgers.coorg, users.sponsor))
+        assert.deepStrictEqual(yield* authz.read({ object: `ledger:${ledgers.coorg}` }), Tuples.auditor(ledgers.coorg, users.sponsor))
+        assert.isTrue(yield* authz.check(users.sponsor, "auditor", ledger))
+
+        // A key in both deletes and writes ends written, at any size.
+        const dev = Tuples.ledgerRole(ledgers.coorg, "organizer", Grantee.user(users.dev))
+        yield* authz.apply({ deletes: dev, writes: dev })
+        assert.isTrue(yield* authz.check(users.dev, "organizer", ledger))
+        const many = Array.from({ length: 150 }, (_, i) =>
+          Tuples.role(ledgers.flat, "participant", { _tag: "user", userId: `q${i}` as typeof users.bob })).flat()
+        yield* authz.apply({ deletes: [...dev, ...many], writes: [...dev, ...many] })
+        assert.isTrue(yield* authz.check(users.dev, "organizer", ledger))
+        assert.lengthOf(yield* authz.read({ object: `ledger:${ledgers.flat}` }), 150)
       }))
   })
 })
