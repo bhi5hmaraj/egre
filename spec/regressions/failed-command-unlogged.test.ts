@@ -4,6 +4,7 @@
 // insert dies in Postgres (a defect, not InvalidInput), and the failed row
 // dies the same way because its input column holds the same string. The
 // attempt leaves no trace in the command log.
+import { modules } from "@egre/api"
 import { Dispatcher, memberAdd } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { Handle } from "@egre/domain"
@@ -12,7 +13,7 @@ import { Cause, Effect, Exit, Option } from "effect"
 import { asha, commandLogRows, createRetreat } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: every failed write is logged", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("member.add with a NUL in the display name is refused as InvalidInput, not a defect", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()

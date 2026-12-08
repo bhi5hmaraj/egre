@@ -1,17 +1,20 @@
 // The reference model (D63): what each command must return or fail with, and
 // how it changes the state. It uses the ledger core and nothing else. The
 // model-based test runs the same commands through dispatch and compares.
-import type { Catalog, CommandName } from "@egre/commands"
-import { type Actor, EntryId, EntrySeq, type Posting, ReversalInput } from "@egre/domain"
 import {
   accountBalances,
   buildEntry,
+  EntrySeq,
   exportJournal,
   memberBalances,
   membersOf,
+  type Posting,
+  ReversalInput,
   reverse,
   suggestSettlements,
-} from "@egre/ledger"
+} from "@egre/accounting"
+import type { Catalog, CommandName } from "@egre/api"
+import { type Actor, EntryId } from "@egre/domain"
 import { Result } from "effect"
 import { isWrite, refusal, rolesOf, rules } from "./permissions.ts"
 import {

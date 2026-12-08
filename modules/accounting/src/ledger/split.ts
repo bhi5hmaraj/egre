@@ -1,4 +1,4 @@
-import type { Paise, ShareWeight, Weight } from "@egre/domain"
+import type { Paise, ShareWeight, Weight } from "../values.ts"
 
 const toPaise = (n: bigint): Paise => {
   const value = Number(n)

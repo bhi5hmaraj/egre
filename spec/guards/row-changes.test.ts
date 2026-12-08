@@ -1,7 +1,8 @@
 // D40: every change to a mutable table writes a row change, with the command
 // that made it. The trigger does it, so raw SQL is recorded too.
+import { accountingTestDatabase } from "@egre/accounting/testing"
 import { CommandLog, Db, Invites, Members } from "@egre/db"
-import { asCommand, PgTestServer, TestDatabase } from "@egre/db/testing"
+import { asCommand, PgTestServer } from "@egre/db/testing"
 import { CommandId, Handle, RowChange } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
@@ -9,7 +10,7 @@ import { SqlClient } from "effect/sql"
 import { append, makeLedger, makeMember, rawCommand, rawId, spend } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("guard: row changes", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     const changesOf = (table: string) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient

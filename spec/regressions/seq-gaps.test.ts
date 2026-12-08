@@ -3,15 +3,16 @@
 // ledgers.next_seq, the audit trigger leaves next_seq out, and nothing ties
 // entries.seq to next_seq. So one statement, outside any command and with no
 // row_changes row, makes the next entry number 11 in a ledger with 1 entry.
-import { Books } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, rawCommand, rawEntry, rawId, spend } from "../guards/fixtures.ts"
 
 layer(PgTestServer.layer)("regression: gaps in entry numbers", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("egre_app cannot move next_seq forward to leave a gap", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient

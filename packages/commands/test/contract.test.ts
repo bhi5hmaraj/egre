@@ -1,6 +1,8 @@
 // @effect-diagnostics missingEffectContext:off
 // Type-level checks of the command contract. They fail at `pnpm typecheck`.
-import { Books, Members } from "@egre/db"
+// A module's own services are checked in the module, as in
+// modules/accounting/test/contract.test.ts.
+import { Invites, Members } from "@egre/db"
 import { LedgerId } from "@egre/domain"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
@@ -25,9 +27,9 @@ describe("defineCommand", () => {
     expect(c.name).toBe("member.list")
   })
 
-  it("refuses Books in a read command", () => {
+  it("refuses Invites in a read command", () => {
     const c = defineCommand({
-      name: "entry.sneak",
+      name: "invite.sneak",
       doc: "Must not compile.",
       effects: ["read"],
       input: Input,
@@ -35,8 +37,8 @@ describe("defineCommand", () => {
       errors: [],
       ledgerOf: (i) => i.ledgerId,
       permission: check("can_view_summary", (i: typeof Input.Type) => Obj.ledger(i.ledgerId)),
-      // @ts-expect-error a read command may not use Books (D37, D55)
-      run: () => Effect.gen(function* () { const b = yield* Books; return (void b, 0) }),
+      // @ts-expect-error a read command may not use Invites, which only admin unlocks (D37, D55)
+      run: () => Effect.gen(function* () { const v = yield* Invites; return (void v, 0) }),
     })
     expect(c.effects).toEqual(["read"])
   })

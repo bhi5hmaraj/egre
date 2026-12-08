@@ -2,8 +2,10 @@
 // repeats, even with many writers at once. Postgres orders them: a trigger on
 // entries takes the ledger's next number with UPDATE ... RETURNING, which
 // holds the row lock until commit. The app cannot move the number itself.
-import { Books, Ledgers } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { Ledgers } from "@egre/db"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
@@ -21,7 +23,7 @@ import {
 } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("guard: gapless entry numbers", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("20 concurrent appends get the numbers 1 to 20, once each", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()

@@ -44,6 +44,9 @@ importers:
       '@effect/sql-pg':
         specifier: 4.2.1
         version: 4.2.1(effect@4.2.1)
+      '@egre/accounting':
+        specifier: workspace:*
+        version: link:../../modules/accounting
       '@egre/authz':
         specifier: workspace:*
         version: link:../../packages/authz
@@ -56,9 +59,6 @@ importers:
       '@egre/domain':
         specifier: workspace:*
         version: link:../../packages/domain
-      '@egre/ledger':
-        specifier: workspace:*
-        version: link:../../packages/ledger
       better-auth:
         specifier: 1.7.30
         version: 1.7.30(pg@8.23.1)(vitest@5.1.2(@types/node@22.19.3)(vite@8.4.1(@types/node@22.19.3)(yaml@2.9.1)))
@@ -72,6 +72,24 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+
+  modules/accounting:
+    dependencies:
+      '@egre/authz':
+        specifier: workspace:*
+        version: link:../../packages/authz
+      '@egre/commands':
+        specifier: workspace:*
+        version: link:../../packages/commands
+      '@egre/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@egre/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
 
   packages/authz:
     dependencies:
@@ -100,9 +118,6 @@ importers:
       '@egre/domain':
         specifier: workspace:*
         version: link:../domain
-      '@egre/ledger':
-        specifier: workspace:*
-        version: link:../ledger
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -115,9 +130,6 @@ importers:
       '@egre/domain':
         specifier: workspace:*
         version: link:../domain
-      '@egre/ledger':
-        specifier: workspace:*
-        version: link:../ledger
       effect:
         specifier: 4.2.1
         version: 4.2.1
@@ -135,17 +147,14 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
 
-  packages/ledger:
-    dependencies:
-      '@egre/domain':
-        specifier: workspace:*
-        version: link:../domain
-      effect:
-        specifier: 4.2.1
-        version: 4.2.1
-
   spec:
     dependencies:
+      '@egre/accounting':
+        specifier: workspace:*
+        version: link:../modules/accounting
+      '@egre/api':
+        specifier: workspace:*
+        version: link:../apps/api
       '@egre/authz':
         specifier: workspace:*
         version: link:../packages/authz
@@ -158,9 +167,6 @@ importers:
       '@egre/domain':
         specifier: workspace:*
         version: link:../packages/domain
-      '@egre/ledger':
-        specifier: workspace:*
-        version: link:../packages/ledger
       effect:
         specifier: 4.2.1
         version: 4.2.1

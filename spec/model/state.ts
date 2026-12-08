@@ -1,7 +1,8 @@
 // The state of the reference model (D63): what Egre holds after a sequence of
 // commands, as plain data. The model keeps the ids the real system assigned,
 // so the two can be compared field by field.
-import type { Actor, CalendarDate, EntryId, EntryKind, EntrySeq, EntrySource, InviteKind, Posting } from "@egre/domain"
+import type { EntryKind, EntrySeq, EntrySource, Posting } from "@egre/accounting"
+import type { Actor, CalendarDate, EntryId, InviteKind } from "@egre/domain"
 
 export interface Ledger {
   readonly id: string

@@ -1,32 +1,20 @@
-import {
-  AccountBalance,
-  AccountPath,
-  CalendarDate,
-  CommandId,
-  Conflict,
-  Entry,
-  EntryId,
-  EntryKind,
-  EntrySeq,
-  EntrySource,
-  Ids,
-  InvalidEntry,
-  LedgerId,
-  maxPostingPaise,
-  MemberBalance,
-  MemberId,
-  NewEntry,
-  NotFound,
-  Paise,
-  PeriodClosed,
-  Posting,
-  type ReversalInput,
-  Unbalanced,
-} from "@egre/domain"
-import { reverse as reversalOf, validateEntry } from "@egre/ledger"
+import { isCheckViolation, isForeignKeyViolation, isNotNullViolation, isUniqueViolation } from "@egre/db"
+import { CalendarDate, CommandId, Conflict, EntryId, Ids, LedgerId, MemberId, NotFound } from "@egre/domain"
 import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
 import { SqlClient } from "effect/sql"
-import { isCheckViolation, isForeignKeyViolation, isNotNullViolation, isUniqueViolation } from "./internal.ts"
+import { InvalidEntry, PeriodClosed, Unbalanced } from "./errors.ts"
+import { reverse as reversalOf, validateEntry } from "./ledger/index.ts"
+import {
+  AccountBalance,
+  Entry,
+  EntryKind,
+  EntrySource,
+  MemberBalance,
+  NewEntry,
+  Posting,
+  type ReversalInput,
+} from "./records.ts"
+import { AccountPath, EntrySeq, maxPostingPaise, Paise } from "./values.ts"
 
 // Postgres bigint arrives from @effect/sql-pg 4.2.1 as a JS bigint (not a
 // string). Decode it to Paise with this schema, never with Number(...) by hand.
@@ -91,7 +79,7 @@ export class Books extends Context.Service<Books, {
   // The balance of every member account, by member and then account. As
   // accountBalances, Conflict for a balance beyond Paise.
   readonly memberBalances: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<MemberBalance>, Conflict>
-}>()("egre/db/Books") {
+}>()("egre/accounting/Books") {
   static readonly layer = Layer.effect(
     Books,
     Effect.gen(function* () {

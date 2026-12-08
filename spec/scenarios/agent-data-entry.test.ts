@@ -8,8 +8,9 @@
 //
 // Left out: drafts. The agent should create drafts that an admin approves,
 // but drafts are not built yet; member.add is the draft command that exists.
+import { entryRecord } from "@egre/accounting"
 import { assert, layer } from "@effect/vitest"
-import { Dispatcher, entryRecord } from "@egre/commands"
+import { Dispatcher } from "@egre/commands"
 import { AgentActor, CalendarDate, Forbidden, Handle, Slug } from "@egre/domain"
 import { Effect } from "effect"
 import { HttpClient, HttpClientRequest } from "effect/http"

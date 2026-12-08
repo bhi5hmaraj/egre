@@ -15,8 +15,9 @@
 //
 // The golden file spec/golden/coorg.journal changes only when a person
 // accepts it (D66): run once with EGRE_ACCEPT_GOLDEN=1, read the diff, commit.
+import { Category, type EntryForm, type PaidBy } from "@egre/accounting"
 import { assert, layer } from "@effect/vitest"
-import { CalendarDate, Category, type EntryForm, Handle, type Member, type PaidBy, Slug } from "@egre/domain"
+import { CalendarDate, Handle, type Member, Slug } from "@egre/domain"
 import { Effect } from "effect"
 import { type Person, ref, rupees, Scenario } from "./harness.ts"
 

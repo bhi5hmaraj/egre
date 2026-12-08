@@ -1,7 +1,7 @@
 // What a caller observes of a command's result, in the shape the model
 // predicts. Results are encoded with the catalog's own success schema, as
 // HTTP and MCP send them. Ids the system made come back as `Fresh`.
-import { Catalog, type CommandName } from "@egre/commands"
+import { Catalog, type CommandName } from "@egre/api"
 import { Schema } from "effect"
 import { cmp, type Fresh } from "../model/model.ts"
 

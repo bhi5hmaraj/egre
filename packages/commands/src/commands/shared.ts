@@ -1,15 +1,15 @@
 // Small helpers the command bodies share.
 import { Unauthenticated } from "@egre/domain"
 import { Effect } from "effect"
-import { Catalog, type CommandName } from "../catalog.ts"
+import { CoreCatalog, type CoreCommandName } from "../catalog.ts"
 import { CurrentCommand } from "../contract.ts"
 
 // The decoded input of a command in the catalog.
-export type In<N extends CommandName> = (typeof Catalog)[N]["input"]["Type"]
+export type In<N extends CoreCommandName> = (typeof CoreCatalog)[N]["input"]["Type"]
 
 // The catalog's shape of a command, to spread into defineCommand: one
 // declaration of each schema for dispatch, HTTP, MCP and the model (D70).
-export const shapeOf = <N extends CommandName>(name: N) => ({ name, ...Catalog[name] })
+export const shapeOf = <N extends CoreCommandName>(name: N) => ({ name, ...CoreCatalog[name] })
 
 // The person running the command. dispatch refuses a system actor before a
 // `signedIn` command runs, so Unauthenticated here means a command that

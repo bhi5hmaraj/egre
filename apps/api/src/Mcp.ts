@@ -4,11 +4,12 @@
 // is the command's name, its description the command's doc, and its input
 // and output the command's schemas. A call runs through dispatch as
 // AgentActor{agentId, onBehalfOf}, from the caller's personal token (D52).
-import { Catalog, type CommandName, commandNames, Dispatcher } from "@egre/commands"
+import { Dispatcher } from "@egre/commands"
 import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth } from "./Auth.ts"
+import { Catalog, type CommandName, commandNames } from "./catalog.ts"
 import { domainErrors } from "./errors.ts"
 import { runCommand } from "./runCommand.ts"
 import { Session } from "./Session.ts"

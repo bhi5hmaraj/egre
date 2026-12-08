@@ -1,4 +1,5 @@
-import type { AccountPath, MemberId, Paise } from "@egre/domain"
+import type { MemberId } from "@egre/domain"
+import type { AccountPath, Paise } from "../values.ts"
 import { compareAccounts, isCustodyAccount, isMemberAccount } from "./accounts.ts"
 
 // Balances are sums of postings (docs/accounting.md). Every function here

@@ -9,9 +9,10 @@
 // balances.get sums in bigint and fails typed when a total is beyond Paise.
 // So the first payment of MAX_SAFE_INTEGER is already refused, as input,
 // where this test first expected it to be accepted.
-import { Dispatcher, balancesGet } from "@egre/commands"
+import { balancesGet, maxPostingPaise, Paise } from "@egre/accounting"
+import { modules } from "@egre/api"
+import { Dispatcher } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
-import { maxPostingPaise, Paise } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Cause, Effect, Exit, Option } from "effect"
 import { SqlClient } from "effect/sql"
@@ -22,7 +23,7 @@ const tagOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Option.getOrUndefined(Exit.findErrorOption(exit)) as { readonly _tag?: string } | undefined
 
 layer(commandsTestServers)("regression: accepted entries keep the balances readable", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("two payments of MAX_SAFE_INTEGER paise", () =>
       Effect.gen(function* () {
         const { ledger, member } = yield* createRetreat()

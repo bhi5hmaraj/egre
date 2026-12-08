@@ -1,9 +1,6 @@
 // The Ledger export, checked against two independent implementations:
 // hledger and GNU Ledger (D8, D61, docs/testing.md "The Ledger export").
 
-import { spawnSync } from "node:child_process"
-import { describe, expect, it } from "@effect/vitest"
-import type { Paise, Slug } from "@egre/domain"
 import {
   accountBalances,
   exportJournal,
@@ -12,7 +9,11 @@ import {
   isMemberAccount,
   journalPayee,
   journalText,
-} from "@egre/ledger"
+  type Paise,
+} from "@egre/accounting"
+import { spawnSync } from "node:child_process"
+import { describe, expect, it } from "@effect/vitest"
+import type { Slug } from "@egre/domain"
 import { Arbitrary, Schema } from "effect"
 import { ledger, runs } from "./generators.ts"
 

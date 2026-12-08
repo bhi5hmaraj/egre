@@ -7,7 +7,8 @@
 //   exist), with a backdated created_at, and no new command_log row;
 // - command_log.recorded_at and txid accept caller values, so a new row can
 //   sort into the past.
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
@@ -16,7 +17,7 @@ import { append, makeLedger, makeMember, spend } from "../guards/fixtures.ts"
 const ghost = "00000000-0000-7000-8000-00000000dead"
 
 layer(PgTestServer.layer)("regression: audit attribution chosen by egre_app", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("a row change cannot name a command that has no log row", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient

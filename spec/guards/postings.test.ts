@@ -2,8 +2,9 @@
 // and a posting on a member's account names that member. Postgres checks
 // both, so a bug in the app cannot move money in history or credit one
 // member's account to another.
-import { Books } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import type { LedgerId, MemberId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
@@ -11,7 +12,7 @@ import { SqlClient } from "effect/sql"
 import { append, makeLedger, makeMember, newEntry, pgError, posting, rawCommand, rawId } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("guard: postings", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     // One raw entry of two postings, in its own transaction, as egre_app.
     const rawPair = (ledgerId: LedgerId, first: readonly [string, MemberId | null], second: readonly [string, MemberId | null]) =>
       Effect.gen(function* () {

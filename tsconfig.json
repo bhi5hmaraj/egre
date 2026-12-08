@@ -19,5 +19,5 @@
     "types": ["node"],
     "plugins": [{ "name": "@effect/language-service" }]
   },
-  "include": ["packages/*/src", "packages/*/test", "apps/*/src", "apps/*/test", "spec", "vitest.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "modules/*/src", "modules/*/test", "apps/*/src", "apps/*/test", "spec", "vitest.config.ts"]
 }

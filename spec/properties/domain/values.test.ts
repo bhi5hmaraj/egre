@@ -4,7 +4,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { CalendarDate, Handle, Slug, UserId } from "@egre/domain"
 import { Arbitrary, Schema } from "effect"
-import { runs } from "../ledger/generators.ts"
+import { runs } from "../../accounting/ledger/generators.ts"
 
 const options = { arbitrary: { runs: runs(500) } }
 const intBetween = (minimum: number, maximum: number) =>

@@ -3,6 +3,7 @@
 // revoke "owner" from themselves. Each event gets a new org with no org
 // roles, so afterwards nobody can ever manage roles, change visibility or
 // close the event.
+import { modules } from "@egre/api"
 import { Authz, Obj } from "@egre/authz"
 import { Dispatcher, roleRevoke } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -11,7 +12,7 @@ import { Effect, Exit, Option } from "effect"
 import { asha, createRetreat, grant, meera } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: an event keeps an owner", (it) => {
-  it.layer(commandsTestLayer, { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
     it.effect("the only owner cannot revoke their own owner role", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()

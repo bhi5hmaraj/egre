@@ -1,15 +1,16 @@
 // D61, invariant 1: the postings of every entry sum to zero. Postgres checks
 // it at commit with a deferred constraint trigger, so a bug in the app cannot
 // store an unbalanced entry.
-import { Books } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Ref } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, newEntry, pgError, posting, rawCommand, rawEntry, rawId } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("guard: entries balance", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     // Inserts one raw entry as egre_app in its own transaction and returns
     // whether the body ran to the end, and how the transaction ended.
     const tryRawEntry = (amounts: ReadonlyArray<number>) =>

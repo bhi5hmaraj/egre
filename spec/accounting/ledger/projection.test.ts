@@ -1,14 +1,15 @@
 // A participant's view of the books (D6, docs/testing.md "Projections").
 
-import { describe, expect, it } from "@effect/vitest"
-import type { AccountPath, MemberRef } from "@egre/domain"
 import {
   accountBalances,
+  type AccountPath,
   type ExportEntry,
   isMemberAccount,
+  type MemberRef,
   participantCanSee,
   participantView,
-} from "@egre/ledger"
+} from "@egre/accounting"
+import { describe, expect, it } from "@effect/vitest"
 import { Arbitrary, Schema } from "effect"
 import { type GeneratedLedger, ledger, runs } from "./generators.ts"
 

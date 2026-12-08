@@ -8,7 +8,7 @@ The decisions are D62 to D67 in [decisions.md](decisions.md). This document list
 
 | Layer | What it checks | Runs against | Where |
 |---|---|---|---|
-| 1. Properties of the ledger core | The accounting maths, for every input | Pure functions, and `hledger` as a second implementation | `spec/properties/ledger` |
+| 1. Properties of the ledger core | The accounting maths, for every input | Pure functions, and `hledger` as a second implementation | `spec/accounting/ledger` |
 | 2. Model-based tests | Random sequences of commands give the same results as the reference model, and every invariant holds after every step | `dispatch`, real Postgres, real OpenFGA | `spec/model` |
 | 3. Scenarios | Real stories, from start to finish | The HTTP API through the typed client, and the MCP server through an MCP client | `spec/scenarios` |
 | 4. Faults, concurrency and time | The same results when services fail, writers race and time passes | Layer 2 with fault-injecting test layers, parallel fibers and `TestClock` | `spec/faults` |

@@ -2,14 +2,15 @@
 // choose it. The database sets the clock and transaction columns, and an
 // entry, a row change or a snapshot names a command only if that command was
 // logged, as a success with fitting effects, in the same transaction.
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
 import { append, makeLedger, makeMember, pgError, rawEntry, rawId, spend } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("guard: audit attribution", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     // Logs a command with raw SQL and makes it the running command.
     const logCommand = (id: string, effects: string, status: "succeeded" | "failed" = "succeeded") =>
       Effect.gen(function* () {

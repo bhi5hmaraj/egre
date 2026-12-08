@@ -5,14 +5,15 @@
 // - the sum is a float reduce, so seven safe amounts that sum to 1 pass as 0;
 //   the deferred trigger then refuses them at commit and the caller gets a
 //   defect instead of Unbalanced.
-import { Books } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { Books } from "@egre/accounting"
+import { accountingTestDatabase } from "@egre/accounting/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect, Exit } from "effect"
 import { append, makeLedger, makeMember, newEntry, posting } from "../guards/fixtures.ts"
 
 layer(PgTestServer.layer)("regression: Books.append validation", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("a posting on Assets:Members:asha must carry asha's member id", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()

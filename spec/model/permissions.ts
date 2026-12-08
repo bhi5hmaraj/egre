@@ -1,9 +1,9 @@
 // Who may do what, as the model reads docs/authz.md and authz/model.fga. Two
 // tables: the relations a user has on a ledger and on an entry, and the rule
 // each command follows (D7, D37, D39).
-import type { CommandName } from "@egre/commands"
+import { incomeDonations, incomeSponsorship } from "@egre/accounting"
+import type { CommandName } from "@egre/api"
 import type { Actor, EffectTag } from "@egre/domain"
-import { incomeDonations, incomeSponsorship } from "@egre/ledger"
 import { type Entry, type State, userOf } from "./state.ts"
 
 // What a user holds in one ledger. Every member is a participant through

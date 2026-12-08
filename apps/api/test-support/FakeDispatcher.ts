@@ -13,8 +13,6 @@
 // for a client to create an event, add members and record entries.
 import {
   type AnyCommand,
-  Catalog,
-  type CommandName,
   CurrentCommand,
   type DispatchOptions,
   Dispatcher,
@@ -31,6 +29,7 @@ import {
   Unauthenticated,
 } from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
+import { Catalog, type CommandName } from "../src/catalog.ts"
 
 type Input<N extends CommandName> = (typeof Catalog)[N]["input"]["Type"]
 type Success<N extends CommandName> = (typeof Catalog)[N]["success"]["Type"]

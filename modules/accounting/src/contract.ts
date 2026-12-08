@@ -1,0 +1,39 @@
+// How accounting plugs into the command contract (D37, D55, D76): its
+// services, and which effect tags unlock them.
+import { defineCommandFor } from "@egre/commands"
+import { Context, Effect, Layer } from "effect"
+import { Books } from "./Books.ts"
+
+// A read-only view of the books. Every command of the module may read.
+export class BooksReader extends Context.Service<BooksReader, Pick<
+  Books["Service"],
+  "get" | "list" | "accountBalances" | "memberBalances"
+>>()("egre/accounting/BooksReader") {
+  static readonly layer = Layer.effect(
+    BooksReader,
+    Effect.gen(function* () {
+      const books = yield* Books
+      return BooksReader.of({
+        get: books.get,
+        list: books.list,
+        accountBalances: books.accountBalances,
+        memberBalances: books.memberBalances,
+      })
+    }),
+  )
+}
+
+// What each tag adds to the core's services for an accounting command. Only
+// `post` may append to the books.
+export interface AccountingCapabilities {
+  readonly read: BooksReader
+  readonly draft: BooksReader
+  readonly post: BooksReader | Books
+  readonly admin: BooksReader
+  readonly external: BooksReader
+  readonly spend: BooksReader
+}
+
+// defineCommand for accounting: a `read` command that asks for Books does
+// not compile.
+export const defineAccountingCommand = defineCommandFor<AccountingCapabilities>()

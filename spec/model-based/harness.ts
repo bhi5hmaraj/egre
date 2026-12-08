@@ -1,7 +1,8 @@
 // Runs model commands against the real system (D63): each run gets a fresh
 // database and OpenFGA store, and after every step the result and the state
 // must agree with the model.
-import { type CommandName, Dispatcher } from "@egre/commands"
+import { type CommandName, modules } from "@egre/api"
+import { Dispatcher } from "@egre/commands"
 import { commandsTestLayer, type commandsTestServers } from "@egre/commands/testing"
 import { assert } from "@effect/vitest"
 import { Cause, Clock, Context, Effect, Exit, Layer, Option } from "effect"
@@ -15,7 +16,9 @@ import { type ActorPick, actorPick } from "./generators.ts"
 import { freshOf, observe } from "./observe.ts"
 
 export type Servers = Layer.Success<typeof commandsTestServers>
-type Services = Servers | Layer.Success<typeof commandsTestLayer>
+// The core with every module (D76).
+const testLayer = commandsTestLayer(modules)
+type Services = Servers | Layer.Success<typeof testLayer>
 
 // The fast-check model: the reference state, replaced after each step.
 export interface World {
@@ -170,7 +173,7 @@ export interface RunOptions {
 const runSequence = (servers: Context.Context<Servers>, commands: Iterable<fc.AsyncCommand<World, Real>>) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const services = Context.merge(servers, yield* Layer.build(commandsTestLayer))
+      const services = Context.merge(servers, yield* Layer.build(testLayer))
       const now = yield* Clock.currentTimeMillis
       const real: Real = { exec: (effect) => Effect.runPromiseWith(services)(effect) }
       yield* Effect.promise(() => fc.asyncModelRun(() => ({ model: { state: emptyState(now) }, real }), commands))

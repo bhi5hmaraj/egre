@@ -1,22 +1,14 @@
 import { Obj, Tuples } from "@egre/authz"
-import { Books, Members } from "@egre/db"
-import {
-  Conflict,
-  type Entry,
-  type EntryForm,
-  InvalidEntry,
-  type LedgerId,
-  type MemberId,
-  NotFound,
-  PeriodClosed,
-  type Posting,
-  ReversalInput,
-  Unbalanced,
-  type UserId,
-} from "@egre/domain"
-import { buildEntry, incomeDonations, incomeSponsorship, membersOf } from "@egre/ledger"
+import { check, CurrentCommand, Outbox } from "@egre/commands"
+import { Members } from "@egre/db"
+import { Conflict, type LedgerId, type MemberId, NotFound, type UserId } from "@egre/domain"
 import { Effect } from "effect"
-import { BooksReader, check, CurrentCommand, defineCommand, Outbox } from "../contract.ts"
+import { Books } from "../Books.ts"
+import { BooksReader, defineAccountingCommand } from "../contract.ts"
+import { InvalidEntry, PeriodClosed, Unbalanced } from "../errors.ts"
+import type { EntryForm } from "../forms.ts"
+import { buildEntry, incomeDonations, incomeSponsorship, membersOf } from "../ledger/index.ts"
+import { type Entry, type Posting, ReversalInput } from "../records.ts"
 import { type In, shapeOf } from "./shared.ts"
 
 // The members with a posting on the entry: its parties (D47).
@@ -72,7 +64,7 @@ const checkMembers = (ledgerId: LedgerId, form: EntryForm) =>
     }
   })
 
-export const entryRecord = defineCommand({
+export const entryRecord = defineAccountingCommand({
   ...shapeOf("entry.record"),
   doc: "Post money to an event's books from a form: a spend, a split, a charge, a payment and so on. The ledger core writes the postings (D61). Flagged as self-approved when the person posting is a party (D51).",
   errors: [InvalidEntry, Unbalanced, NotFound, PeriodClosed, Conflict],
@@ -90,7 +82,7 @@ export const entryRecord = defineCommand({
   }),
 })
 
-export const entryReverse = defineCommand({
+export const entryReverse = defineAccountingCommand({
   ...shapeOf("entry.reverse"),
   doc: "Post the negation of an entry, with a reason (D3, D40). It keeps the entry's date, so the books of a past event stay in its period. Record the corrected entry with entry.record.",
   errors: [NotFound, PeriodClosed, Conflict, InvalidEntry],
@@ -114,7 +106,7 @@ export const entryReverse = defineCommand({
   }),
 })
 
-export const entryList = defineCommand({
+export const entryList = defineAccountingCommand({
   ...shapeOf("entry.list"),
   doc: "The entries of an event with all their postings, in number order. These are the full books, so only those who may export them may list them.",
   errors: [],
