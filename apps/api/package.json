@@ -6,6 +6,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "start": "node src/main.ts"
+  },
   "dependencies": {
     "@better-auth/api-key": "1.7.30",
     "@effect/platform-node": "4.2.1",
