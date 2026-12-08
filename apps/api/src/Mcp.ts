@@ -39,6 +39,10 @@ const toolsLayer = Layer.unwrap(
     const dispatcher = yield* Dispatcher
     const tools = agentCommands.map((name) => toolFor(name, dispatcher.catalog.get(name)?.doc ?? name))
     const toolkit = Toolkit.make(...tools)
+    // The tools come from a list, so TypeScript cannot pair each name with
+    // its own input type; the casts below stand for that pairing. It holds
+    // because each tool's parameters are its command's catalog input, which
+    // the toolkit decodes before it calls the handler of the same name.
     const handlers = Object.fromEntries(
       agentCommands.map((name) => [
         name,
