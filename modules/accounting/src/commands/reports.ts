@@ -30,6 +30,18 @@ export const balancesGet = defineAccountingCommand({
   }),
 })
 
+export const ledgerInsights = defineAccountingCommand({
+  ...shapeOf("ledger.insights"),
+  doc: "The numbers behind an event's charts, summed from its posted entries: money in by source, spending by category and over time, what is left in the bank and in cash, and each member's paid, share and net. A reversal cancels the entry it reverses. Shows each member's position, so it needs the right to see member detail, as balances.get does. Conflict: a total is too large to show exactly.",
+  errors: [Conflict],
+  scopeOf: onLedger,
+  permission: check("can_view_member_detail", (input: In<"ledger.insights">) => AccountingObj.ledger(input.ledgerId)),
+  run: Effect.fn("ledger.insights")(function* (input: In<"ledger.insights">) {
+    const books = yield* BooksReader
+    return yield* books.insights(input.ledgerId)
+  }),
+})
+
 export const ledgerExport = defineAccountingCommand({
   ...shapeOf("ledger.export"),
   doc: "The full books of an event as a journal that hledger and GNU Ledger read (D8).",

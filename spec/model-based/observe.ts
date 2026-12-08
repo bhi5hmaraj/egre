@@ -30,6 +30,7 @@ const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
       .sort((a: Json, b: Json) => cmp(a.memberId, b.memberId) || cmp(a.account, b.account)),
     settlements,
   }),
+  "ledger.insights": (insights) => insights,
   "ledger.export": (journal) => journal,
   "invite.create": (invite) => invite,
   "invite.claim": (claim) => claim,

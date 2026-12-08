@@ -8,7 +8,7 @@ import type { Ledgers } from "./Ledgers.ts"
 // A read-only view of the books. Every command of the module may read.
 export class BooksReader extends Context.Service<BooksReader, Pick<
   Books["Service"],
-  "get" | "list" | "accountBalances" | "memberBalances"
+  "get" | "list" | "accountBalances" | "memberBalances" | "insights"
 >>()("egre/accounting/BooksReader") {
   static readonly layer = Layer.effect(
     BooksReader,
@@ -19,6 +19,7 @@ export class BooksReader extends Context.Service<BooksReader, Pick<
         list: books.list,
         accountBalances: books.accountBalances,
         memberBalances: books.memberBalances,
+        insights: books.insights,
       })
     }),
   )

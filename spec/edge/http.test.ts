@@ -280,6 +280,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         assert.deepStrictEqual(after1.map((e) => e.seq), [2])
 
         yield* client.ledgers.balances({ params })
+        const insights = yield* client.ledgers.insights({ params })
+        assert.strictEqual(insights.entries, 0)
         const { journal } = yield* client.ledgers.journal({ params })
         assert.include(journal, "Retreat 2026")
         yield* client.spaces.history({ params: space, query: { limit: 10 } })
@@ -305,6 +307,7 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           "entry.reverse",
           "entry.list",
           "balances.get",
+          "ledger.insights",
           "ledger.export",
           "command.history",
           "invite.create",
@@ -365,6 +368,7 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       "post /v1/ledgers/{ledgerId}/entries/{entryId}/reversal",
       "get /v1/ledgers/{ledgerId}/entries",
       "get /v1/ledgers/{ledgerId}/balances",
+      "get /v1/ledgers/{ledgerId}/insights",
       "get /v1/ledgers/{ledgerId}/journal",
     ]
 

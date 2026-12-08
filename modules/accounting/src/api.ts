@@ -69,6 +69,11 @@ export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
     success: input["balances.get"].success,
     error: errors,
   }),
+  HttpApiEndpoint.get("insights", "/ledgers/:ledgerId/insights", {
+    params: input["ledger.insights"].input,
+    success: input["ledger.insights"].success,
+    error: errors,
+  }),
   HttpApiEndpoint.get("journal", "/ledgers/:ledgerId/journal", {
     params: input["ledger.export"].input,
     success: input["ledger.export"].success,
@@ -96,6 +101,7 @@ const entries = HttpApiBuilder.group(api, "entries", (handlers) =>
 const ledgers = HttpApiBuilder.group(api, "ledgers", (handlers) =>
   handlers
     .handle("balances", ({ params }) => runCommand("balances.get", params))
+    .handle("insights", ({ params }) => runCommand("ledger.insights", params))
     .handle("journal", ({ params }) => runCommand("ledger.export", params)),
 )
 

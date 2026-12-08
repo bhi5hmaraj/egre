@@ -17,7 +17,7 @@ import { HttpClient, HttpClientRequest } from "effect/http"
 import { App, rupees, Scenario } from "./harness.ts"
 
 // The commands whose every effect is read or draft (D37, D39).
-const readOrDraft = ["member.add", "member.list", "entry.list", "balances.get", "ledger.export", "command.history"]
+const readOrDraft = ["member.add", "member.list", "entry.list", "balances.get", "ledger.insights", "ledger.export", "command.history"]
 
 layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does the data entry", (it) => {
   it.effect("the agent adds a member for Asha over MCP and cannot post", () =>

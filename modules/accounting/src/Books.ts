@@ -6,13 +6,19 @@ import { InvalidEntry, PeriodClosed, Unbalanced } from "./errors.ts"
 import { reverse as reversalOf, validateEntry } from "./ledger/index.ts"
 import {
   AccountBalance,
+  CategoryTotal,
   Entry,
   EntryKind,
   EntrySource,
+  Insights,
   MemberBalance,
+  MemberPosition,
   NewEntry,
   Posting,
   type ReversalInput,
+  SourceTotal,
+  SpendingPoint,
+  SpendingUnit,
 } from "./records.ts"
 import { AccountPath, EntrySeq, maxPostingPaise, Paise } from "./values.ts"
 
@@ -79,6 +85,9 @@ export class Books extends Context.Service<Books, {
   // The balance of every member account, by member and then account. As
   // accountBalances, Conflict for a balance beyond Paise.
   readonly memberBalances: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<MemberBalance>, Conflict>
+  // The numbers behind the charts (records.ts, Insights), summed in SQL from
+  // the posted postings. As accountBalances, Conflict for a sum beyond Paise.
+  readonly insights: (ledgerId: LedgerId) => Effect.Effect<Insights, Conflict>
 }>()("egre/accounting/Books") {
   static readonly layer = Layer.effect(
     Books,
@@ -118,10 +127,12 @@ export class Books extends Context.Service<Books, {
         Schema.Array(Schema.Struct({ memberId: MemberId, account: AccountPath, amount: Schema.BigInt })),
       )
       const maxSafe = BigInt(Number.MAX_SAFE_INTEGER)
-      const toPaise = (account: AccountPath, total: bigint): Effect.Effect<Paise, Conflict> =>
+      const checkedPaise = (total: bigint, what: string): Effect.Effect<Paise, Conflict> =>
         total > maxSafe || total < -maxSafe
-          ? Effect.fail(new Conflict({ message: `The balance of ${account} is too large to show` }))
+          ? Effect.fail(new Conflict({ message: `${what} is too large to show` }))
           : Effect.succeed(Paise.make(Number(total)))
+      const toPaise = (account: AccountPath, total: bigint): Effect.Effect<Paise, Conflict> =>
+        checkedPaise(total, `The balance of ${account}`)
 
       const entryColumns = sql.literal(
         "id, ledger_id, seq, date, kind, payee, memo, reverses_id, reason, source, source_ref, command_id, self_approved",
@@ -309,7 +320,129 @@ export class Books extends Context.Service<Books, {
           Effect.map(toPaise(b.account, b.amount), (amount) => new MemberBalance({ ...b, amount })))
       })
 
-      return Books.of({ append, reverse, get, list, accountBalances, memberBalances })
+      // What each account adds up to, by the part it plays in the charts.
+      // Income and expense accounts are grouped by their second segment, so
+      // Expenses:Food:Snacks counts as Food.
+      const decodeBuckets = Schema.decodeUnknownEffect(
+        Schema.Array(Schema.Struct({
+          kind: Schema.Literals(["in", "spent", "bank", "cash", "members", "other"]),
+          name: Schema.String,
+          amount: Schema.BigInt,
+        })),
+      )
+      const decodePositions = Schema.decodeUnknownEffect(
+        Schema.Array(Schema.Struct({ memberId: MemberId, paid: Schema.BigInt, share: Schema.BigInt, net: Schema.BigInt })),
+      )
+      const decodePoints = Schema.decodeUnknownEffect(
+        Schema.Array(Schema.Struct({ unit: SpendingUnit, from: CalendarDate, amount: Schema.BigInt })),
+      )
+      const decodeCount = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ entries: Schema.BigInt })))
+
+      const insights = Effect.fn("Books.insights")(function* (ledgerId: LedgerId) {
+        const buckets = yield* sql`
+            SELECT
+              CASE
+                WHEN account LIKE 'Income:%' THEN 'in'
+                WHEN account LIKE 'Expenses:%' THEN 'spent'
+                WHEN account LIKE 'Assets:Bank:%' THEN 'bank'
+                WHEN account LIKE 'Assets:Custody:%' THEN 'cash'
+                WHEN account LIKE 'Assets:Members:%' THEN 'members'
+                ELSE 'other'
+              END AS kind,
+              CASE WHEN account LIKE 'Income:%' OR account LIKE 'Expenses:%' THEN split_part(account, ':', 2) ELSE '' END
+                AS name,
+              sum(amount)::bigint AS amount
+            FROM accounting.postings WHERE ledger_id = ${ledgerId}
+            GROUP BY 1, 2 ORDER BY 1, 2`.pipe(Effect.flatMap(decodeBuckets), Effect.orDie)
+
+        // A member's share is what their member account was charged against
+        // income in the same entry: the member postings whose sign is the
+        // opposite of the entry's income postings. A reversal flips both
+        // signs, so it takes the share back out.
+        const positions = yield* sql`
+            WITH income AS (
+              SELECT entry_id, sign(sum(amount)) AS sign FROM accounting.postings
+              WHERE ledger_id = ${ledgerId} AND account LIKE 'Income:%' GROUP BY entry_id
+            ), totals AS (
+              SELECT p.member_id,
+                coalesce(sum(p.amount) FILTER (WHERE sign(p.amount) = -income.sign), 0)::bigint AS share,
+                sum(p.amount)::bigint AS net
+              FROM accounting.postings p LEFT JOIN income ON income.entry_id = p.entry_id
+              WHERE p.ledger_id = ${ledgerId} AND p.account LIKE 'Assets:Members:%'
+              GROUP BY p.member_id
+            )
+            SELECT member_id, share - net AS paid, share, net FROM totals
+            WHERE share <> 0 OR net <> 0 ORDER BY member_id`.pipe(Effect.flatMap(decodePositions), Effect.orDie)
+
+        // Spending by day, then by the span's unit, with empty days or weeks
+        // at zero. A day whose spending cancels out is not spending.
+        const points = yield* sql`
+            WITH daily AS (
+              SELECT e.date AS day, sum(p.amount) AS amount
+              FROM accounting.postings p JOIN accounting.entries e ON e.id = p.entry_id
+              WHERE p.ledger_id = ${ledgerId} AND p.account LIKE 'Expenses:%'
+              GROUP BY e.date HAVING sum(p.amount) <> 0
+            ), span AS (
+              SELECT min(day) AS first, max(day) AS last,
+                CASE WHEN max(day) - min(day) > 60 THEN 'week' ELSE 'day' END AS unit
+              FROM daily
+            )
+            SELECT span.unit, to_char(bucket, 'YYYY-MM-DD') AS "from", coalesce(sum(daily.amount), 0)::bigint AS amount
+            FROM span
+            CROSS JOIN LATERAL generate_series(
+              date_trunc(span.unit, span.first::timestamp),
+              date_trunc(span.unit, span.last::timestamp),
+              ('1 ' || span.unit)::interval
+            ) AS bucket
+            LEFT JOIN daily ON date_trunc(span.unit, daily.day::timestamp) = bucket
+            WHERE span.first IS NOT NULL
+            GROUP BY span.unit, bucket ORDER BY bucket`.pipe(Effect.flatMap(decodePoints), Effect.orDie)
+
+        const [count] = yield* sql`SELECT count(*)::bigint AS entries FROM accounting.entries WHERE ledger_id = ${ledgerId}`.pipe(Effect.flatMap(decodeCount), Effect.orDie)
+
+        const paise = (what: string, total: bigint) => checkedPaise(total, `The total of ${what}`)
+        const sumOf = (kind: string) => buckets.filter((b) => b.kind === kind).reduce((s, b) => s + b.amount, 0n)
+        const byAmount = <A extends { readonly amount: number }>(name: (a: A) => string) => (a: A, b: A) =>
+          b.amount - a.amount || (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0)
+
+        const moneyIn = (yield* Effect.forEach(
+          buckets.filter((b) => b.kind === "in" && b.amount !== 0n),
+          (b) => Effect.map(paise(b.name, -b.amount), (amount) => new SourceTotal({ source: b.name, amount })),
+        )).sort(byAmount((s) => s.source))
+        const spending = (yield* Effect.forEach(
+          buckets.filter((b) => b.kind === "spent" && b.amount !== 0n),
+          (b) => Effect.map(paise(b.name, b.amount), (amount) => new CategoryTotal({ category: b.name, amount })),
+        )).sort(byAmount((c) => c.category))
+        const members = yield* Effect.forEach(positions, (p) =>
+          Effect.all({
+            paid: paise("paid", p.paid),
+            share: paise("share", p.share),
+            net: paise("net", p.net),
+          }).pipe(Effect.map((amounts) => new MemberPosition({ memberId: p.memberId, ...amounts }))))
+        const overTime = {
+          unit: points[0]?.unit ?? "day",
+          points: yield* Effect.forEach(points, (p) =>
+            Effect.map(paise("spending", p.amount), (amount) => new SpendingPoint({ from: p.from, amount }))),
+        } as const
+
+        return new Insights({
+          entries: Number(count?.entries ?? 0n),
+          moneyIn,
+          spending,
+          held: { bank: yield* paise("bank", sumOf("bank")), cash: yield* paise("cash", sumOf("cash")) },
+          owedByMembers: yield* paise("members", sumOf("members")),
+          other: yield* paise("other", sumOf("other")),
+          totals: {
+            moneyIn: yield* paise("money in", -sumOf("in")),
+            spent: yield* paise("spending", sumOf("spent")),
+            left: yield* paise("what is left", sumOf("bank") + sumOf("cash")),
+          },
+          overTime,
+          members,
+        })
+      })
+
+      return Books.of({ append, reverse, get, list, accountBalances, memberBalances, insights })
     }),
   )
 }

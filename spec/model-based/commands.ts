@@ -262,6 +262,13 @@ export const modelCommands = {
     resolve: (s, input, actor) => onLedger("balances.get", s, input.ledger, actor, () => ({})),
   }),
 
+  "ledger.insights": make({
+    weight: 2,
+    input: fc.record({ ledger: ledgerPick }),
+    ready: hasLedger,
+    resolve: (s, input, actor) => onLedger("ledger.insights", s, input.ledger, actor, () => ({})),
+  }),
+
   "ledger.export": make({
     weight: 2,
     input: fc.record({ ledger: ledgerPick }),

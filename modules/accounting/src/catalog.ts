@@ -4,7 +4,7 @@ import { Limit, OnSpace } from "@egre/commands"
 import { EntryId, LedgerId, MemberId } from "@egre/domain"
 import { Schema } from "effect"
 import { EntryForm } from "./forms.ts"
-import { AccountBalance, Entry, Ledger, MemberBalance } from "./records.ts"
+import { AccountBalance, Entry, Insights, Ledger, MemberBalance } from "./records.ts"
 import { EntrySeq, Paise } from "./values.ts"
 
 // The input field of a command on one ledger.
@@ -50,6 +50,12 @@ export const AccountingCatalog = {
       members: Schema.Array(MemberBalance),
       settlements: Schema.Array(Settlement),
     }),
+  },
+  // The numbers behind the event page's charts (docs/spec.md, Views).
+  "ledger.insights": {
+    effects: ["read"],
+    input: Schema.Struct(OnLedger),
+    success: Insights,
   },
   // The whole ledger as a Ledger/hledger journal.
   "ledger.export": {
