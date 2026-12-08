@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -1149,7 +1149,7 @@ The coverage check fails if any of these are missing. This replaces "every comma
 Accepted · 2026-12-07
 
 - **Runner.** `@effect/vitest`. Effect code is tested with `it.effect`. Properties over single values use `it.effect.prop` with generators from the D59 schemas, so test inputs always match the real types.
-- **Real services.** Postgres and OpenFGA run in containers through Testcontainers, started once for a test file with `it.layer`.
+- **Real services.** Postgres and OpenFGA run in containers through Testcontainers, started once for a test file with `it.layer`. *Superseded by D72: once per run.*
 - **Isolation.** Each test gets its own database, created from a migrated template database (`CREATE DATABASE ... TEMPLATE ...`), and its own OpenFGA store with the model written to it. Tests do not share state and can run in parallel.
 - **Determinism.** Test layers replace `Ids` and `Clock` (`TestClock`). Every random run prints its seed and can be replayed.
 - **Fault injection.** Test layers wrap `Authz`, `Outbox` and `Db`, and fail on purpose: OpenFGA unavailable, serialization conflicts, timeouts. The model tests run again under these layers and must reach the same final state (D56, D57).
