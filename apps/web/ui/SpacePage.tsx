@@ -11,6 +11,7 @@ import {
   slugify,
 } from "./api.ts"
 import { ExpenseForm } from "./ExpenseForm.tsx"
+import { Insights } from "./Insights.tsx"
 import { formatRupees } from "./money.ts"
 import { ErrorText, Link, Section, useAction, useLoad } from "./shared.tsx"
 
@@ -378,6 +379,7 @@ const Books = (props: {
 
   return (
     <>
+      <Insights ledgerId={ledgerId} members={memberList} version={entries} />
       <Section title="Balances" loaded={balances}>
         {(value) => <BalancesView balances={value} members={memberList} />}
       </Section>

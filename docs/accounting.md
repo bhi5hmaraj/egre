@@ -76,6 +76,19 @@ Each event chooses one or more (D5):
 
 These are aggregates. What any one person gave is visible only to that person and to those allowed to see member detail ([authz.md](authz.md)).
 
+## Insights
+
+`GET /v1/ledgers/{ledgerId}/insights` (`ledger.insights`) gives the numbers behind the event page's charts. Postgres sums them from the posted postings, so a reversal and the entry it reverses cancel out, and every number is a sum of entries:
+
+- **Money in**, by source: each `Income:<source>` balance, negated. `CostRecovery` is shown as "shared costs".
+- **Spending**, by category: each `Expenses:<category>` balance, subcategories included; and by day, from the first day with spending to the last. When those days are more than 60 apart, it is by week, from Monday.
+- **What is left**: `Assets:Bank:*` and `Assets:Custody:*` (cash people hold for the event).
+- **Owed by members**: the sum of every `Assets:Members:*`. Money in = spent + left + owed by members (+ any other account, such as `Equity` after closing).
+- **Each member**: *net* is their `Assets:Members:<handle>` balance (positive: they owe the event). *Share* is what that account was charged against income in the same entry: their ticket, their part of a split, a contribution. *Paid* is share − net: what they paid in or paid for, less what was paid back to them.
+- **Entries**: how many entries the books hold, reversals included.
+
+It shows each member's position, so it needs the right to see member detail, as the balances do. Participants of an event are refused it for now (TD14).
+
 ## Rounding
 
 ₹100 split 3 ways is 3333, 3333 and 3334 paise. Egre splits by the largest remainder: each share is rounded down, and the paise left over go one at a time to the largest remainders. Ties go to the person listed first in the split (D61). The same input always gives the same split, and the split always sums to the total.

@@ -33,7 +33,7 @@ Later modules use the same base, for example schedules and sessions, tasks and s
 
 ## Status
 
-Slice 1 is built: the core, the accounting module, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). Egre is split into a core and modules ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)): people are under `/v1/spaces/{spaceId}/...` and money under `/v1/ledgers/{ledgerId}/...`. A small web app in `apps/web` (Vite and React) covers the main journeys: sign up, your events, members, recording and reversing expenses, balances, history and invites. The API serves it at `/`.
+Slice 1 is built: the core, the accounting module, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). Egre is split into a core and modules ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)): people are under `/v1/spaces/{spaceId}/...` and money under `/v1/ledgers/{ledgerId}/...`. A small web app in `apps/web` (Vite and React) covers the main journeys: sign up, your events, members, recording and reversing expenses, balances, insights (charts of an event's money), history and invites. The API serves it at `/`.
 
 ## Stack
 

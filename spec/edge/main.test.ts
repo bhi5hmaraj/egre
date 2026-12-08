@@ -110,8 +110,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
         const operations = Object.values(openapi.paths as Record<string, object>).flatMap((m) => Object.keys(m))
         // The core's 12 routes, module.enable's and the two space reads
-        // among them, and accounting's 5.
-        assert.strictEqual(operations.length, 17)
+        // among them, and accounting's 6.
+        assert.strictEqual(operations.length, 18)
 
         // Sign up, then reconcile through the API with the session cookie.
         const signUp = yield* call(`${base}/api/auth/sign-up/email`, {
@@ -163,7 +163,7 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         )
         // Read and draft commands only: space.create and module.enable are
         // admin commands, which agents never run (D39).
-        assert.strictEqual(tools.length, 6)
+        assert.strictEqual(tools.length, 7)
 
         // SIGTERM: it stops serving, runs its finalizers and exits by itself,
         // with the code NodeRuntime.runMain gives an interrupted main.

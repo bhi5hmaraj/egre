@@ -150,6 +150,84 @@ export const memberAccountBalances = (entries: ReadonlyArray<Entry>) => {
 export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 // ---------------------------------------------------------------------------
+// Insights (ledger.insights), worked out posting by posting from the entries,
+// with no SQL: what the database's sums must agree with.
+
+const dayMs = 24 * 60 * 60 * 1000
+const dayNumber = (date: string) => Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10)) / dayMs
+const dateOf = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10)
+// The Monday on or before a day (1970-01-01, day 0, was a Thursday).
+const mondayOf = (day: number) => day - ((day + 3) % 7)
+
+export const insightsOf = (entries: ReadonlyArray<Entry>) => {
+  const add = (map: Map<string, number>, key: string, amount: number) => map.set(key, (map.get(key) ?? 0) + amount)
+  const sources = new Map<string, number>()
+  const categories = new Map<string, number>()
+  const spentOn = new Map<string, number>()
+  const net = new Map<string, number>()
+  const share = new Map<string, number>()
+  let bank = 0
+  let cash = 0
+  let members = 0
+  let other = 0
+  for (const entry of entries) {
+    const income = entry.postings.filter((p) => p.account.startsWith("Income:")).reduce((t, p) => t + p.amount, 0)
+    for (const p of entry.postings) {
+      const [top, second = ""] = p.account.split(":")
+      if (top === "Income") add(sources, second, -p.amount)
+      else if (top === "Expenses") {
+        add(categories, second, p.amount)
+        add(spentOn, entry.date, p.amount)
+      } else if (p.account.startsWith("Assets:Bank:")) bank += p.amount
+      else if (p.account.startsWith("Assets:Custody:")) cash += p.amount
+      else if (p.account.startsWith("Assets:Members:")) {
+        members += p.amount
+        add(net, p.memberId!, p.amount)
+        // Charged against income: the opposite sign of the entry's income.
+        if (income !== 0 && Math.sign(p.amount) === -Math.sign(income)) add(share, p.memberId!, p.amount)
+      } else other += p.amount
+    }
+  }
+  const largestFirst = <K extends string>(key: K, totals: Map<string, number>) =>
+    [...totals].filter(([, amount]) => amount !== 0)
+      .map(([name, amount]) => ({ [key]: name, amount }) as Record<K, string> & { amount: number })
+      .sort((a, b) => b.amount - a.amount || cmp(a[key], b[key]))
+  const moneyIn = largestFirst("source", sources)
+  const spending = largestFirst("category", categories)
+  const days = [...spentOn].filter(([, amount]) => amount !== 0).map(([date, amount]) => [dayNumber(date), amount] as const)
+  const first = Math.min(...days.map(([d]) => d))
+  const last = Math.max(...days.map(([d]) => d))
+  const unit = days.length > 0 && last - first > 60 ? "week" : "day"
+  const bucketOf = (day: number) => (unit === "week" ? mondayOf(day) : day)
+  const step = unit === "week" ? 7 : 1
+  const points: Array<{ from: string; amount: number }> = []
+  if (days.length > 0) {
+    for (let b = bucketOf(first); b <= bucketOf(last); b += step) {
+      points.push({ from: dateOf(b), amount: days.filter(([d]) => bucketOf(d) === b).reduce((t, [, a]) => t + a, 0) })
+    }
+  }
+  const sum = (rows: ReadonlyArray<{ amount: number }>) => rows.reduce((t, r) => t + r.amount, 0)
+  return {
+    entries: entries.length,
+    moneyIn,
+    spending,
+    held: { bank, cash },
+    owedByMembers: members,
+    other,
+    totals: { moneyIn: sum(moneyIn), spent: sum(spending), left: bank + cash },
+    overTime: { unit, points },
+    members: [...net.keys()]
+      .map((memberId) => {
+        const n = net.get(memberId) ?? 0
+        const s = share.get(memberId) ?? 0
+        return { memberId, paid: s - n, share: s, net: n }
+      })
+      .filter((m) => m.share !== 0 || m.net !== 0)
+      .sort((a, b) => cmp(a.memberId, b.memberId)),
+  }
+}
+
+// ---------------------------------------------------------------------------
 // The commands
 
 type Fail = { readonly _tag: "fail"; readonly error: string; readonly reason?: string }
@@ -370,6 +448,8 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
       s,
     )
   },
+
+  "ledger.insights": (s, input) => done(insightsOf(entriesIn(s, input.ledgerId)), s),
 
   "ledger.export": (s, input) => {
     const space = s.spaces.find((x) => x.id === spaceOf(s, input.ledgerId))

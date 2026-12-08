@@ -8,11 +8,15 @@
 // Meera each owe ₹1,000, reverses it with a reason, and sees everyone
 // settled. On the way: a validation error from the API in plain words, the
 // history, the journal download, and Ravi joining through an invite link.
+// Then she records three expenses in two categories and reads them in
+// Insights; and a second event, seeded like the Coorg retreat through the
+// API, shows the charts with real numbers.
 //
 // Screenshots go to EGRE_SCREENSHOT_DIR (default: <tmp>/egre-screens), at a
 // phone's width and twice its pixel density.
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
+import { randomUUID } from "node:crypto"
 import { mkdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
@@ -28,6 +32,7 @@ type Page = any
 
 const shots = process.env.EGRE_SCREENSHOT_DIR ?? join(tmpdir(), "egre-screens")
 const phone = { viewport: { width: 420, height: 900 }, deviceScaleFactor: 2 }
+const desktop = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 }
 
 // Waits until the text is on the page.
 const see = (page: Page, text: string | RegExp) => page.getByText(text).first().waitFor({ timeout: 15_000 })
@@ -50,6 +55,95 @@ const addMember = async (page: Page, displayName: string, handle?: string) => {
   await form.getByRole("button", { name: "Add member" }).click()
 }
 
+// Records an expense through the form: paid by one member, split equally
+// among everyone.
+const addExpense = async (page: Page, what: string, rupees: string, paidBy: string, category: string) => {
+  await page.getByRole("button", { name: "Add an expense" }).click()
+  const form = page.getByRole("form", { name: "Add an expense" })
+  await form.getByLabel("What was it?").fill(what)
+  await form.getByLabel("Amount (₹)").fill(rupees)
+  await form.getByLabel("Paid by").selectOption({ label: paidBy })
+  await form.getByLabel("Category").selectOption(category)
+  await form.getByRole("button", { name: "Save expense" }).click()
+  await page.locator("li.entry", { hasText: what }).first().waitFor()
+}
+
+const insights = (page: Page) => page.locator("section[aria-label=Insights]")
+const tile = (page: Page, label: string): Promise<string> =>
+  insights(page).locator(`.viz-tile[aria-label="${label}"] .viz-tile-value`).innerText()
+// The labels of a chart's bars, in order.
+const barLabels = (page: Page, chart: string): Promise<Array<string>> =>
+  insights(page).locator(`svg[data-chart=${chart}] g.viz-row`).evaluateAll((rows: Array<any>) =>
+    rows.map((row) => row.getAttribute("data-label") ?? ""))
+const barText = (page: Page, chart: string, label: string): Promise<string | null> =>
+  insights(page).locator(`svg[data-chart=${chart}] g.viz-row[data-label="${label}"]`).textContent()
+
+// A Coorg-like event, made through the API with the page's session: ten
+// people, tickets, payments into the bank, a sponsor, five kinds of spending
+// over four days, money two people fronted, and a typo reversed. Returns
+// the event's id.
+const seedRetreat = async (page: Page, origin: string): Promise<string> => {
+  const call = async (path: string, body: unknown) => {
+    const response = await page.request.post(`${origin}${path}`, {
+      data: body,
+      headers: { "idempotency-key": randomUUID() },
+    })
+    if (!response.ok()) throw new Error(`POST ${path}: ${response.status()} ${await response.text()}`)
+    return response.json()
+  }
+  const created = await call("/v1/spaces", {
+    kind: "event",
+    slug: "coorg-2026",
+    name: "Coorg retreat 2026",
+    handle: "asha",
+    displayName: "Asha Rao",
+  })
+  const spaceId: string = created.space.id
+  const ledgerId: string = created.modules.accounting.id
+  const people: Record<string, { id: string; handle: string }> = { asha: { id: created.member.id, handle: "asha" } }
+  const names = ["Kiran", "Ravi", "Meera", "Priya", "Arjun", "Divya", "Rahul", "Kavya", "Manoj"]
+  for (const name of names) {
+    const handle = name.toLowerCase()
+    const member = await call(`/v1/spaces/${spaceId}/members`, { handle, displayName: name, email: null })
+    people[handle] = { id: member.id, handle }
+  }
+  const at = (date: string, payee: string, memo = "") => ({ date, payee, memo, source: "manual", sourceRef: null })
+  const hdfc = { _tag: "Bank", name: "hdfc" }
+  const fronted = (handle: string) => ({ _tag: "Fronted", member: people[handle] })
+  const record = (form: object) => call(`/v1/ledgers/${ledgerId}/entries`, { form })
+  const spend = (date: string, payee: string, rupees: number, category: string, paidBy: object) =>
+    record({ _tag: "spend", ...at(date, payee), amount: rupees * 100, category, subcategory: null, paidBy })
+
+  // Tickets: ₹12,000, or ₹8,000 for the two students.
+  await record({
+    _tag: "charge",
+    ...at("2026-01-05", "Coorg retreat tickets"),
+    lines: Object.keys(people).map((h) => ({ member: people[h], amount: (["kavya", "manoj"].includes(h) ? 8_000 : 12_000) * 100 })),
+  })
+  // Payments into the bank. Kiran pays nothing in; Ravi pays ₹3,000 too
+  // much; Manoj pays part.
+  const paid: Array<[string, string, number]> = [
+    ["asha", "2026-01-06", 12_000], ["meera", "2026-01-07", 12_000], ["priya", "2026-01-08", 12_000],
+    ["arjun", "2026-01-08", 12_000], ["divya", "2026-01-09", 12_000], ["rahul", "2026-01-10", 12_000],
+    ["kavya", "2026-01-18", 8_000], ["ravi", "2026-01-19", 15_000], ["manoj", "2026-01-22", 5_000],
+  ]
+  for (const [handle, date, rupees] of paid) {
+    await record({ _tag: "payment", ...at(date, handle), member: people[handle], amount: rupees * 100, receivedBy: hdfc })
+  }
+  await record({ _tag: "donation", ...at("2026-01-20", "Sahyadri Coffee Co.", "Sponsorship"), amount: 20_000_00, receivedBy: hdfc, income: "Sponsorship" })
+  // The retreat, 13 to 16 February.
+  await spend("2026-02-13", "Misty Hills Homestay", 75_000, "Accommodation", hdfc)
+  await spend("2026-02-13", "Coorg Travels", 11_000, "Transport", fronted("asha"))
+  await spend("2026-02-14", "Madikeri market", 6_500, "Food", fronted("kiran"))
+  await spend("2026-02-14", "Stationery and first aid", 2_800, "Supplies", hdfc)
+  const typo = await spend("2026-02-15", "Honey Valley Estate", 45_000, "Activities", hdfc)
+  await call(`/v1/ledgers/${ledgerId}/entries/${typo.id}/reversal`, { reason: "Typed ₹45,000 for ₹4,500" })
+  await spend("2026-02-15", "Honey Valley Estate", 4_500, "Activities", hdfc)
+  await spend("2026-02-16", "Kodava Kitchen", 24_000, "Food", hdfc)
+  await record({ _tag: "reimbursement", ...at("2026-02-20", "Kiran", "Groceries"), member: people.kiran, amount: 6_500_00, paidFrom: hdfc })
+  return spaceId
+}
+
 const walk = async (origin: string) => {
   mkdirSync(shots, { recursive: true })
   const browser = await chromium.launch()
@@ -70,6 +164,10 @@ const walk = async (origin: string) => {
     await asha.getByRole("button", { name: "Create" }).click()
     await asha.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
     await see(asha, "Everyone is settled up.")
+    // A new event: the tiles at zero, and no charts yet.
+    await see(asha, "Nothing recorded yet.")
+    assert.strictEqual(await tile(asha, "Spent"), "₹0")
+    await insights(asha).screenshot({ path: join(shots, "insights-empty.png") })
 
     // 3. Members: three people join Asha. A bad handle is refused by the
     // API, and the error reads as words, not a schema.
@@ -143,7 +241,36 @@ const walk = async (origin: string) => {
     assert.include(journal, "Dinner at Rasoi")
     Scenario.hledgerCheck(journal)
 
-    // 7. Ravi joins through an invite link and sees the event in his list.
+    // 7. Insights: three expenses in two categories. The reversed dinner
+    // leaves no trace in the numbers.
+    await addExpense(asha, "Groceries", "1200", "Asha Rao", "Food")
+    await addExpense(asha, "Lunch", "600", "Ravi Kumar", "Food")
+    await addExpense(asha, "Taxi", "900", "Meera", "Travel")
+    await insights(asha).scrollIntoViewIfNeeded()
+    await insights(asha).locator("svg[data-chart=categories]").waitFor()
+    await asha.waitForFunction(`document.querySelector('.viz-tile[aria-label="Spent"] .viz-tile-value')?.textContent === "₹2,700"`)
+    assert.strictEqual(await tile(asha, "Collected"), "₹2,700")
+    assert.strictEqual(await tile(asha, "Spent"), "₹2,700")
+    assert.strictEqual(await tile(asha, "Left"), "₹0")
+    assert.strictEqual(await tile(asha, "People"), "4")
+    // Spending by category, largest first, each bar with its amount.
+    assert.deepStrictEqual(await barLabels(asha, "categories"), ["Food", "Travel"])
+    assert.include(await barText(asha, "categories", "Food"), "₹1,800")
+    assert.include(await barText(asha, "categories", "Travel"), "₹900")
+    assert.strictEqual(await insights(asha).locator("svg[data-chart=categories] path.viz-mark").count(), 2)
+    // Over time: all three today, one column.
+    assert.strictEqual(await insights(asha).locator("svg[data-chart=over-time] path.viz-mark").count(), 1)
+    // Each share is ₹675: Asha paid ₹1,200 and Meera ₹900, so they are owed;
+    // Ravi paid ₹600 and Dev nothing, so they owe. Most owed first.
+    assert.deepStrictEqual(await barLabels(asha, "members"), ["Asha Rao", "Meera", "Ravi Kumar", "Dev"])
+    assert.include(await barText(asha, "members", "Asha Rao"), "₹525")
+    assert.include(await barText(asha, "members", "Dev"), "₹675")
+    // Hover a bar: its tooltip gives the exact amount.
+    await insights(asha).locator('svg[data-chart=categories] g.viz-row[data-label="Food"]').hover()
+    await see(asha, "67% of spending")
+    await insights(asha).screenshot({ path: join(shots, "insights-three-expenses.png") })
+
+    // 8. Ravi joins through an invite link and sees the event in his list.
     const ravisRow = asha.locator("li.member", { hasText: "Ravi Kumar" })
     await ravisRow.getByRole("button", { name: "Invite" }).click()
     const link = await ravisRow.getByRole("textbox").inputValue()
@@ -153,8 +280,35 @@ const walk = async (origin: string) => {
     await signUp(ravi, "Ravi Kumar", "ravi@example.com", "You are invited")
     await ravi.getByRole("button", { name: "Join" }).click()
     await ravi.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
+    // As a participant of an event he sees no member detail (D6), so no
+    // insights either, for now (TD14).
+    await insights(ravi).getByText("Only the organizers can see this for now.").waitFor()
     await ravi.getByRole("link", { name: "My events" }).click()
     await see(ravi, "Coorg retreat")
+
+    // 9. A Coorg-like event, seeded through the API, for charts with real
+    // numbers: at a phone's width and at a desktop's.
+    const coorg = await seedRetreat(asha, origin)
+    await asha.goto(`${origin}/spaces/${coorg}`)
+    await insights(asha).locator("svg[data-chart=members]").waitFor()
+    assert.strictEqual(await tile(asha, "Collected"), "₹1,32,000")
+    assert.strictEqual(await tile(asha, "Spent"), "₹1,23,800")
+    assert.strictEqual(await tile(asha, "Left"), "₹7,200")
+    assert.strictEqual(await tile(asha, "People"), "10")
+    assert.deepStrictEqual(await barLabels(asha, "categories"), ["Accommodation", "Food", "Transport", "Activities", "Supplies"])
+    assert.deepStrictEqual(await barLabels(asha, "over-time"), ["2026-02-13", "2026-02-14", "2026-02-15", "2026-02-16"])
+    assert.deepStrictEqual(await barLabels(asha, "members"), ["Asha Rao", "Ravi", "Manoj", "Kiran"])
+    await insights(asha).screenshot({ path: join(shots, "insights-phone.png") })
+    // Keyboard focus shows the same tooltip as hover.
+    await insights(asha).locator('svg[data-chart=members] g.viz-row[data-label="Kiran"]').focus()
+    await see(asha, "owes ₹12,000.00")
+    await insights(asha).locator("figure[aria-label='Who owes and who is owed']").screenshot({ path: join(shots, "insights-phone-tooltip.png") })
+    const wide = await (await browser.newContext(desktop)).newPage()
+    wide.on("pageerror", (error: Error) => browserErrors.push(error.message))
+    await wide.context().addCookies(await asha.context().cookies())
+    await wide.goto(`${origin}/spaces/${coorg}`)
+    await insights(wide).locator("svg[data-chart=members]").waitFor()
+    await insights(wide).screenshot({ path: join(shots, "insights-desktop.png") })
 
     assert.deepStrictEqual(browserErrors, [])
   } finally {

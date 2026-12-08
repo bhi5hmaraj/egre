@@ -80,6 +80,7 @@ export const fakeDocs: Record<CommandName, string> = {
   "entry.reverse": "Reverse an entry, with a reason.",
   "entry.list": "List a ledger's entries, oldest first.",
   "balances.get": "Get the balances of accounts and members, and the settlements that clear them.",
+  "ledger.insights": "The numbers behind an event's charts: money in, spending, what is left and each member's position.",
   "ledger.export": "Export the whole ledger as a Ledger journal.",
   "invite.create": "Create an invite link. The token is shown once.",
   "invite.claim": "Claim an invite with its token.",
@@ -277,6 +278,19 @@ const makeFake = () => {
       )),
     fake("balances.get", (input) =>
       Effect.map(ledgerOf(input.ledgerId), () => ({ accounts: [], members: [], settlements: [] }))),
+    fake("ledger.insights", (input) =>
+      Effect.map(ledgerOf(input.ledgerId), () =>
+        decode(Catalog["ledger.insights"].success, {
+          entries: 0,
+          moneyIn: [],
+          spending: [],
+          held: { bank: 0, cash: 0 },
+          owedByMembers: 0,
+          other: 0,
+          totals: { moneyIn: 0, spent: 0, left: 0 },
+          overTime: { unit: "day", points: [] },
+          members: [],
+        }))),
     fake("ledger.export", (input) =>
       Effect.map(ledgerOf(input.ledgerId), (state) => ({ journal: `; ${state.space.space.name}\n` }))),
     fake("invite.create", (input) =>

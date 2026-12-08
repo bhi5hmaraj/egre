@@ -65,6 +65,28 @@ export interface Balances {
   readonly settlements: ReadonlyArray<{ readonly from: string; readonly to: string; readonly amount: number }>
 }
 
+// GET /v1/ledgers/{ledgerId}/insights: the numbers behind the charts, summed
+// from the posted entries (records.ts, Insights). All amounts in paise.
+export interface Insights {
+  readonly entries: number
+  readonly moneyIn: ReadonlyArray<{ readonly source: string; readonly amount: number }>
+  readonly spending: ReadonlyArray<{ readonly category: string; readonly amount: number }>
+  readonly held: { readonly bank: number; readonly cash: number }
+  readonly owedByMembers: number
+  readonly other: number
+  readonly totals: { readonly moneyIn: number; readonly spent: number; readonly left: number }
+  readonly overTime: {
+    readonly unit: "day" | "week"
+    readonly points: ReadonlyArray<{ readonly from: string; readonly amount: number }>
+  }
+  readonly members: ReadonlyArray<{
+    readonly memberId: string
+    readonly paid: number
+    readonly share: number
+    readonly net: number
+  }>
+}
+
 export type Actor =
   | { readonly _tag: "user"; readonly userId: string }
   | { readonly _tag: "agent"; readonly agentId: string; readonly onBehalfOf: string }
@@ -242,6 +264,7 @@ export const api = {
 
   entries: (ledgerId: string) => get<ReadonlyArray<Entry>>(`/v1/ledgers/${ledgerId}/entries`),
   balances: (ledgerId: string) => get<Balances>(`/v1/ledgers/${ledgerId}/balances`),
+  insights: (ledgerId: string) => get<Insights>(`/v1/ledgers/${ledgerId}/insights`),
   journal: (ledgerId: string) => get<{ readonly journal: string }>(`/v1/ledgers/${ledgerId}/journal`),
   record: (ledgerId: string, form: ExpenseForm) => post<Entry>(`/v1/ledgers/${ledgerId}/entries`, { form }),
   reverse: (ledgerId: string, entryId: string, reason: string) =>

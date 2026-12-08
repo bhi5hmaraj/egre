@@ -273,6 +273,65 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: reconcile the Co
       assert.isBelow(balances.settlements.length, Object.keys(expectedMemberBalances).length)
 
       // -------------------------------------------------------------------
+      // And the insights behind the charts are the same sums (docs/spec.md,
+      // Views): each source, category and holding is an account balance
+      // above, and each member's net is their balance
+      // -------------------------------------------------------------------
+      const insights = yield* asha.api.ledgers.insights({ params })
+      const accountOf = (account: string) => balances.accounts.find((b) => b.account === account)?.amount ?? 0
+      for (const { source, amount } of insights.moneyIn) assert.strictEqual(amount, -accountOf(`Income:${source}`), source)
+      for (const { category, amount } of insights.spending) {
+        assert.strictEqual(amount, accountOf(`Expenses:${category}`), category)
+      }
+      assert.strictEqual(insights.held.bank, accountOf("Assets:Bank:hdfc"))
+      assert.deepStrictEqual(
+        Object.fromEntries(insights.members.filter((m) => m.net !== 0).map((m) => [handleOf.get(m.memberId)!, m.net])),
+        nonZero(balances.members, (b) => handleOf.get(b.memberId)!),
+      )
+      // By hand: the story's money in, spending and what is left. The typo
+      // and its reversal cancel, so Activities is the corrected ₹4,500.
+      assert.deepStrictEqual(
+        insights.moneyIn.map((s) => [s.source, s.amount]),
+        [["Tickets", rupees(232_000)], ["Sponsorship", rupees(20_000)]],
+      )
+      assert.deepStrictEqual(
+        insights.spending.map((c) => [c.category, c.amount]),
+        [
+          ["Accommodation", rupees(150_000)],
+          ["Food", rupees(54_500)],
+          ["Transport", rupees(22_000)],
+          ["Activities", rupees(4_500)],
+        ],
+      )
+      assert.deepStrictEqual(insights.totals, { moneyIn: rupees(252_000), spent: rupees(231_000), left: rupees(21_000) })
+      assert.deepStrictEqual(insights.held, { bank: rupees(21_000), cash: 0 })
+      // Members' debts and credits cancel (25,000 each way).
+      assert.strictEqual(insights.owedByMembers, 0)
+      assert.strictEqual(insights.other, 0)
+      // The spending days of the retreat: homestay and bus, groceries, the
+      // corrected tour, the caterer.
+      assert.strictEqual(insights.overTime.unit, "day")
+      assert.deepStrictEqual(insights.overTime.points.map((p) => [p.from, p.amount]), [
+        ["2026-02-13", rupees(172_000)],
+        ["2026-02-14", rupees(6_500)],
+        ["2026-02-15", rupees(4_500)],
+        ["2026-02-16", rupees(48_000)],
+      ])
+      // Paid against share: Asha paid her ticket and the bus; Kiran paid the
+      // groceries and was paid back; Ravi paid ₹3,000 more than his ticket.
+      const position = (handle: string) => {
+        const m = insights.members.find((p) => p.memberId === member(handle).id)!
+        return { paid: m.paid, share: m.share, net: m.net }
+      }
+      assert.deepStrictEqual(position("asha"), { paid: rupees(34_000), share: rupees(12_000), net: rupees(-22_000) })
+      assert.deepStrictEqual(position("kiran"), { paid: 0, share: rupees(12_000), net: rupees(12_000) })
+      assert.deepStrictEqual(position("ravi"), { paid: rupees(15_000), share: rupees(12_000), net: rupees(-3_000) })
+      assert.deepStrictEqual(position("kavya"), { paid: rupees(8_000), share: rupees(8_000), net: 0 })
+      assert.strictEqual(insights.members.length, 20)
+      // 28 recorded and 1 reversal.
+      assert.strictEqual(insights.entries, 29)
+
+      // -------------------------------------------------------------------
       // And the export is the golden journal, and hledger agrees with it
       // -------------------------------------------------------------------
       const { journal } = yield* asha.api.ledgers.journal({ params })

@@ -43,6 +43,7 @@ const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
   "entry.reverse": ["Conflict", "NotFound"],
   "entry.list": [],
   "balances.get": [],
+  "ledger.insights": [],
   "ledger.export": [],
   "invite.create": ["InvalidInput", "NotFound"],
   "invite.claim": [

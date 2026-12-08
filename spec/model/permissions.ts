@@ -177,6 +177,7 @@ export const rules: { readonly [N in CommandName]: Rule } = {
   "entry.reverse": accounting(["post"], onEntry("can_reverse")),
   "entry.list": accounting(["read"], onLedger("can_export_full")),
   "balances.get": accounting(["read"], onLedger("can_view_member_detail")),
+  "ledger.insights": accounting(["read"], onLedger("can_view_member_detail")),
   "ledger.export": accounting(["read"], onLedger("can_export_full")),
 }
 

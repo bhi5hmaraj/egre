@@ -33,3 +33,18 @@ export const parseRupees = (text: string): number | undefined => {
 // Paise as a plain rupee amount for an input field: 300050 -> "3000.50".
 export const rupeesInput = (paise: number): string =>
   paise % 100 === 0 ? String(paise / 100) : `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, "0")}`
+
+// Whole rupees drop their paise: 15000000 -> "₹1,50,000"; 15000050 stays
+// "₹1,50,000.50". For charts, where most amounts are round.
+export const formatRupeesShort = (paise: number): string => formatRupees(paise).replace(/\.00$/, "")
+
+// An axis tick in rupees, the Indian way: ₹500, ₹50K, ₹1.5L, ₹2Cr.
+export const compactRupees = (paise: number): string => {
+  const rupees = Math.abs(paise) / 100
+  const sign = paise < 0 ? "-" : ""
+  const short = (value: number, unit: string) => `${sign}₹${Number(value.toFixed(1))}${unit}`
+  if (rupees >= 1_00_00_000) return short(rupees / 1_00_00_000, "Cr")
+  if (rupees >= 1_00_000) return short(rupees / 1_00_000, "L")
+  if (rupees >= 1_000) return short(rupees / 1_000, "K")
+  return `${sign}₹${Math.round(rupees)}`
+}
