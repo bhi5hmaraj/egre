@@ -22,6 +22,7 @@ const World = Schema.Struct({
   users: Schema.Tuple([UserFacts, UserFacts, UserFacts]),
   members: Schema.Tuple([MemberFacts, MemberFacts]),
   grants: Schema.Struct({
+    participants_see_summary: Schema.Boolean,
     participants_see_expenses: Schema.Boolean,
     participants_see_member_detail: Schema.Boolean,
     organizers_see_member_detail: Schema.Boolean,
@@ -64,7 +65,8 @@ const evaluate = (world: World, user: number): Record<Checked, boolean> => {
     organizer,
     treasurer,
     participant,
-    can_view_summary: world.grants.public_summary || expenseViewer,
+    can_view_summary: world.grants.public_summary || (world.grants.participants_see_summary && participant) ||
+      expenseViewer,
     can_view_expenses: expenseViewer,
     can_view_member_detail: memberDetailViewer,
     can_submit_expense: participant || organizer || treasurer,
