@@ -11,15 +11,27 @@
 import { Authz } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { PgTestServer, TestDatabase } from "@egre/db/testing"
-import { Layer } from "effect"
+import { Email, type UserId } from "@egre/domain"
+import { Effect, Layer, Option, Schema } from "effect"
+import { UserDirectory } from "../contract.ts"
 import { Dispatcher } from "../dispatch.ts"
+
+// Every test user signed up as <userId>@example.com: asha@example.com for
+// the UserId "asha". An id that makes no valid address has no email.
+export const testEmailOf = (userId: UserId): Option.Option<Email> =>
+  Schema.decodeUnknownOption(Email)(`${userId}@example.com`)
+
+export const userDirectoryTest = Layer.succeed(
+  UserDirectory,
+  UserDirectory.of({ emailOf: (userId) => Effect.succeed(testEmailOf(userId)) }),
+)
 
 // The run's Postgres server and OpenFGA client. Build once per test file.
 export const commandsTestServers = Layer.merge(PgTestServer.layer, OpenFgaTest.container)
 
 // Dispatcher and AuthzOutbox, over a database cloned from the template, every
-// database service, real UUIDv7 ids and a new OpenFGA store with the model.
-// Build it per test.
+// database service, real UUIDv7 ids, a new OpenFGA store with the model and
+// the test UserDirectory. Build it per test.
 export const commandsTestLayer = Dispatcher.layer.pipe(
-  Layer.provideMerge(Layer.merge(TestDatabase.layerWithServices, Authz.layerTest)),
+  Layer.provideMerge(Layer.mergeAll(TestDatabase.layerWithServices, Authz.layerTest, userDirectoryTest)),
 )

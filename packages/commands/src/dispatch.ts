@@ -15,7 +15,7 @@ import {
   type LedgerId,
   NotFound,
   Unauthenticated,
-  type UserId,
+  UserId,
 } from "@egre/domain"
 import { Cause, Clock, Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { SqlClient } from "effect/sql"
@@ -30,6 +30,8 @@ import {
   type DispatchOptions,
   HistoryReader,
   Outbox,
+  RoleReader,
+  UserDirectory,
 } from "./contract.ts"
 import { AuthzOutbox } from "./outbox.ts"
 
@@ -45,6 +47,8 @@ type BodyServices =
   | Outbox
   | Books
   | Invites
+  | UserDirectory
+  | RoleReader
 
 // The user whose permissions apply (D38, D50). An agent has its person's
 // permissions at most (D39); the system has none to check.
@@ -160,6 +164,23 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
   const ids = yield* Ids
   const authz = yield* Authz
   const outbox = yield* AuthzOutbox
+  const directory = yield* UserDirectory
+
+  // The users named by `user:<id>` tuples. `user:*` is no one in particular.
+  const usersOf = (tuples: ReadonlyArray<TupleKey>): ReadonlyArray<UserId> =>
+    tuples.flatMap((t) => (t.user.startsWith("user:") && t.user !== "user:*" ? [UserId.make(t.user.slice(5))] : []))
+
+  const roleReader = RoleReader.of({
+    owners: Effect.fn("RoleReader.owners")(function* (ledgerId: LedgerId) {
+      const object = `ledger:${ledgerId}`
+      const direct = yield* authz.read({ relation: "owner", object })
+      // owner: [user] or admin from org; an org's admin: [user] or owner.
+      const orgs = (yield* authz.read({ relation: "org", object })).map((t) => t.user)
+      const viaOrg = yield* Effect.forEach(orgs, (org) =>
+        Effect.all([authz.read({ relation: "admin", object: org }), authz.read({ relation: "owner", object: org })]))
+      return [...new Set([...usersOf(direct), ...usersOf(viaOrg.flat(2))])]
+    }),
+  })
 
   const catalog: ReadonlyMap<string, AnyCommand> = new Map(commands.map((c) => [c.name, c]))
 
@@ -168,6 +189,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
     Context.add(Members, members),
     Context.add(Books, books),
     Context.add(Invites, invites),
+    Context.add(UserDirectory, directory),
+    Context.add(RoleReader, roleReader),
     Context.add(
       BooksReader,
       BooksReader.of({
@@ -421,8 +444,9 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
 })
 
 export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("egre/commands/Dispatcher") {
-  // Every command of the catalog, over the database services and Authz.
-  // Also provides AuthzOutbox, so the app can drain it in the background.
+  // Every command of the catalog, over the database services, Authz and a
+  // UserDirectory. Also provides AuthzOutbox, so the app can drain it in the
+  // background.
   static readonly layer = Layer.effect(Dispatcher, makeDispatcher(Object.values(registry))).pipe(
     Layer.provideMerge(AuthzOutbox.layer),
   )

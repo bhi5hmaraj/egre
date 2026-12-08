@@ -8,6 +8,8 @@ import {
   type Actor,
   type CommandId,
   type EffectTag,
+  type Email,
+  type LedgerId,
   type Ids,
   Forbidden,
   type IdempotencyConflict,
@@ -16,7 +18,7 @@ import {
   type Unauthenticated,
   type UserId,
 } from "@egre/domain"
-import { Context, type Effect, type Schema } from "effect"
+import { Context, type Effect, type Option, type Schema } from "effect"
 
 // ---------------------------------------------------------------------------
 // Services a command body may use
@@ -58,6 +60,21 @@ export class Outbox extends Context.Service<Outbox, {
   }) => Effect.Effect<void>
 }>()("egre/commands/Outbox") {}
 
+// The email address each user signed up with (D48). The core does not know
+// the sign-in provider: the app provides this from it, and tests from
+// @egre/commands/testing. None for a user it does not know.
+export class UserDirectory extends Context.Service<UserDirectory, {
+  readonly emailOf: (userId: UserId) => Effect.Effect<Option.Option<Email>>
+}>()("egre/commands/UserDirectory") {}
+
+// Who holds a role, as OpenFGA has it now (D50). For the rules about roles
+// that a permission check cannot express, such as keeping an owner.
+export class RoleReader extends Context.Service<RoleReader, {
+  // The users who own the ledger: an owner tuple on it, or an admin (or
+  // owner) of its org, as authz/model.fga defines owner.
+  readonly owners: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<UserId>>
+}>()("egre/commands/RoleReader") {}
+
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
 // transaction, so Ledgers and Members cannot write from a read command even
 // though the services have write methods.
@@ -66,7 +83,7 @@ export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
   readonly post: Base | Outbox | Books
-  readonly admin: Base | Outbox | Invites
+  readonly admin: Base | Outbox | Invites | UserDirectory | RoleReader
   readonly external: Base
   readonly spend: Base
 }

@@ -8,7 +8,7 @@
 // need member detail or the full books, which participants of an event do
 // not have; participant views come later.
 import { assert, layer } from "@effect/vitest"
-import { CalendarDate, Handle, type LedgerId, Slug, UserId } from "@egre/domain"
+import { CalendarDate, Email, Handle, type LedgerId, Slug, UserId } from "@egre/domain"
 import { Effect } from "effect"
 import { type Client, type Person, rupees, Scenario } from "./harness.ts"
 
@@ -45,10 +45,11 @@ const sample = (api: Client, ledgerId: LedgerId) => {
     "see balances": api.ledgers.balances({ params, responseMode: "response-only" }),
     "export the books": api.ledgers.journal({ params, responseMode: "response-only" }),
     "read the history": api.ledgers.history({ params, query: {}, responseMode: "response-only" }),
+    // An admin invite: open links are off (D48, D49), for admins too.
     "make an invite": api.invites.create({
       params,
       headers: {},
-      payload: { kind: "open", memberId: null, email: null },
+      payload: { kind: "admin", memberId: null, email: Email.make("someone@example.com") },
       responseMode: "response-only",
     }),
     "grant a role": api.roles.grant({
