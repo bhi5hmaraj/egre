@@ -95,7 +95,7 @@ docker run --rm -p 3000:3000 -e DATABASE_OWNER_URL=... -e DATABASE_URL=... \
   -e FGA_API_URL=... -e FGA_STORE_ID=... -e BETTER_AUTH_SECRET=... -e BETTER_AUTH_URL=http://localhost:3000 egre
 ```
 
-Inside a container, `localhost` is the container itself: put Postgres, OpenFGA and egre on one Docker network and use the containers' names as hosts. Behind a proxy that re-signs TLS, build with `--secret id=ca,src=<the proxy's CA file> --build-arg HTTPS_PROXY=...`.
+Inside a container, `localhost` is the container itself: put Postgres, OpenFGA and egre on one Docker network and use the containers' names as hosts. Behind a proxy that re-signs TLS, the build's downloads fail: build where the network is direct, or on Railway.
 
 ## Tests
 

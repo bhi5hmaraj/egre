@@ -1,15 +1,12 @@
 # Egre in one container: the API, which also serves the built web app at /
 # (docs/deploy.md). Node 24 runs the TypeScript sources as they are.
 #
-# Behind a proxy that re-signs TLS, pass its CA as a build secret:
-#   docker build --secret id=ca,src=/path/to/ca.pem --build-arg HTTPS_PROXY=... .
-# Without the secret, the steps that download warn once and go on.
+# Railway's builder allows only cache mounts, so the build uses none.
 
 FROM node:24-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 # The pnpm of package.json's packageManager.
-RUN --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca \
-    sh -c 'corepack enable && corepack prepare pnpm@10.28.0 --activate' 
+RUN sh -c 'corepack enable && corepack prepare pnpm@10.28.0 --activate' 
 WORKDIR /app
 
 # Every workspace manifest, so pnpm can install from the lockfile alone.
@@ -26,16 +23,14 @@ COPY spec/package.json spec/
 
 # The web app, built to apps/web/dist.
 FROM manifests AS web
-RUN --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca \
-    pnpm install --frozen-lockfile --ignore-scripts --filter @egre/web
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter @egre/web
 COPY apps/web apps/web
 RUN pnpm --filter @egre/web build
 
 # The API with its production dependencies only, and the web build.
 FROM manifests AS app
 ENV NODE_ENV=production
-RUN --mount=type=secret,id=ca NODE_EXTRA_CA_CERTS=/run/secrets/ca \
-    pnpm install --frozen-lockfile --prod --ignore-scripts --filter "@egre/api..."
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts --filter "@egre/api..."
 COPY fga.mod ./
 COPY packages packages
 COPY modules modules
