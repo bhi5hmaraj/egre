@@ -13,6 +13,7 @@ import {
   Member,
   ReversalInput,
   Slug,
+  UserActor,
   UserId,
 } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
@@ -208,7 +209,15 @@ layer(PgTestServer.layer)("database services", (it) => {
         yield* db.withCommand(id)(log.record(record))
         const read = yield* log.get(id)
         assert.deepStrictEqual(read, record)
-        assert.deepStrictEqual(Option.getOrNull(yield* log.findByIdempotencyKey("key-1")), record)
+        assert.deepStrictEqual(Option.getOrNull(yield* log.findByIdempotencyKey(record.actor, "key-1")), record)
+        // The key belongs to its actor: the same agent for another person, or
+        // that person themselves, finds nothing under it (D32).
+        for (const other of [
+          new AgentActor({ agentId: "claude", onBehalfOf: UserId.make("user-ravi") }),
+          new UserActor({ userId: UserId.make("user-asha") }),
+        ]) {
+          assert.isTrue(Option.isNone(yield* log.findByIdempotencyKey(other, "key-1")))
+        }
         assert.deepStrictEqual((yield* log.listForLedger(ledger.id)).map((r) => r.id).includes(id), true)
 
         const reused = yield* db

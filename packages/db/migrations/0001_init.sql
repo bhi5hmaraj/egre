@@ -99,6 +99,19 @@ CREATE INDEX invites_ledger ON invites (ledger_id);
 -- ---------------------------------------------------------------------------
 -- The audit trail (D40)
 
+-- One text key per actor, for idempotency keys (D32): a client's key is
+-- unique only for the actor who sent it. A UserId holds no ":", so an agent's
+-- key splits at its last ":" and two actors never share a key.
+CREATE FUNCTION egre_actor_key(actor jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE
+AS $$
+  SELECT CASE actor ->> '_tag'
+    WHEN 'user' THEN 'user:' || (actor ->> 'userId')
+    WHEN 'agent' THEN 'agent:' || (actor ->> 'agentId') || ':' || (actor ->> 'onBehalfOf')
+    WHEN 'system' THEN 'system:' || (actor ->> 'job')
+  END
+$$;
+
 -- One row for each write command (D36, D38, D50, D51, D58).
 CREATE TABLE command_log (
   id              uuid PRIMARY KEY,
@@ -106,6 +119,8 @@ CREATE TABLE command_log (
   ledger_id       uuid NULL,
   actor           jsonb NOT NULL CHECK (actor ? '_tag'),
   actor_kind      text GENERATED ALWAYS AS (actor ->> '_tag') STORED,
+  actor_key       text GENERATED ALWAYS AS (egre_actor_key(actor)) STORED
+                  CONSTRAINT command_log_actor_key CHECK (actor_key IS NOT NULL),
   roles           text[] NOT NULL DEFAULT '{}',
   input           jsonb NOT NULL,
   effects         text[] NOT NULL
@@ -126,9 +141,9 @@ CREATE TABLE command_log (
   CONSTRAINT command_log_timings CHECK (finished_at >= started_at)
 );
 CREATE INDEX command_log_ledger ON command_log (ledger_id, recorded_at);
--- A key is used by at most one successful command (D32). Failed attempts may
--- repeat it.
-CREATE UNIQUE INDEX command_log_idempotency_unique ON command_log (idempotency_key)
+-- A key is used by at most one successful command of each actor (D32).
+-- Failed attempts may repeat it.
+CREATE UNIQUE INDEX command_log_idempotency_unique ON command_log (actor_key, idempotency_key)
   WHERE idempotency_key IS NOT NULL AND status = 'succeeded';
 
 -- What exactly changed, written by egre_row_change() (D40).

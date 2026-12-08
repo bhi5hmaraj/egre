@@ -13,8 +13,9 @@ export class CommandLog extends Context.Service<CommandLog, {
   // IdempotencyConflict: a successful command already used the key.
   readonly record: (record: CommandLogRecord) => Effect.Effect<void, IdempotencyConflict>
   readonly get: (id: CommandId) => Effect.Effect<CommandLogRecord, NotFound>
-  // The successful command that used this idempotency key, if any.
-  readonly findByIdempotencyKey: (key: string) => Effect.Effect<Option.Option<CommandLogRecord>>
+  // The successful command of this actor that used this idempotency key, if
+  // any. A key is scoped to its actor (D32).
+  readonly findByIdempotencyKey: (actor: Actor, key: string) => Effect.Effect<Option.Option<CommandLogRecord>>
   // Newest first.
   readonly listForLedger: (
     ledgerId: LedgerId,
@@ -75,9 +76,12 @@ export class CommandLog extends Context.Service<CommandLog, {
         return yield* firstRow(CommandLogRecord, rows, () => new NotFound({ resource: "command", id }))
       })
 
-      const findByIdempotencyKey = Effect.fn("CommandLog.findByIdempotencyKey")(function* (key: string) {
+      const findByIdempotencyKey = Effect.fn("CommandLog.findByIdempotencyKey")(function* (actor: Actor, key: string) {
+        const encoded = yield* encodeActor(actor)
         const rows = yield* sql`
-          SELECT ${columns} FROM command_log WHERE idempotency_key = ${key} AND status = 'succeeded'`
+          SELECT ${columns} FROM command_log
+          WHERE actor_key = egre_actor_key(${sql.json(encoded)}::jsonb) AND idempotency_key = ${key}
+            AND status = 'succeeded'`
         const decoded = yield* decodeRecords(rows)
         return Option.fromNullishOr(decoded[0])
       }, Effect.orDie)
