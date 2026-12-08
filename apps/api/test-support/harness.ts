@@ -15,7 +15,7 @@ import { FakeDispatcher } from "./FakeDispatcher.ts"
 
 // A fresh database for Better Auth, dropped when the layer is released.
 // Better Auth connects as the owner, as in main (DATABASE_OWNER_URL).
-const testAuthConfig = (signInsPerMinute: number) => Layer.effect(
+const testAuthConfig = (signInsPerMinute: number, trustedProxyHops: number) => Layer.effect(
   AuthConfig,
   Effect.gen(function* () {
     const server = yield* PgTestServer
@@ -34,15 +34,17 @@ const testAuthConfig = (signInsPerMinute: number) => Layer.effect(
       databaseUrl: Redacted.make(`postgres://${user}:${password}@${server.host}:${server.port}/${name}`),
       baseUrl: Option.none(),
       signInsPerMinute,
+      trustedProxyHops,
     })
   }).pipe(Effect.orDie),
 ).pipe(Layer.provide(PgTestServer.layer))
 
-// The server, with a sign-in limit high enough for a test file by default.
-const layerWith = (options: { readonly signInsPerMinute: number }) =>
+// The server, with a sign-in limit high enough for a test file by default,
+// and clients connecting directly (no trusted proxy) unless a test says so.
+const layerWith = (options: { readonly signInsPerMinute: number; readonly trustedProxyHops?: number }) =>
   HttpRouter.serve(appLayer, { disableLogger: true, disableListenLog: true }).pipe(
     Layer.provideMerge(FakeDispatcher.layer),
-    Layer.provide(testAuthConfig(options.signInsPerMinute)),
+    Layer.provide(testAuthConfig(options.signInsPerMinute, options.trustedProxyHops ?? 0)),
     Layer.provideMerge(NodeHttpServer.layerTest),
   )
 

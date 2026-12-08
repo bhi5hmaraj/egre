@@ -26,6 +26,8 @@ const Secret = Schema.Redacted(
   ),
 )
 
+const ProxyHops = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
 export class AuthConfig extends Context.Service<AuthConfig, {
   readonly secret: Redacted.Redacted
   // Better Auth's database. Its migrations create a schema and tables, so
@@ -36,6 +38,11 @@ export class AuthConfig extends Context.Service<AuthConfig, {
   readonly baseUrl: Option.Option<string>
   // D52: sign-up and sign-in attempts allowed per client address per minute.
   readonly signInsPerMinute: number
+  // How many proxies we run in front of the API, each appending to
+  // X-Forwarded-For. 0 means clients connect directly, and the header is
+  // ignored. Behind Railway's edge proxy it is 1. The edge uses it to find
+  // the client address (Server.ts).
+  readonly trustedProxyHops: number
 }>()("egre/api/AuthConfig") {
   static readonly layer = Layer.effect(
     AuthConfig,
@@ -45,6 +52,7 @@ export class AuthConfig extends Context.Service<AuthConfig, {
         databaseUrl: yield* Config.Redacted("DATABASE_OWNER_URL"),
         baseUrl: yield* Config.option(Config.String("BETTER_AUTH_URL")),
         signInsPerMinute: yield* Config.Int("SIGN_INS_PER_MINUTE").pipe(Config.withDefault(10)),
+        trustedProxyHops: yield* Config.schema(ProxyHops, "TRUSTED_PROXY_HOPS").pipe(Config.withDefault(0)),
       })
     }),
   )
@@ -60,12 +68,22 @@ export const minPasswordLength = 10
 // Personal tokens start with this, so a leaked one is easy to recognize.
 export const tokenPrefix = "egre_"
 
+// D52: the address of the client, as the edge found it (Server.ts). Better
+// Auth keys the sign-in limit on it.
+export const ClientAddress = Schema.String.pipe(Schema.brand("ClientAddress"))
+export type ClientAddress = typeof ClientAddress.Type
+
+// Better Auth reads the client address from this header and no other.
+// `Auth.handler` sets it on every request, over any copy the client sent.
+const clientAddressHeader = "x-egre-client-address"
+
 const makeOptions = (config: AuthConfig["Service"], pool: pg.Pool) => ({
   database: pool,
   secret: Redacted.value(config.secret),
   basePath: authBasePath,
   ...Option.match(config.baseUrl, { onNone: () => ({}), onSome: (baseURL) => ({ baseURL }) }),
   emailAndPassword: { enabled: true, minPasswordLength },
+  advanced: { ipAddress: { ipAddressHeaders: [clientAddressHeader] } },
   // D52: sign-in attempts are rate-limited, in production and in tests. The
   // counts live in Postgres, so every server instance shares them.
   rateLimit: {
@@ -100,8 +118,9 @@ const migrate = (options: ReturnType<typeof makeOptions>, pool: pg.Pool) =>
 const decodeUserId = Schema.decodeUnknownEffect(UserId)
 
 export class Auth extends Context.Service<Auth, {
-  // Better Auth's own routes, as a Fetch handler.
-  readonly handler: (request: Request) => Promise<Response>
+  // Better Auth's own routes, as a Fetch handler. The edge must say who the
+  // client is: there is no way in without an address.
+  readonly handler: (request: Request, client: ClientAddress) => Promise<Response>
   // The user of a session cookie in these request headers.
   readonly userOf: (headers: Headers) => Effect.Effect<UserActor, Unauthenticated>
   // The agent of a personal token, acting for the user who made it (D38).
@@ -145,7 +164,13 @@ export class Auth extends Context.Service<Auth, {
         return new AgentActor({ agentId: result.key.id, onBehalfOf })
       })
 
-      return Auth.of({ handler: auth.handler, userOf, agentOf })
+      const handler = (request: Request, client: ClientAddress) => {
+        const headers = new Headers(request.headers)
+        headers.set(clientAddressHeader, client)
+        return auth.handler(new Request(request, { headers }))
+      }
+
+      return Auth.of({ handler, userOf, agentOf })
     }),
   )
 }

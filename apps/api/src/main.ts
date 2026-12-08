@@ -6,6 +6,9 @@
 //   FGA_API_URL, FGA_STORE_ID, FGA_MODEL_ID?, FGA_API_TOKEN?   OpenFGA (D7)
 //   BETTER_AUTH_SECRET    signs sessions, at least 32 characters
 //   BETTER_AUTH_URL?      the public URL
+//   SIGN_INS_PER_MINUTE?  sign-in attempts per client per minute (default 10, D52)
+//   TRUSTED_PROXY_HOPS?   proxies in front that append to X-Forwarded-For
+//                         (default 0: clients connect directly; 1 on Railway)
 //   OTEL_EXPORTER_OTLP_ENDPOINT?   traces, logs and metrics, when set (D58)
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
