@@ -1,8 +1,23 @@
 import { Schema } from "effect"
 import { Model } from "effect/schema"
 import { Actor, EffectTag } from "./actors.ts"
-import { CommandId, InviteId, LedgerId, MemberId, OrgId, UserId } from "./ids.ts"
+import { CommandId, InviteId, LedgerId, MemberId, OrgId, SpaceId, UserId } from "./ids.ts"
 import { Email, Handle, Slug } from "./values.ts"
+
+// A space owns people, roles and invites; modules hang their records on it
+// (D74, D75). Screens call it an event or a group.
+export const SpaceKind = Schema.Literals(["event", "group"])
+export type SpaceKind = typeof SpaceKind.Type
+export const SpaceStatus = Schema.Literals(["open", "closed"])
+export type SpaceStatus = typeof SpaceStatus.Type
+export class Space extends Schema.Class<Space>("Space")({
+  id: SpaceId,
+  orgId: OrgId,
+  kind: SpaceKind,
+  slug: Slug,
+  name: Schema.NonEmptyString,
+  status: SpaceStatus,
+}) {}
 
 export const LedgerKind = Schema.Literals(["event", "group"])
 export type LedgerKind = typeof LedgerKind.Type

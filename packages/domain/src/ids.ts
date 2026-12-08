@@ -7,6 +7,9 @@ const Uuid = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)),
 )
 
+// A space: an event or a group. It owns people, roles and invites (D74).
+export const SpaceId = Uuid.pipe(Schema.brand("SpaceId"))
+export type SpaceId = typeof SpaceId.Type
 export const LedgerId = Uuid.pipe(Schema.brand("LedgerId"))
 export type LedgerId = typeof LedgerId.Type
 export const MemberId = Uuid.pipe(Schema.brand("MemberId"))
