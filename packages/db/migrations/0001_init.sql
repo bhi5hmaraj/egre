@@ -139,7 +139,8 @@ CREATE TABLE command_log (
   error           jsonb NULL,
   self_approved   boolean NOT NULL DEFAULT false,
   request_id      text NULL,
-  idempotency_key text NULL,
+  -- 1 to 255 printable ASCII characters, as the IdempotencyKey brand says.
+  idempotency_key text NULL CHECK (idempotency_key ~ '^[\x20-\x7E]{1,255}$'),
   trace_id        text NULL,
   started_at      timestamptz NOT NULL,
   finished_at     timestamptz NOT NULL,

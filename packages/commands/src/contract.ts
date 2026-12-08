@@ -137,6 +137,7 @@ export type AnyCommand = Command<string, EffectTag, any, any, any, any, any>
 // dispatch
 
 export interface DispatchOptions {
+  // Checked by dispatch against the IdempotencyKey brand (InvalidInput).
   readonly idempotencyKey?: string
   readonly requestId?: string
 }
@@ -145,7 +146,10 @@ export interface DispatchOptions {
 export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyConflict | Unauthenticated
 
 // dispatch, in this order (D36):
-//  1. Find the command (NotFound) and decode the input (InvalidInput).
+//  1. Find the command (NotFound) and decode the input (InvalidInput). Every
+//     string of the input must be text Postgres stores as given: no NUL, no
+//     broken surrogate pair (InvalidInput). The idempotency key must be an
+//     IdempotencyKey (InvalidInput). Invalid input is not logged.
 //  2. Refuse `post` and `admin` commands from an agent (Forbidden, D39).
 //  3. Check the permission in OpenFGA for the actor's user (Forbidden). A
 //     system actor skips the check and is logged as itself. A `SignedIn`

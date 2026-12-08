@@ -82,3 +82,11 @@ export const Category = Schema.String.pipe(
   Schema.brand("Category"),
 )
 export type Category = typeof Category.Type
+
+// A client's Idempotency-Key (D32): 1 to 255 printable ASCII characters. It
+// is stored and indexed with the command log row, so its size is bounded.
+export const IdempotencyKey = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[\x20-\x7E]{1,255}$/)),
+  Schema.brand("IdempotencyKey"),
+)
+export type IdempotencyKey = typeof IdempotencyKey.Type

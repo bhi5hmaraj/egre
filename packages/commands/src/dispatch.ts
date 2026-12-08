@@ -9,6 +9,7 @@ import {
   type EffectTag,
   Forbidden,
   IdempotencyConflict,
+  IdempotencyKey,
   Ids,
   InvalidInput,
   type LedgerId,
@@ -71,6 +72,43 @@ const canonicalJson = (value: unknown): string =>
     v !== null && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
       : v)
+
+// Where in an encoded input a string holds text that Postgres cannot store as
+// given: NUL (U+0000), which text and jsonb refuse, or half of a surrogate
+// pair, which is not Unicode at all. Undefined when there is none. Keys are
+// checked as well as values.
+const badTextAt = (value: unknown, path: string): string | undefined => {
+  if (typeof value === "string") return /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(value) ? path : undefined
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const at = badTextAt(value[i], `${path}[${i}]`)
+      if (at !== undefined) return at
+    }
+    return undefined
+  }
+  if (value !== null && typeof value === "object") {
+    for (const [key, v] of Object.entries(value)) {
+      const at = badTextAt(key, path) ?? badTextAt(v, `${path}.${key}`)
+      if (at !== undefined) return at
+    }
+  }
+  return undefined
+}
+
+// Step 1, after the schema: every string of the input is text Postgres can
+// store, so a bad character is InvalidInput here and not a database error
+// inside the command (D54). One check for every command and every edge.
+const checkText = (encodedInput: unknown) => {
+  const at = badTextAt(encodedInput, "input")
+  return at === undefined
+    ? Effect.void
+    : Effect.fail(new InvalidInput({ message: `${at} holds a NUL character or a broken surrogate pair` }))
+}
+
+const decodeKey = (key: string | undefined) =>
+  Schema.decodeUnknownEffect(Schema.UndefinedOr(IdempotencyKey))(key).pipe(
+    Effect.mapError(() => new InvalidInput({ message: "An Idempotency-Key is 1 to 255 printable ASCII characters" })),
+  )
 
 // The failures dispatch itself raises, for encoding a failed log row.
 const dispatchErrors: ReadonlyArray<Schema.Top> = [
@@ -224,6 +262,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       const encodedInput = yield* Schema.encodeUnknownEffect(command.input as Schema.Codec<unknown, unknown>)(input).pipe(
         Effect.mapError((e) => new InvalidInput({ message: e.message })),
       )
+      yield* checkText(encodedInput)
+      const key = yield* decodeKey(options.idempotencyKey)
       const userId = userOf(actor)
       const id = CommandId.make(yield* ids.next)
 
@@ -248,7 +288,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
         input: encodedInput,
         effects: command.effects,
         requestId: options.requestId ?? null,
-        idempotencyKey: options.idempotencyKey ?? null,
+        idempotencyKey: key ?? null,
         traceId: yield* traceId,
         startedAt,
       }
@@ -273,7 +313,6 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
 
       const attempt = Effect.gen(function* () {
         yield* authorize(command, input, actor, userId)
-        const key = options.idempotencyKey
         if (key !== undefined) {
           const first = yield* replay<A>(command, actor, key, encodedInput)
           if (Option.isSome(first)) return first.value
