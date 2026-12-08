@@ -1,7 +1,7 @@
 // The permission model, seen from TypeScript.
 //
 // `Relations` lists every type and relation in authz/model.fga. A test
-// (spec/authz/model.test.ts) checks that this list and the model file agree,
+// (spec/authz/harness.test.ts) checks that this list and the model file agree,
 // so a relation added to the model without being added here fails CI.
 //
 // The model file is turned into the JSON that OpenFGA takes with
