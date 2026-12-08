@@ -1,0 +1,21 @@
+module core
+
+type user
+
+type org
+  relations
+    define owner: [user]
+    define admin: [user] or owner
+
+type space
+  relations
+    define org: [org]
+    define owner: [user] or admin from org
+    define organizer: [user] or owner
+    define participant: [user, member#user]
+    define can_manage_members: organizer
+
+type member
+  relations
+    define space: [space]
+    define user: [user]

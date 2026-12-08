@@ -139,7 +139,8 @@ CREATE TABLE command_log (
   error           jsonb NULL,
   self_approved   boolean NOT NULL DEFAULT false,
   request_id      text NULL,
-  idempotency_key text NULL,
+  -- 1 to 255 printable ASCII characters, as the IdempotencyKey brand says.
+  idempotency_key text NULL CHECK (idempotency_key ~ '^[\x20-\x7E]{1,255}$'),
   trace_id        text NULL,
   started_at      timestamptz NOT NULL,
   finished_at     timestamptz NOT NULL,
@@ -147,7 +148,12 @@ CREATE TABLE command_log (
   txid            bigint NOT NULL DEFAULT txid_current(),
   recorded_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT command_log_error_iff_failed CHECK ((status = 'failed') = (error IS NOT NULL)),
-  CONSTRAINT command_log_timings CHECK (finished_at >= started_at)
+  CONSTRAINT command_log_timings CHECK (finished_at >= started_at),
+  -- Invariant 7 (D39): agents draft, people post. A refused attempt may be
+  -- logged as failed; a succeeded agent command never posts or administers.
+  CONSTRAINT command_log_agents_draft CHECK (
+    status <> 'succeeded' OR actor_kind IS DISTINCT FROM 'agent' OR NOT (effects && ARRAY['post', 'admin']::text[])
+  )
 );
 CREATE INDEX command_log_ledger ON command_log (ledger_id, recorded_at);
 -- A key is used by at most one successful command of each actor (D32).
@@ -298,8 +304,8 @@ CREATE TABLE postings (
   position  smallint NOT NULL CHECK (position >= 0),
   account   text NOT NULL
             CHECK (account ~ '^(Assets|Liabilities|Income|Expenses|Equity)(:[A-Za-z0-9][A-Za-z0-9-]*)+$'),
-  -- Paise (D26).
-  amount    bigint NOT NULL,
+  -- Paise (D26), at most 10^12 either way, as maxPostingPaise in @egre/domain.
+  amount    bigint NOT NULL CONSTRAINT postings_amount_bound CHECK (amount BETWEEN -1000000000000 AND 1000000000000),
   -- A member or custody account names its member, and no other account does.
   member_id uuid NULL,
   PRIMARY KEY (entry_id, position),

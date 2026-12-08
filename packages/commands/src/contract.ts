@@ -8,6 +8,8 @@ import {
   type Actor,
   type CommandId,
   type EffectTag,
+  type Email,
+  type LedgerId,
   type Ids,
   Forbidden,
   type IdempotencyConflict,
@@ -16,7 +18,7 @@ import {
   type Unauthenticated,
   type UserId,
 } from "@egre/domain"
-import { Context, type Effect, type Schema } from "effect"
+import { Context, type Effect, type Option, type Schema } from "effect"
 
 // ---------------------------------------------------------------------------
 // Services a command body may use
@@ -58,6 +60,24 @@ export class Outbox extends Context.Service<Outbox, {
   }) => Effect.Effect<void>
 }>()("egre/commands/Outbox") {}
 
+// The email address each user signed up with (D48). The core does not know
+// the sign-in provider: the app provides this from it, and tests from
+// @egre/commands/testing. None for a user it does not know.
+export class UserDirectory extends Context.Service<UserDirectory, {
+  readonly emailOf: (userId: UserId) => Effect.Effect<Option.Option<Email>>
+}>()("egre/commands/UserDirectory") {}
+
+// Who holds a role, as OpenFGA has it now (D50). For the rules about roles
+// that a permission check cannot express, such as keeping an owner.
+export class RoleReader extends Context.Service<RoleReader, {
+  // The users who own the ledger, as authz/model.fga defines owner: by an
+  // owner tuple on it (direct), or as an admin or owner of its org.
+  readonly owners: (ledgerId: LedgerId) => Effect.Effect<{
+    readonly direct: ReadonlyArray<UserId>
+    readonly throughOrg: ReadonlyArray<UserId>
+  }>
+}>()("egre/commands/RoleReader") {}
+
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
 // transaction, so Ledgers and Members cannot write from a read command even
 // though the services have write methods.
@@ -66,7 +86,7 @@ export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
   readonly post: Base | Outbox | Books
-  readonly admin: Base | Outbox | Invites
+  readonly admin: Base | Outbox | Invites | UserDirectory | RoleReader
   readonly external: Base
   readonly spend: Base
 }
@@ -112,8 +132,20 @@ export interface Command<
   readonly success: Schema.Codec<A, AE>
   // The typed failures callers branch on. Each is a Schema.TaggedError.
   readonly errors: ReadonlyArray<Schema.Top>
-  // The ledger the command touches, for the command log and row_changes.
-  readonly ledgerOf: (input: I) => string | null
+  // The ledger the command touches, for the command log (D40). Called with
+  // the result once the body has run, and with undefined before it and for a
+  // failed run, so a command that learns its ledger in the body (event.create,
+  // invite.claim) can name it from the result.
+  readonly ledgerOf: (input: I, result: A | undefined) => string | null
+  // Fields of the encoded input and result that are secrets, such as an
+  // invite token (D48). dispatch writes "[redacted]" for them in the command
+  // log, which is insert-only and shown by command.history (D40, D41). An
+  // idempotent replay returns the logged result, so it shows "[redacted]"
+  // too, and the replay check compares inputs without them.
+  readonly sensitive?: {
+    readonly input?: ReadonlyArray<keyof IE & string>
+    readonly result?: ReadonlyArray<keyof AE & string>
+  }
   readonly permission: Permission<I>
   readonly run: (input: I) => Effect.Effect<A, E, ServicesFor<Tags>>
 }
@@ -137,6 +169,7 @@ export type AnyCommand = Command<string, EffectTag, any, any, any, any, any>
 // dispatch
 
 export interface DispatchOptions {
+  // Checked by dispatch against the IdempotencyKey brand (InvalidInput).
   readonly idempotencyKey?: string
   readonly requestId?: string
 }
@@ -145,7 +178,10 @@ export interface DispatchOptions {
 export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyConflict | Unauthenticated
 
 // dispatch, in this order (D36):
-//  1. Find the command (NotFound) and decode the input (InvalidInput).
+//  1. Find the command (NotFound) and decode the input (InvalidInput). Every
+//     string of the input must be text Postgres stores as given: no NUL, no
+//     broken surrogate pair (InvalidInput). The idempotency key must be an
+//     IdempotencyKey (InvalidInput). Invalid input is not logged.
 //  2. Refuse `post` and `admin` commands from an agent (Forbidden, D39).
 //  3. Check the permission in OpenFGA for the actor's user (Forbidden). A
 //     system actor skips the check and is logged as itself. A `SignedIn`
@@ -155,8 +191,11 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
 //     READ ONLY and are not logged.
 //  6. Run the body with the services its tags allow.
-//  7. Write the command log row, with the roles the user held (D50), then
-//     commit.
+//  7. Write the command log row, with the ledger from ledgerOf(input, result),
+//     the roles the user held (D50) and the command's sensitive fields
+//     redacted, then commit. The roles are looked up before the body. When
+//     only the result names the ledger, they are looked up after the body,
+//     with the command's own queued writes counted: the roles it gave.
 //  8. Send the outbox to OpenFGA and wait for it, so the caller sees its own
 //     permission changes (D31).
 //  A failure of a write command after step 1 rolls back and writes a

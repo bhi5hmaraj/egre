@@ -39,6 +39,7 @@ Agents working on Egre follow [pstack](docs/agents/pstack/README.md). The files 
 
 ## How the backend fits together
 
+- **Egre is a core plus modules** (D75, D76). The core owns spaces, people, roles, invites, commands, permissions and the audit trail. Accounting is the first module. A module goes through the module contract, never imports another module, and keeps its tables in its own Postgres schema. The move is planned in [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md).
 - A **command** has a name, a doc string, an input schema, effect tags (`read`, `draft`, `post`, `admin`, `external`, `spend`) and a body (D36, D37).
 - **`dispatch`** validates the input, checks permission, opens the transaction, runs the command, writes the command log and commits (D36). HTTP routes and MCP tools both call it (D44).
 - A command gets only the **services** its tags allow. Only `post` commands get `Books` (D55).

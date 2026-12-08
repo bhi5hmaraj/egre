@@ -1,0 +1,14 @@
+module accounting
+
+extend type space
+  relations
+    define treasurer: [user] or owner
+
+type ledger
+  relations
+    define space: [space]
+    define treasurer: treasurer from space
+    define participant: participant from space
+    define expense_viewer: [ledger#participant] or treasurer
+    define can_record_money: treasurer
+    define can_view_expenses: expense_viewer

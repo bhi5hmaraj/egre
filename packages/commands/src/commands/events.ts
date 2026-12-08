@@ -9,8 +9,8 @@ export const eventCreate = defineCommand({
   ...shapeOf("event.create"),
   doc: "Create the books of an event, in a new org. The caller becomes its owner, and a member with the given handle who attended it.",
   errors: [Unauthenticated],
-  // The ledger does not exist yet.
-  ledgerOf: () => null,
+  // The ledger does not exist until the body makes it.
+  ledgerOf: (_input, result) => result?.ledger.id ?? null,
   permission: signedIn,
   run: Effect.fn("event.create")(function* (input: In<"event.create">) {
     const userId = yield* currentUser

@@ -10,7 +10,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D76), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -1190,6 +1190,119 @@ The reference model (D63) is the first draft of a formal specification. When the
 3. **Alloy**, maybe, for permission properties across every visibility policy. For example: no participant sees another participant's contributions unless the owner allowed it. `fga model test` checks only the cases that someone wrote down.
 
 **Revisit** after the first release, or earlier if a concurrency bug shows that the model tests miss a class of errors.
+
+### D72. Test containers start once per run
+
+Accepted · 2026-12-08 · Supersedes the "Real services" line of D65
+
+**Context.** Starting Postgres and OpenFGA once per test file cost seconds per file. The first harness also left a Postgres container behind that nothing removed.
+
+**Chosen.** `spec/globalSetup.ts` starts one Postgres and one OpenFGA container for the whole run, builds the migrated template database once, and passes their addresses to the test files. Isolation is unchanged: each test still gets its own database and its own OpenFGA store (D65). Testcontainers' Ryuk removes the containers when the run ends. The OpenFGA image is pinned to an exact version.
+
+**Cost.** A test file cannot pick a different Postgres or OpenFGA version.
+
+---
+
+## Scope
+
+### D73. Egre stays about money; people and events form a shared core
+
+Superseded by D75 · 2026-12-08
+
+**Context.** We also want an alternative to Swapcard: an event app with an agenda, a directory of attendees, matchmaking, meeting booking, messages and check-in. The question is whether Egre should grow into that, or stay about money.
+
+| Option | For | Against |
+|---|---|---|
+| Build the event app inside Egre's first release | One product, one sign-in | A large surface that does nothing for reconciling the retreat (D49). Money needs exact, audited books; an event app needs live updates, mobile polish and moderation. Each would slow the other |
+| A separate product with its own people, roles and invites | Clean apart | Two copies of members, roles, invites and the audit trail, which then drift apart |
+| **Egre stays about money. Events, members, roles, invites, the command catalog and the audit trail become a core that does not assume books, so an event app can be built on it later** | The first release stays small. The parts both products need are built once. Ticketing is the natural bridge: it creates the charges that Egre's books already record | The core needs a little care now so that it does not depend on the books |
+
+**Chosen.** The third option.
+
+- Until the retreat reconciles, the books are the only product module.
+- A space (an event or a group) owns its members, roles and invites. Its books are a ledger that belongs to the space (D74). The work is planned in [plans/space-ledger-split.md](plans/space-ledger-split.md).
+- Whether to build the event app is decided after the retreat, with real users.
+
+**Cost.** One refactor before the core grows, while the code is still small.
+
+### D74. A space owns people; a ledger owns money
+
+Proposed · 2026-12-08
+
+**Context.** Today a ledger holds both the people (members, roles, invites) and the books. An event app would need the people without the books (D73).
+
+| Option | For | Against |
+|---|---|---|
+| Keep one ledger for both | No change | Every future feature for people depends on the books |
+| Rename ledger to event and keep one table | Small change | A group of flatmates is not an event. The books and the people still cannot change apart |
+| **A `space` owns members, the people roles and invites. A `ledger` belongs to one space and owns entries, postings, the money roles and visibility** | Each piece of state has one owner. An event app adds commands on spaces and never touches the books | Two ids where there was one. A posting's member must belong to the space of the posting's ledger, and the database must check that |
+
+**Chosen** (proposed until a person agrees). The third option:
+
+- **Space:** a table `spaces` (id, org, kind event or group, slug, name, status). Members and invites move from the ledger to the space.
+- **Ledger:** the table `ledgers` keeps the books, the entry counter and the currency, with `space_id`. One ledger per space for now.
+- **Roles:** owner, organizer and participant are relations on the space. Treasurer, auditor and the visibility settings stay on the ledger, and the ledger inherits owner, organizer and participant from its space. The app's three roles (D46) map as before: admin is organizer on the space plus treasurer on the ledger.
+- **Commands:** `space.create` replaces `event.create` and creates the space and its ledger. Commands about people take a `spaceId`; commands about money take a `ledgerId`.
+- **Name:** "space" is the working name in code. Screens say "event" or "group".
+
+**Cost.** A refactor that touches every package and many tests. It is cheapest now, before the first release.
+
+---
+
+### D75. Egre is a platform for coordination; accounting is its first module
+
+Accepted · 2026-12-08 · Supersedes D73
+
+**Context.** Groups coordinate more than money: who is in, who does what, when things happen, what was decided, who paid. We also want an event app like Swapcard. D73 kept Egre to money and put people and events in a shared core. The better frame is the other way round: Egre is the coordination platform, and money is the first thing built on it.
+
+| Option | For | Against |
+|---|---|---|
+| Egre is an accounting app (D73) | Narrow, clear | Each new need, such as an agenda or tasks, either bends the accounting app or becomes a second product with its own people, roles and audit trail |
+| One large app with every feature in one codebase, no boundaries | Fast to start | Features reach into each other's tables. The books' guarantees get harder to keep as unrelated code grows around them |
+| **A core for coordination, plus modules. Accounting is the first module** | The core is built once: spaces, people, roles, invites, commands, permissions, the audit trail and agent access. A module adds one capability and cannot weaken another module's guarantees. Agents can write a new module against a fixed contract (D45) | A module contract to design and keep. Some work moves to the boundary between the core and a module |
+
+**Chosen.** The third option.
+
+- **The core** owns spaces (D74), members, roles on spaces, invites, sign-in, the command catalog and `dispatch`, the permission outbox, the command log, row changes and MCP.
+- **Modules** add commands, tables, permission relations, routes and tests through one contract (D76). The first is **accounting**: ledgers, entries, postings, balances, the Ledger export, and the treasurer and auditor roles.
+- **Later modules** might be an event app (agenda, directory, meetings), registration and ticketing, tasks, and decisions. Each is decided when a real group needs it. The first release still only reconciles the retreat (D49).
+- **Modules are first-party and compiled in.** Each lives in this repository and is reviewed like other code. Modules loaded at run time, or written by third parties, need sandboxing and a separate review. They are not planned.
+
+**Cost.** The boundary has to be kept: the core must not depend on a module, and a module must not reach into another module's tables. D76 makes the boundary checkable.
+
+### D76. The module contract
+
+Proposed · 2026-12-08
+
+**Context.** A module must plug into every part of the core that a command touches: the catalog, the database, the permission model, the HTTP and MCP edges, and the tests. If each module wires itself in by hand, the wiring differs and the guarantees of the core (D36 to D41) can be skipped.
+
+**Chosen.** A module is a package under `modules/<id>/` that exports one value:
+
+```ts
+interface EgreModule {
+  readonly id: string                          // "accounting": a slug, also its Postgres schema
+  readonly commands: ReadonlyArray<AnyCommand> // added to the catalog (D36)
+  readonly migrations: URL                     // SQL files, run after the core's
+  readonly authz: URL                          // an OpenFGA module file (schema 1.2)
+  readonly api: ModuleApi                      // an HttpApiGroup and its handlers
+  readonly layer: Layer<ModuleServices, never, CoreServices> // services its commands use
+}
+```
+
+The app composes the core with a list of modules. The rules:
+
+- **Dependencies point one way.** A module imports the core's packages, never another module. The core never imports a module. A test reads every `package.json` and fails on a wrong dependency (D69).
+- **Commands.** Each module owns its nouns, such as `entry` and `ledger` for accounting. Composing the catalog fails at startup if two modules register the same name. The command log records each command's module.
+- **Effect tags stay general (D37).** `post` means "appends to an insert-only record that a module keeps", which for accounting is the books. A module's own services, such as `Books`, are given only to its commands whose tags allow them.
+- **Tables.** A module's tables live in a Postgres schema named after it, such as `accounting.entries`. Its migrations attach the core's audit trigger, the command check (D40) and insert-only grants (D41) to its tables. A module reads another module's data only through that module's commands.
+- **Permissions.** A module's `.fga` file declares its types, such as `ledger`, and may extend core types, such as `extend type space` to add `treasurer`. `fga.mod` lists the core file and every module's file. A prototype showed that both `fga model test` and the model loader in `@egre/authz` accept this.
+- **Spaces turn modules on.** A space lists its modules. Commands of a module that is off in a space fail with `Forbidden`. Accounting is on by default.
+- **Calling another module.** A command may run another module's command through `dispatch`. That run is a nested command in the same transaction, with its own command id and log row (D40).
+- **Tests.** A module brings its model commands (D64), its database guards and its scenarios. The model-based test runs the core with every module.
+
+**Cost.** Everything in a module goes through the contract, even when a direct call would be shorter.
+
+---
 
 ## How agents build Egre
 

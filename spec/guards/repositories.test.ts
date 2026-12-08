@@ -190,12 +190,12 @@ layer(PgTestServer.layer)("database services", (it) => {
         const id = CommandId.make(rawId())
         const record = new CommandLogRecord({
           id,
-          name: "entry.record",
+          name: "member.add",
           ledgerId: ledger.id,
           actor: new AgentActor({ agentId: "claude", onBehalfOf: UserId.make("user-asha") }),
           roles: ["organizer", "treasurer"],
           input: { amount: 4500, payee: "Boat", nested: { someKey: 1 } },
-          effects: ["post"],
+          effects: ["draft"],
           status: "succeeded",
           result: { seq: 1 },
           error: null,
@@ -236,7 +236,9 @@ layer(PgTestServer.layer)("database services", (it) => {
         const ledger = yield* makeLedger()
         const asha = yield* makeMember(ledger.id, "asha")
         const dev = yield* makeMember(ledger.id, "dev")
-        const big = 900_000_000_000_00 // ₹900 crore in paise: beyond 32 bits
+        // ₹900 crore in paise: beyond 32 bits. (Was 900_000_000_000_00, which
+        // is ₹90,000 crore, over the 10^12-paise bound on a posting.)
+        const big = 900_000_000_000
         const first = yield* append(
           ledger.id,
           newEntry([
