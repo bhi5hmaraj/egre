@@ -83,6 +83,8 @@ export const EntryForm = Schema.TaggedUnion({
   },
   reimbursement: { ...EntryHeader, member: MemberRef, amount: Amount, paidFrom: Holder },
   handover: { ...EntryHeader, from: Holder, to: Holder, amount: Amount },
+  // In a group, `from` pays `to` directly, as a suggested Transfer says.
+  settlement: { ...EntryHeader, from: MemberRef, to: MemberRef, amount: Amount },
 })
 export type EntryForm = typeof EntryForm.Type
 
@@ -95,3 +97,4 @@ export type ContributionForm = typeof EntryForm.cases.contribution.Type
 export type DonationForm = typeof EntryForm.cases.donation.Type
 export type ReimbursementForm = typeof EntryForm.cases.reimbursement.Type
 export type HandoverForm = typeof EntryForm.cases.handover.Type
+export type SettlementForm = typeof EntryForm.cases.settlement.Type

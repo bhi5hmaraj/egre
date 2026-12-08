@@ -14,7 +14,8 @@ import { type ExportEntry, type JournalTransaction, renderJournal, type RenderOp
 /**
  * Kinds a participant sees by default, even when they are not in the entry:
  * expense lines (D16), charges, donations and handovers. Payments,
- * contributions and reimbursements of other people are private (D6). A
+ * contributions, reimbursements and settlements of other people are private
+ * (D6). A
  * reversal is shown when it names no other member.
  */
 const PUBLIC_KINDS: ReadonlySet<EntryKind> = new Set(["spend", "split", "spend+split", "charge", "donation", "handover"])

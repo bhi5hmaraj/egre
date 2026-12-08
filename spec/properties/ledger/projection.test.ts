@@ -118,14 +118,14 @@ describe("a participant's view", () => {
   )
 
   it.prop(
-    "by default, a participant never sees another member's payment, contribution or reimbursement",
+    "by default, a participant never sees another member's payment, contribution, reimbursement or settlement",
     [ledger(), pick],
     ([l, k]) => {
       const viewer = viewerOf(l, k)
       const own = `Assets:Members:${viewer.handle}`
       const canSee = participantCanSee(viewer.handle)
       for (const e of l.entries) {
-        const private_ = ["payment", "contribution", "reimbursement"].includes(e.kind)
+        const private_ = ["payment", "contribution", "reimbursement", "settlement"].includes(e.kind)
         if (private_ && !e.postings.some((p) => p.account === own)) expect(canSee(e)).toBe(false)
       }
     },

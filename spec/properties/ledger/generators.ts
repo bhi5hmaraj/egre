@@ -140,6 +140,8 @@ export const fitForm = (
       return { ...base, member: member(base.member), paidFrom: holder(base.paidFrom) }
     case "handover":
       return { ...base, from: holder(base.from), to: holder(base.to) }
+    case "settlement":
+      return { ...base, from: member(base.from), to: member(base.to) }
   }
 }
 
@@ -198,21 +200,26 @@ export const ledger = (maxEntries = 25): Arbitrary.Arbitrary<GeneratedLedger> =>
   }).pipe(Arbitrary.map(({ dates, forms, members, reversals }) => numberEntries(members, forms, dates, reversals)))
 
 /**
- * A Splitwise-style group: only fronted spends split among members, so
- * member balances sum to zero.
+ * A Splitwise-style group: only fronted spends split among members, and
+ * settlements between members, so member balances sum to zero.
  */
 export const groupLedger: Arbitrary.Arbitrary<GeneratedLedger> = Arbitrary.all({
   members: roster,
-  forms: Arbitrary.array(Arbitrary.schema(EntryForm.cases["spend+split"]), { maxLength: 20 }),
+  forms: Arbitrary.array(
+    Arbitrary.schema(Schema.Union([EntryForm.cases["spend+split"], EntryForm.cases.settlement])),
+    { maxLength: 20 },
+  ),
   dates: Arbitrary.array(date, { minLength: 1, maxLength: 3 }),
 }).pipe(
   Arbitrary.map(({ dates, forms, members }) =>
     numberEntries(
       members,
-      forms.map((f) => ({
-        ...f,
-        paidBy: { _tag: "Fronted" as const, member: f.paidBy._tag === "Bank" ? f.among[0].member : f.paidBy.member },
-      })),
+      forms.map((f) =>
+        f._tag === "settlement" ? f : {
+          ...f,
+          paidBy: { _tag: "Fronted" as const, member: f.paidBy._tag === "Bank" ? f.among[0].member : f.paidBy.member },
+        }
+      ),
       dates,
       [],
     )

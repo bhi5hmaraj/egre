@@ -49,6 +49,7 @@ export const EntryKind = Schema.Literals([
   "donation",
   "reimbursement",
   "handover",
+  "settlement",
   "reversal",
 ])
 export type EntryKind = typeof EntryKind.Type

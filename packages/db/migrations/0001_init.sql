@@ -159,7 +159,7 @@ CREATE TABLE entries (
   date          date NOT NULL,
   kind          text NOT NULL CHECK (kind IN (
                   'spend', 'split', 'spend+split', 'charge', 'payment', 'contribution',
-                  'donation', 'reimbursement', 'handover', 'reversal')),
+                  'donation', 'reimbursement', 'handover', 'settlement', 'reversal')),
   payee         text NOT NULL CHECK (btrim(payee) <> ''),
   memo          text NOT NULL DEFAULT '',
   reverses_id   uuid NULL,

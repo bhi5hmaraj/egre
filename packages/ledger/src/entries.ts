@@ -20,6 +20,7 @@ import {
   type ReversalInput,
   Handle,
   OTHERS_HANDLE,
+  type SettlementForm,
   type Share,
   type SpendForm,
   type SpendSplitForm,
@@ -196,6 +197,8 @@ export const membersOf = (form: EntryForm): ReadonlyArray<MemberRef> => {
       return [form.member, ...holderMember(form.paidFrom)]
     case "handover":
       return [...holderMember(form.from), ...holderMember(form.to)]
+    case "settlement":
+      return [form.from, form.to]
   }
 }
 
@@ -345,6 +348,13 @@ export const handover = checked((form: HandoverForm) =>
     : finish(form, "handover", [holderPosting(form.to, form.amount), holderPosting(form.from, -form.amount)])
 )
 
+/** `settlement`: in a group, one member pays another directly. Dr `Assets:Members:<to>`, Cr `Assets:Members:<from>`. */
+export const settlement = checked((form: SettlementForm) =>
+  form.from.id === form.to.id
+    ? invalid("A settlement needs two different members")
+    : finish(form, "settlement", [memberPosting(form.to, form.amount), memberPosting(form.from, -form.amount)])
+)
+
 /** Builds the entry for any form, by its tag. */
 export const buildEntry = (form: EntryForm): Result.Result<NewEntry, InvalidEntry> => {
   switch (form._tag) {
@@ -366,6 +376,8 @@ export const buildEntry = (form: EntryForm): Result.Result<NewEntry, InvalidEntr
       return reimbursement(form)
     case "handover":
       return handover(form)
+    case "settlement":
+      return settlement(form)
   }
 }
 

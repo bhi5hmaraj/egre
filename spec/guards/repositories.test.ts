@@ -7,6 +7,7 @@ import {
   CommandId,
   CommandLogRecord,
   Email,
+  EntryKind,
   Handle,
   Ledger,
   Member,
@@ -272,6 +273,17 @@ layer(PgTestServer.layer)("database services", (it) => {
           byMember.filter((b) => b.memberId === memberId).map((b) => [b.account, b.amount])
         assert.deepStrictEqual(amountOf(asha.id), [["Assets:Members:asha", 2_250]])
         assert.deepStrictEqual(amountOf(dev.id), [["Assets:Members:dev", -2_250]])
+      }))
+
+    it.effect("Books: stores an entry of every kind the domain names", () =>
+      Effect.gen(function* () {
+        const ledger = yield* makeLedger()
+        // Reversals need an entry to reverse; spec/guards/reversals.test.ts has them.
+        for (const kind of EntryKind.literals.filter((k) => k !== "reversal")) {
+          const postings = [posting("Expenses:Food", 100), posting("Assets:Bank:main", -100)]
+          const entry = yield* append(ledger.id, newEntry(postings, { kind }))
+          assert.strictEqual(entry.kind, kind)
+        }
       }))
 
     it.effect("Books: an entry records its command and self-approval", () =>
