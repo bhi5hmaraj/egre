@@ -138,7 +138,7 @@ Connected as the app's database role:
 | Test runner | `@effect/vitest`: `it.effect`, `it.effect.prop`, `it.layer` |
 | Values from schemas | `effect/Arbitrary`, over the D59 schemas |
 | Model-based runs | fast-check: `fc.commands` and `fc.asyncModelRun`, called inside `it.effect` |
-| Postgres and OpenFGA | Testcontainers, started once for a test file with `it.layer` |
+| Postgres and OpenFGA | Testcontainers: one container each for the whole run, started by `spec/globalSetup.ts`. Each test file joins them with `it.layer` |
 | A clean database for each test | `CREATE DATABASE ... TEMPLATE egre_template`, from a database that is already migrated |
 | A clean permission store for each test | A new OpenFGA store, with the model written to it |
 | Fixed ids and time | The `Ids` test layer and `TestClock` |

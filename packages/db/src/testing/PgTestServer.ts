@@ -1,41 +1,48 @@
 import { PgClient } from "@effect/sql-pg"
-import { Context, Effect, Layer, Redacted } from "effect"
+import { Config, Context, Effect, Layer, Redacted } from "effect"
 import * as Reactivity from "effect/reactivity/Reactivity"
 import { SqlClient } from "effect/sql"
 import { runMigrations } from "../migrations.ts"
-import { acquireRunLock, ensureRunContainer, type PgServerInfo } from "./container.ts"
+import { startPostgres } from "./container.ts"
 
 export const templateDatabase = "egre_template"
 // The app role's password in test containers only.
 export const testAppPassword = "egre_app"
 
-// The Postgres server for this test run, with the migrated template database
+// The owner's URL of the run's Postgres server, set by spec/globalSetup.ts.
+const serverUrlVariable = "EGRE_TEST_POSTGRES_URL"
+
+export interface PgServerInfo {
+  readonly host: string
+  readonly port: number
+  readonly ownerUser: string
+  readonly ownerPassword: string
+}
+
+// The Postgres server of this test run, with the migrated template database
 // that each test's database is cloned from (D65).
 export class PgTestServer extends Context.Service<PgTestServer, PgServerInfo & {
   readonly templateDatabase: string
   readonly appUser: string
   readonly appPassword: Redacted.Redacted
 }>()("egre/db/testing/PgTestServer") {
-  // Starts or joins the run's container and makes sure the template exists.
+  // Joins the server that spec/globalSetup.ts started for the whole run.
   // Build it once per test file, with `layer(PgTestServer.layer)` from
-  // @effect/vitest; the container itself is shared by every file of the run.
+  // @effect/vitest.
   static readonly layer = Layer.effect(
     PgTestServer,
-    Effect.acquireUseRelease(
-      Effect.tryPromise(() => acquireRunLock()),
-      () =>
-        Effect.gen(function* () {
-          const { info } = yield* Effect.tryPromise(() => ensureRunContainer())
-          yield* ensureTemplate(info)
-          return {
-            ...info,
-            templateDatabase,
-            appUser: "egre_app",
-            appPassword: Redacted.make(testAppPassword),
-          }
-        }),
-      (release) => Effect.sync(release),
-    ).pipe(Effect.orDie),
+    Effect.gen(function* () {
+      const url = new URL(yield* Config.String(serverUrlVariable))
+      return {
+        host: url.hostname,
+        port: Number(url.port),
+        ownerUser: decodeURIComponent(url.username),
+        ownerPassword: decodeURIComponent(url.password),
+        templateDatabase,
+        appUser: "egre_app",
+        appPassword: Redacted.make(testAppPassword),
+      }
+    }).pipe(Effect.orDie),
   )
 }
 
@@ -61,22 +68,32 @@ export const withOwnerClient = <A, E, R>(
     }),
   ).pipe(Effect.provide(Reactivity.layer))
 
-// Builds the template under another name and renames it when it is complete,
-// so a crash halfway leaves no half-migrated template behind.
-const ensureTemplate = (info: PgServerInfo) =>
+// Starts a Postgres container for the scope and builds the migrated template
+// in it. Returns the variable that PgTestServer.layer reads, and its value.
+export const startPgTestServer = Effect.gen(function* () {
+  const container = yield* Effect.acquireRelease(
+    Effect.tryPromise(() => startPostgres()),
+    (started) => Effect.promise(() => started.stop()),
+  )
+  const info: PgServerInfo = {
+    host: container.getHost(),
+    port: container.getPort(),
+    ownerUser: container.getUsername(),
+    ownerPassword: container.getPassword(),
+  }
+  yield* createTemplate(info)
+  return [serverUrlVariable, container.getConnectionUri()] as const
+}).pipe(Effect.orDie)
+
+const createTemplate = (info: PgServerInfo) =>
   withOwnerClient(info, "postgres", (admin) =>
     Effect.gen(function* () {
-      const found = yield* admin`SELECT 1 FROM pg_database WHERE datname = ${templateDatabase}`
-      if (found.length > 0) return
-      const building = `${templateDatabase}_build`
-      yield* admin.unsafe(`DROP DATABASE IF EXISTS ${building} WITH (FORCE)`).unprepared
-      yield* admin.unsafe(`CREATE DATABASE ${building}`).unprepared
-      yield* withOwnerClient(info, building, (owner) =>
+      yield* admin.unsafe(`CREATE DATABASE ${templateDatabase}`).unprepared
+      yield* withOwnerClient(info, templateDatabase, (owner) =>
         runMigrations.pipe(Effect.provideService(SqlClient.SqlClient, owner)),
       )
       // Roles belong to the cluster, so this outlives the template.
       yield* admin.unsafe(`ALTER ROLE egre_app WITH LOGIN PASSWORD '${testAppPassword}'`).unprepared
-      yield* admin.unsafe(`ALTER DATABASE ${building} RENAME TO ${templateDatabase}`).unprepared
       yield* admin.unsafe(`ALTER DATABASE ${templateDatabase} WITH IS_TEMPLATE true`).unprepared
     }),
   )
