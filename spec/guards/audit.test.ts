@@ -92,6 +92,42 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
         assert.strictEqual(names[0]!.displayName, "Mallory")
       }))
 
+    it.effect("spaces and the accounting tables are audited and checked against their command (D41, D76)", () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const ledger = yield* makeLedger()
+        const earlier = yield* append(ledger.id, spend(100))
+        const draftId = rawId()
+        yield* sql.withTransaction(
+          Effect.andThen(
+            logCommand(rawId(), "{draft}"),
+            sql`
+              INSERT INTO accounting.drafts (id, ledger_id, submitted_by, payload)
+              VALUES (${draftId}, ${ledger.id}, '{"_tag":"system","job":"test"}'::jsonb, '{}'::jsonb)`,
+          ),
+        )
+        const changes = [
+          ["spaces", sql`UPDATE spaces SET name = 'Trek' WHERE id = ${ledger.spaceId}`],
+          ["accounting.ledgers", sql`UPDATE accounting.ledgers SET status = 'closed' WHERE id = ${ledger.id}`],
+          ["accounting.drafts", sql`UPDATE accounting.drafts SET status = 'withdrawn', decided_at = now() WHERE id = ${draftId}`],
+        ] as const
+        for (const [table, change] of changes) {
+          for (const attempt of [
+            Effect.andThen(sql`SELECT set_config('egre.command_id', ${earlier.commandId}, true)`, change),
+            Effect.andThen(logCommand(rawId(), "{read}"), change),
+          ]) {
+            assert.deepStrictEqual(yield* refusal(attempt), { code: "23514", constraint: "row_changes_command" }, table)
+          }
+          const commandId = rawId()
+          yield* sql.withTransaction(Effect.andThen(logCommand(commandId, "{admin}"), change))
+          const logged = yield* sql<{ tableName: string; op: string; spaceId: string }>`
+            SELECT table_name, op, space_id FROM row_changes WHERE command_id = ${commandId}`
+          assert.deepStrictEqual(logged.map((row) => ({ ...row })), [
+            { tableName: table, op: "UPDATE", spaceId: ledger.spaceId },
+          ])
+        }
+      }))
+
     it.effect("a snapshot is refused at commit under a command not logged in its transaction", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient

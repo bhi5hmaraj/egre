@@ -91,7 +91,7 @@ export const commandLogRows = (name?: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return (yield* sql`
-      SELECT id, name, ledger_id, actor, roles, input, status, result, error, self_approved, idempotency_key
+      SELECT id, name, module, space_id, ledger_id, actor, roles, input, status, result, error, self_approved, idempotency_key
       FROM command_log ${name === undefined ? sql`` : sql`WHERE name = ${name}`} ORDER BY recorded_at, id`) as ReadonlyArray<
       Record<string, any>
     >

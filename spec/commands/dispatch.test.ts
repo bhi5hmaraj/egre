@@ -53,6 +53,22 @@ layer(commandsTestServers)("dispatch", (it) => {
         assert.isNull(row.error)
       }))
 
+    it.effect("a write logs the module that owns its command and the space it ran in (D74, D76)", () =>
+      Effect.gen(function* () {
+        const { ledger, member } = yield* createRetreat()
+        const ravi = yield* addMember(ledger.id, "ravi")
+        yield* record(ledger.id, frontedSpend(ravi, 500))
+        const rows = yield* commandLogRows()
+        const byName = (name: string) => rows.find((r) => r.name === name)!
+        for (const name of ["event.create", "member.add"]) {
+          assert.isNull(byName(name).module, name)
+          assert.strictEqual(byName(name).spaceId, member.spaceId, name)
+        }
+        assert.strictEqual(byName("entry.record").module, "accounting")
+        assert.strictEqual(byName("entry.record").spaceId, member.spaceId)
+        assert.strictEqual(byName("entry.record").ledgerId, ledger.id)
+      }))
+
     it.effect("an agent's write records the agent and the person it acts for (D38)", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()
