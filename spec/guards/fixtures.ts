@@ -79,6 +79,8 @@ export const rawEntry = (input: {
   readonly ledgerId: LedgerId
   readonly seq: number
   readonly amounts: ReadonlyArray<number>
+  // One account per amount. Expenses:Food for each by default.
+  readonly accounts?: ReadonlyArray<string>
   readonly kind?: string
   readonly reversesId?: string | null
   readonly reason?: string | null
@@ -93,7 +95,7 @@ export const rawEntry = (input: {
     for (const amount of input.amounts) {
       yield* sql`
         INSERT INTO postings (entry_id, ledger_id, position, account, amount)
-        VALUES (${input.id}, ${input.ledgerId}, ${position}, 'Expenses:Food', ${amount})`
+        VALUES (${input.id}, ${input.ledgerId}, ${position}, ${input.accounts?.[position] ?? "Expenses:Food"}, ${amount})`
       position += 1
     }
   })

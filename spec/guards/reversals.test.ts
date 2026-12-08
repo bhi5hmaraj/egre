@@ -20,14 +20,24 @@ const reverse = (ledgerId: LedgerId, entryId: EntryId, reason = "Wrong amount") 
     { name: "entry.reverse", ledgerId },
   )
 
+// The postings of spend(100), negated.
+const unspend = { amounts: [-100, 100], accounts: ["Expenses:Accommodation", "Assets:Bank:main"] }
+
 // Inserts a raw reversal of `reversesId` as egre_app, in its own transaction.
-const rawReversal = (ledgerId: LedgerId, seq: number, reversesId: string, reason: string | null) =>
+// By default its postings negate spend(100).
+const rawReversal = (
+  ledgerId: LedgerId,
+  seq: number,
+  reversesId: string,
+  reason: string | null,
+  postings: { readonly amounts: ReadonlyArray<number>; readonly accounts: ReadonlyArray<string> } = unspend,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* rawCommand(rawId())
-        yield* rawEntry({ id: rawId(), ledgerId, seq, amounts: [-100, 100], kind: "reversal", reversesId, reason })
+        yield* rawEntry({ id: rawId(), ledgerId, seq, ...postings, kind: "reversal", reversesId, reason })
       }),
     )
   })
@@ -90,6 +100,27 @@ layer(PgTestServer.layer)("guard: reversals", (it) => {
           )
           .pipe(Effect.flip)
         assert.strictEqual(pgError(error).constraint, "entries_reversal_kind")
+      }))
+
+    it.effect("the database refuses, at commit, a reversal that is not its target negated", () =>
+      Effect.gen(function* () {
+        const ledger = yield* makeLedger()
+        const entry = yield* append(ledger.id, spend(100))
+        for (
+          const postings of [
+            { amounts: [-1, 1], accounts: unspend.accounts },
+            { amounts: [-100, 100], accounts: ["Expenses:Food", "Assets:Bank:main"] },
+            { amounts: [100, -100], accounts: ["Assets:Bank:main", "Expenses:Accommodation"] },
+            { amounts: [-100, 100, -5, 5], accounts: [...unspend.accounts, "Expenses:Food", "Assets:Bank:main"] },
+            { amounts: [-50, -50, 100], accounts: ["Expenses:Accommodation", "Expenses:Accommodation", "Assets:Bank:main"] },
+          ]
+        ) {
+          const pg = pgError(yield* rawReversal(ledger.id, 2, entry.id, "Typo", postings).pipe(Effect.flip))
+          assert.strictEqual(pg.code, "23514")
+          assert.strictEqual(pg.constraint, "entries_reversal_negates")
+        }
+        // The exact negation commits.
+        yield* rawReversal(ledger.id, 2, entry.id, "Typo")
       }))
 
     it.effect("Books.reverse negates the postings, records the reason and links the entry", () =>

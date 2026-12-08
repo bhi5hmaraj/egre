@@ -14,7 +14,8 @@
 --   * entry numbers have no gaps and no repeats in a ledger: a trigger
 --     takes each one from ledgers.next_seq, which the app cannot change, and
 --     checks that the entry before it exists (D3, D56);
---   * a reversal has a reason, and an entry is reversed at most once (D40);
+--   * a reversal has a reason, posts exactly its target's postings negated,
+--     and an entry is reversed at most once (D40);
 --   * every entry belongs to a command, through egre.command_id (D36, D38);
 --   * every change to a mutable table writes a row_changes row (D40).
 
@@ -366,6 +367,35 @@ CREATE CONSTRAINT TRIGGER postings_with_entry
   AFTER INSERT ON postings
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION egre_posting_with_entry();
+
+-- A reversal posts exactly the postings of the entry it reverses, negated,
+-- in the same positions (D3, D40). Otherwise an entry could count as
+-- reversed while its money stays in the balances. Checked at commit, when
+-- the reversal's postings are all written.
+CREATE FUNCTION egre_check_reversal() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM (SELECT position, account, amount, member_id FROM postings WHERE entry_id = NEW.id) r
+    FULL JOIN (SELECT position, account, amount, member_id FROM postings WHERE entry_id = NEW.reverses_id) t
+      ON r.position = t.position
+    WHERE r.position IS NULL OR t.position IS NULL
+       OR r.account <> t.account OR r.member_id IS DISTINCT FROM t.member_id OR r.amount <> -t.amount
+  ) THEN
+    RAISE EXCEPTION 'entry % does not post the postings of entry % negated', NEW.id, NEW.reverses_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'entries_reversal_negates';
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+CREATE CONSTRAINT TRIGGER entries_reversal_negates
+  AFTER INSERT ON entries
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.reverses_id IS NOT NULL) EXECUTE FUNCTION egre_check_reversal();
 
 -- ---------------------------------------------------------------------------
 -- Drafts and snapshots
