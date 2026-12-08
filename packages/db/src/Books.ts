@@ -22,9 +22,10 @@ import {
   type ReversalInput,
   Unbalanced,
 } from "@egre/domain"
+import { reverse as reversalOf, validateEntry } from "@egre/ledger"
 import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
 import { SqlClient } from "effect/sql"
-import { isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
+import { isCheckViolation, isForeignKeyViolation, isNotNullViolation, isUniqueViolation } from "./internal.ts"
 
 // Postgres bigint arrives from @effect/sql-pg 4.2.1 as a JS bigint (not a
 // string). Decode it to Paise with this schema, never with Number(...) by hand.
@@ -53,12 +54,15 @@ export interface ListOptions {
 // `reverse` plus a new `append`.
 //
 // Every write must run inside Db.withCommand: the entry records the command
-// that created it, and the command's log row must exist by commit (D36, D38).
+// that created it, and by commit that command must be logged in the same
+// transaction, as a successful post command (D36, D38, D55).
 export class Books extends Context.Service<Books, {
-  // Numbers the entry with the ledger's next number, with no gaps (D3).
+  // Numbers the entry with the ledger's next number, with no gaps (D3). The
+  // ledger core's validateEntry checks the entry (D61).
   // Unbalanced: the postings do not sum to zero.
-  // InvalidEntry: fewer than two postings, a reversal without a reason or the
-  //   wrong kind, or a posting that names a member of another ledger.
+  // InvalidEntry: anything else validateEntry refuses; a posting that names
+  //   a member of another ledger; a reversal that is not the reversed entry
+  //   negated, with its payee and memo (D40).
   // NotFound: no such ledger, or the reversed entry is not in it.
   // PeriodClosed: the ledger is closed.
   // Conflict: the reversed entry has been reversed already.
@@ -67,8 +71,9 @@ export class Books extends Context.Service<Books, {
     entry: NewEntry,
     options?: AppendOptions,
   ) => Effect.Effect<Entry, Unbalanced | InvalidEntry | NotFound | PeriodClosed | Conflict>
-  // Appends the reversal of an entry: the same postings negated, with a
-  // reason (D40). Conflict: the entry has been reversed already.
+  // Appends the reversal of an entry, as the ledger core builds it: the same
+  // postings negated, payee and memo kept, with a reason (D40).
+  // Conflict: the entry has been reversed already.
   readonly reverse: (
     ledgerId: LedgerId,
     entryId: EntryId,
@@ -147,64 +152,35 @@ export class Books extends Context.Service<Books, {
           return entryRows.map((row) => new Entry({ ...row, postings: byEntry.get(row.id) ?? [] }))
         }).pipe(Effect.orDie)
 
-      const validate = (entry: NewEntry) =>
-        Effect.gen(function* () {
-          if (entry.postings.length < 2) {
-            return yield* new InvalidEntry({ message: "An entry needs at least two postings" })
-          }
-          if (entry.postings.length > 32767) {
-            return yield* new InvalidEntry({ message: "An entry has too many postings" })
-          }
-          const sum = entry.postings.reduce((s, p) => s + p.amount, 0)
-          if (sum !== 0) return yield* new Unbalanced({ sum })
-          if ((entry.kind === "reversal") !== (entry.reversesId !== null)) {
-            return yield* new InvalidEntry({ message: "A reversal has kind \"reversal\" and names the entry it reverses" })
-          }
-          if (entry.reversesId !== null && entry.reason === null) {
-            return yield* new InvalidEntry({ message: "A reversal needs a reason" })
-          }
+      // postings.position is a smallint.
+      const maxPostings = 32767
+
+      // Whether `entry` is exactly the reversal the ledger core builds.
+      const sameReversal = (entry: NewEntry, expected: NewEntry) =>
+        entry.payee === expected.payee &&
+        entry.memo === expected.memo &&
+        entry.postings.length === expected.postings.length &&
+        entry.postings.every((p, i) => {
+          const q = expected.postings[i]!
+          return p.account === q.account && p.amount === q.amount && p.memberId === q.memberId
         })
 
-      // Takes the next number. The UPDATE locks the ledger's row until the
-      // transaction ends, so concurrent appends queue here, and a rollback
-      // gives the number back (D3, D56).
-      const nextSeq = (ledgerId: LedgerId) =>
-        Effect.gen(function* () {
-          const taken = yield* sql<{ seq: number; commandId: string | null }>`
-            UPDATE ledgers SET next_seq = next_seq + 1
-            WHERE id = ${ledgerId} AND status = 'open'
-            RETURNING next_seq - 1 AS seq, egre_command_id() AS command_id`.pipe(Effect.orDie)
-          if (taken.length === 0) {
-            const found = yield* sql<{ status: string }>`SELECT status FROM ledgers WHERE id = ${ledgerId}`.pipe(
-              Effect.orDie,
-            )
-            if (found.length === 0) return yield* new NotFound({ resource: "ledger", id: ledgerId })
-            return yield* new PeriodClosed({ ledgerId })
-          }
-          const { commandId, seq } = taken[0]!
-          if (commandId === null) {
-            return yield* Effect.die(new Error("Books writes must run inside Db.withCommand"))
-          }
-          return { seq, commandId }
-        })
-
-      const append = Effect.fn("Books.append")(function* (
-        ledgerId: LedgerId,
-        entry: NewEntry,
-        options?: AppendOptions,
-      ) {
-        yield* validate(entry)
+      // Writes an entry that has been checked.
+      const insert = Effect.fnUntraced(function* (ledgerId: LedgerId, entry: NewEntry, options?: AppendOptions) {
+        if (entry.postings.length > maxPostings) {
+          return yield* new InvalidEntry({ message: "An entry has too many postings" })
+        }
         const id = EntryId.make(yield* ids.next)
         const selfApproved = options?.selfApproved ?? false
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const { commandId, seq } = yield* nextSeq(ledgerId)
-            yield* sql`
+            // The database numbers the entry (egre_entry_number) and fills in
+            // the command from egre.command_id.
+            const inserted = yield* sql<{ seq: number; commandId: string }>`
               INSERT INTO entries ${
                 sql.insert({
                   id,
                   ledgerId,
-                  seq,
                   date: entry.date,
                   kind: entry.kind,
                   payee: entry.payee,
@@ -215,7 +191,14 @@ export class Books extends Context.Service<Books, {
                   sourceRef: entry.sourceRef,
                   selfApproved,
                 })
-              }`.pipe(
+              } RETURNING seq, command_id`.pipe(
+              Effect.catchIf(isNotNullViolation("command_id"), () =>
+                Effect.die(new Error("Books writes must run inside Db.withCommand")),
+              ),
+              Effect.catchIf(isForeignKeyViolation("entries_ledger_fk"), () =>
+                Effect.fail(new NotFound({ resource: "ledger", id: ledgerId })),
+              ),
+              Effect.catchIf(isCheckViolation("entries_ledger_open"), () => Effect.fail(new PeriodClosed({ ledgerId }))),
               Effect.catchIf(isUniqueViolation("entries_reversed_once"), () =>
                 Effect.fail(new Conflict({ message: `Entry ${entry.reversesId} has been reversed already` })),
               ),
@@ -223,6 +206,7 @@ export class Books extends Context.Service<Books, {
                 Effect.fail(new NotFound({ resource: "entry", id: entry.reversesId ?? "" })),
               ),
             )
+            const { commandId, seq } = inserted[0]!
             const [first, ...rest] = entry.postings.map((p, position) => ({
               entryId: id,
               ledgerId,
@@ -234,6 +218,9 @@ export class Books extends Context.Service<Books, {
             yield* sql`INSERT INTO postings ${sql.insert([first!, ...rest])}`.pipe(
               Effect.catchIf(isForeignKeyViolation("postings_member_fk"), () =>
                 Effect.fail(new InvalidEntry({ message: "A posting names a member that is not in this ledger" })),
+              ),
+              Effect.catchIf(isCheckViolation("postings_member_account"), () =>
+                Effect.fail(new InvalidEntry({ message: "A posting on a member's account names another member" })),
               ),
             )
             return new Entry({
@@ -262,6 +249,26 @@ export class Books extends Context.Service<Books, {
         return found[0]!
       })
 
+      const append = Effect.fn("Books.append")(function* (
+        ledgerId: LedgerId,
+        entry: NewEntry,
+        options?: AppendOptions,
+      ) {
+        yield* Effect.fromResult(validateEntry(entry))
+        if (entry.reversesId !== null && entry.reason !== null) {
+          const target = yield* get(ledgerId, entry.reversesId)
+          const expected = yield* Effect.fromResult(
+            reversalOf(target, { date: entry.date, reason: entry.reason, source: entry.source, sourceRef: entry.sourceRef }),
+          )
+          if (!sameReversal(entry, expected)) {
+            return yield* new InvalidEntry({
+              message: `A reversal posts the postings of entry ${target.seq} negated, with its payee and memo`,
+            })
+          }
+        }
+        return yield* insert(ledgerId, entry, options)
+      })
+
       const reverse = Effect.fn("Books.reverse")(function* (
         ledgerId: LedgerId,
         entryId: EntryId,
@@ -269,28 +276,7 @@ export class Books extends Context.Service<Books, {
         options?: AppendOptions,
       ) {
         const original = yield* get(ledgerId, entryId)
-        return yield* append(
-          ledgerId,
-          new NewEntry({
-            date: input.date,
-            kind: "reversal",
-            payee: original.payee,
-            memo: `Reverses entry ${original.seq}`,
-            postings: original.postings.map(
-              (p) =>
-                new Posting({
-                  account: p.account,
-                  amount: Paise.make(p.amount === 0 ? 0 : -p.amount),
-                  memberId: p.memberId,
-                }),
-            ),
-            reversesId: original.id,
-            reason: input.reason,
-            source: input.source,
-            sourceRef: input.sourceRef,
-          }),
-          options,
-        ).pipe(Effect.catchTag("Unbalanced", Effect.die))
+        return yield* insert(ledgerId, yield* Effect.fromResult(reversalOf(original, input)), options)
       })
 
       const list = Effect.fn("Books.list")(function* (ledgerId: LedgerId, options?: ListOptions) {

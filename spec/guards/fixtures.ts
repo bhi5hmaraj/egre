@@ -58,9 +58,10 @@ export const newEntry = (
     sourceRef: null,
   })
 
-// A spend of `amount` paise from Asha's custody into Expenses:Accommodation.
+// A spend of `amount` paise from the ledger's bank account into
+// Expenses:Accommodation. A bank account needs no member, so it fits any ledger.
 export const spend = (amount: number) =>
-  newEntry([posting("Expenses:Accommodation", amount), posting("Assets:Custody:asha", -amount)])
+  newEntry([posting("Expenses:Accommodation", amount), posting("Assets:Bank:main", -amount)])
 
 export const append = (ledgerId: LedgerId, entry: NewEntry) =>
   asCommand(
@@ -78,6 +79,8 @@ export const rawEntry = (input: {
   readonly ledgerId: LedgerId
   readonly seq: number
   readonly amounts: ReadonlyArray<number>
+  // One account per amount. Expenses:Food for each by default.
+  readonly accounts?: ReadonlyArray<string>
   readonly kind?: string
   readonly reversesId?: string | null
   readonly reason?: string | null
@@ -92,7 +95,7 @@ export const rawEntry = (input: {
     for (const amount of input.amounts) {
       yield* sql`
         INSERT INTO postings (entry_id, ledger_id, position, account, amount)
-        VALUES (${input.id}, ${input.ledgerId}, ${position}, 'Expenses:Food', ${amount})`
+        VALUES (${input.id}, ${input.ledgerId}, ${position}, ${input.accounts?.[position] ?? "Expenses:Food"}, ${amount})`
       position += 1
     }
   })

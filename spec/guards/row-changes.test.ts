@@ -6,7 +6,7 @@ import { CommandId, Handle, RowChange } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { SqlClient } from "effect/sql"
-import { append, makeLedger, makeMember, rawId, spend } from "./fixtures.ts"
+import { append, makeLedger, makeMember, rawCommand, rawId, spend } from "./fixtures.ts"
 
 layer(PgTestServer.layer)("guard: row changes", (it) => {
   it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
@@ -25,6 +25,7 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         const commandId = CommandId.make(rawId())
         yield* db.withCommand(commandId)(
           Effect.gen(function* () {
+            yield* rawCommand(commandId)
             yield* sql`
               INSERT INTO members (id, ledger_id, handle, display_name)
               VALUES (${rawId()}, ${ledger.id}, 'asha', 'Asha')`
@@ -54,7 +55,10 @@ layer(PgTestServer.layer)("guard: row changes", (it) => {
         const log = yield* CommandLog
         const commandId = CommandId.make(rawId())
         const member = yield* db.withCommand(commandId)(
-          members.create({ ledgerId: ledger.id, handle: Handle.make("dev"), displayName: "Dev", email: null }),
+          Effect.andThen(
+            rawCommand(commandId),
+            members.create({ ledgerId: ledger.id, handle: Handle.make("dev"), displayName: "Dev", email: null }),
+          ),
         )
         const changes = yield* log.rowChanges(commandId)
         assert.strictEqual(changes.length, 1)

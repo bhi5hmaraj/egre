@@ -13,6 +13,7 @@ import {
   Member,
   ReversalInput,
   Slug,
+  UserActor,
   UserId,
 } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
@@ -208,7 +209,15 @@ layer(PgTestServer.layer)("database services", (it) => {
         yield* db.withCommand(id)(log.record(record))
         const read = yield* log.get(id)
         assert.deepStrictEqual(read, record)
-        assert.deepStrictEqual(Option.getOrNull(yield* log.findByIdempotencyKey("key-1")), record)
+        assert.deepStrictEqual(Option.getOrNull(yield* log.findByIdempotencyKey(record.actor, "key-1")), record)
+        // The key belongs to its actor: the same agent for another person, or
+        // that person themselves, finds nothing under it (D32).
+        for (const other of [
+          new AgentActor({ agentId: "claude", onBehalfOf: UserId.make("user-ravi") }),
+          new UserActor({ userId: UserId.make("user-asha") }),
+        ]) {
+          assert.isTrue(Option.isNone(yield* log.findByIdempotencyKey(other, "key-1")))
+        }
         assert.deepStrictEqual((yield* log.listForLedger(ledger.id)).map((r) => r.id).includes(id), true)
 
         const reused = yield* db
@@ -246,7 +255,10 @@ layer(PgTestServer.layer)("database services", (it) => {
             { kind: "split" },
           ),
         )
-        const third = yield* append(ledger.id, spend(big))
+        const third = yield* append(
+          ledger.id,
+          newEntry([posting("Expenses:Accommodation", big), posting("Assets:Custody:asha", -big, asha.id)]),
+        )
         assert.deepStrictEqual(yield* books.get(ledger.id, first.id), first)
         assert.deepStrictEqual(yield* books.list(ledger.id), [first, second, third])
         assert.deepStrictEqual(yield* books.list(ledger.id, { afterSeq: 1, limit: 1 }), [second])
@@ -271,7 +283,10 @@ layer(PgTestServer.layer)("database services", (it) => {
         const byMember = yield* books.memberBalances(ledger.id)
         const amountOf = (memberId: string) =>
           byMember.filter((b) => b.memberId === memberId).map((b) => [b.account, b.amount])
-        assert.deepStrictEqual(amountOf(asha.id), [["Assets:Members:asha", 2_250]])
+        assert.deepStrictEqual(amountOf(asha.id), [
+          ["Assets:Custody:asha", -big],
+          ["Assets:Members:asha", 2_250],
+        ])
         assert.deepStrictEqual(amountOf(dev.id), [["Assets:Members:dev", -2_250]])
       }))
 

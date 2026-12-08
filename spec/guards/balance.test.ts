@@ -21,7 +21,6 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
           .withTransaction(
             Effect.gen(function* () {
               yield* rawCommand(rawId())
-              yield* sql`UPDATE ledgers SET next_seq = next_seq + 1 WHERE id = ${ledger.id}`
               yield* rawEntry({ id: rawId(), ledgerId: ledger.id, seq: 1, amounts })
               yield* Ref.set(bodyDone, true)
             }),
@@ -75,7 +74,7 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
-        const entry = yield* append(ledger.id, newEntry([posting("Expenses:Food", 500), posting("Assets:Custody:asha", -500)]))
+        const entry = yield* append(ledger.id, newEntry([posting("Expenses:Food", 500), posting("Assets:Bank:main", -500)]))
         const error = yield* sql
           .withTransaction(
             sql`INSERT INTO postings (entry_id, ledger_id, position, account, amount)
@@ -90,7 +89,7 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
         const ledger = yield* makeLedger()
         const error = yield* append(
           ledger.id,
-          newEntry([posting("Expenses:Food", 500), posting("Assets:Custody:asha", -400)]),
+          newEntry([posting("Expenses:Food", 500), posting("Assets:Bank:main", -400)]),
         ).pipe(Effect.flip)
         assert.strictEqual(error._tag, "Unbalanced")
         if (error._tag === "Unbalanced") assert.strictEqual(error.sum, 100)
