@@ -19,27 +19,12 @@ export class Space extends Schema.Class<Space>("Space")({
   status: SpaceStatus,
 }) {}
 
-export const LedgerKind = Schema.Literals(["event", "group"])
-export type LedgerKind = typeof LedgerKind.Type
-export const LedgerStatus = Schema.Literals(["open", "closed"])
-export type LedgerStatus = typeof LedgerStatus.Type
-
-export class Ledger extends Schema.Class<Ledger>("Ledger")({
-  id: LedgerId,
-  orgId: OrgId,
-  kind: LedgerKind,
-  slug: Slug,
-  name: Schema.NonEmptyString,
-  currency: Schema.Literal("INR"),
-  status: LedgerStatus,
-}) {}
-
-// A person's place in one ledger (D47). It exists before the person signs
-// up; userId is set when an invite is claimed. The handle is the last segment
-// of the person's accounts, such as "asha" in "Assets:Members:asha".
+// A person's place in one space (D47, D74). It exists before the person
+// signs up; userId is set when an invite is claimed. The handle is the last
+// segment of the person's accounts, such as "asha" in "Assets:Members:asha".
 export class Member extends Schema.Class<Member>("Member")({
   id: MemberId,
-  ledgerId: LedgerId,
+  spaceId: SpaceId,
   handle: Handle,
   displayName: Schema.NonEmptyString,
   email: Schema.NullOr(Email),
@@ -54,7 +39,7 @@ export type InviteKind = typeof InviteKind.Type
 // in the select and insert variants.
 export class Invite extends Model.Class<Invite>("Invite")({
   id: InviteId,
-  ledgerId: LedgerId,
+  spaceId: SpaceId,
   kind: InviteKind,
   memberId: Schema.NullOr(MemberId),
   email: Schema.NullOr(Email),
@@ -70,10 +55,14 @@ export const CommandStatus = Schema.Literals(["succeeded", "failed"])
 export type CommandStatus = typeof CommandStatus.Type
 
 // One row of the command log (D36, D40, D50, D51, D58). `input`, `result`
-// and `error` are already encoded with the command's own schemas.
+// and `error` are already encoded with the command's own schemas. `module` is
+// the module the command belongs to, or null for the core's (D76).
+// `ledgerId` is the S4 bridge until S5 names a command's scope.
 export class CommandLogRecord extends Schema.Class<CommandLogRecord>("CommandLogRecord")({
   id: CommandId,
   name: Schema.NonEmptyString,
+  module: Schema.NullOr(Schema.NonEmptyString),
+  spaceId: Schema.NullOr(SpaceId),
   ledgerId: Schema.NullOr(LedgerId),
   actor: Actor,
   roles: Schema.Array(Schema.String),
@@ -93,12 +82,13 @@ export class CommandLogRecord extends Schema.Class<CommandLogRecord>("CommandLog
 export const RowChangeOp = Schema.Literals(["INSERT", "UPDATE", "DELETE"])
 export type RowChangeOp = typeof RowChangeOp.Type
 
-// One row change written by the audit trigger (D40).
+// One row change written by the audit trigger (D40). The table is named
+// <schema>.<table> for a module's table, such as accounting.drafts.
 export class RowChange extends Schema.Class<RowChange>("RowChange")({
   id: Schema.BigInt,
   tableName: Schema.String,
   rowId: Schema.String,
-  ledgerId: Schema.NullOr(LedgerId),
+  spaceId: Schema.NullOr(SpaceId),
   op: RowChangeOp,
   oldRow: Schema.NullOr(Schema.Unknown),
   newRow: Schema.NullOr(Schema.Unknown),

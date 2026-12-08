@@ -17,8 +17,8 @@ layer(PgTestServer.layer)("regression: postings added to a posted entry", (it) =
         const sql = yield* SqlClient.SqlClient
         const books = yield* Books
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const entry = yield* append(
           ledger.id,
           newEntry([posting("Expenses:Food", 500), posting("Assets:Members:asha", -500, asha.id)]),

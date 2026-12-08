@@ -7,6 +7,8 @@
 -- after these (D76): see "Attaching the core's guards" below.
 --
 -- Guards that live here:
+--   * a space owns its members and invites, and an invite names a member of
+--     its own space (D74);
 --   * command_log and row_changes are insert-only for the app (D41);
 --   * every change to a mutable table writes a row_changes row (D40);
 --   * the audit metadata comes from the database: the app cannot set
@@ -34,30 +36,28 @@ LANGUAGE sql STABLE
 AS $$ SELECT NULLIF(current_setting('egre.command_id', true), '')::uuid $$;
 
 -- ---------------------------------------------------------------------------
--- Ledgers, members and invites
+-- Spaces, members and invites (D74)
 
-CREATE TABLE ledgers (
+-- An event or a group. It owns its members, the people roles and invites.
+-- A module hangs its own records on a space, such as accounting's ledger.
+CREATE TABLE spaces (
   id         uuid PRIMARY KEY,
   org_id     uuid NOT NULL,
   kind       text NOT NULL CHECK (kind IN ('event', 'group')),
   slug       text NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,39}$'),
   name       text NOT NULL CHECK (btrim(name) <> ''),
-  currency   text NOT NULL DEFAULT 'INR' CHECK (currency = 'INR'),
   status     text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
   settings   jsonb NOT NULL DEFAULT '{}'::jsonb,
-  -- The number the next entry gets. Only accounting.entry_number() changes
-  -- it, with UPDATE ... SET next_seq = next_seq + 1 RETURNING, which locks
-  -- the row until commit, so numbers have no gaps (D3, D56).
-  next_seq   integer NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
   created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT ledgers_slug_unique UNIQUE (org_id, slug)
+  CONSTRAINT spaces_slug_unique UNIQUE (org_id, slug)
 );
 
--- A person's place in one ledger (D47). user_id is set when an invite is
--- claimed.
+-- A person's place in one space (D47, D74). user_id is set when an invite
+-- is claimed. A module's table that names a member names its space too, with
+-- a foreign key to (id, space_id), so the member is one of that space's.
 CREATE TABLE members (
   id           uuid PRIMARY KEY,
-  ledger_id    uuid NOT NULL REFERENCES ledgers (id),
+  space_id     uuid NOT NULL REFERENCES spaces (id),
   -- "others" is reserved: a participant's view sums everyone else into
   -- Assets:Members:others.
   handle       text NOT NULL CHECK (handle ~ '^[a-z0-9][a-z0-9-]{0,39}$' AND handle <> 'others'),
@@ -66,16 +66,16 @@ CREATE TABLE members (
   phone        text NULL,
   user_id      text NULL CHECK (user_id <> ''),
   created_at   timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT members_handle_unique UNIQUE (ledger_id, handle),
-  CONSTRAINT members_id_ledger_unique UNIQUE (id, ledger_id)
+  CONSTRAINT members_handle_unique UNIQUE (space_id, handle),
+  CONSTRAINT members_id_space_unique UNIQUE (id, space_id)
 );
--- One member record per user in each ledger (D50).
-CREATE UNIQUE INDEX members_user_unique ON members (ledger_id, user_id) WHERE user_id IS NOT NULL;
+-- One member record per user in each space (D50).
+CREATE UNIQUE INDEX members_user_unique ON members (space_id, user_id) WHERE user_id IS NOT NULL;
 
 -- Invite links (D48). Only the SHA-256 hash of the token is stored.
 CREATE TABLE invites (
   id                uuid PRIMARY KEY,
-  ledger_id         uuid NOT NULL REFERENCES ledgers (id),
+  space_id          uuid NOT NULL REFERENCES spaces (id),
   kind              text NOT NULL CHECK (kind IN ('member', 'admin', 'open')),
   member_id         uuid NULL,
   email             text NULL,
@@ -87,15 +87,15 @@ CREATE TABLE invites (
   claimed_by        text NULL,
   claimed_member_id uuid NULL,
   CONSTRAINT invites_token_hash_unique UNIQUE (token_hash),
-  CONSTRAINT invites_member_fk FOREIGN KEY (member_id, ledger_id) REFERENCES members (id, ledger_id),
-  CONSTRAINT invites_claimed_member_fk FOREIGN KEY (claimed_member_id, ledger_id) REFERENCES members (id, ledger_id),
+  CONSTRAINT invites_member_fk FOREIGN KEY (member_id, space_id) REFERENCES members (id, space_id),
+  CONSTRAINT invites_claimed_member_fk FOREIGN KEY (claimed_member_id, space_id) REFERENCES members (id, space_id),
   CONSTRAINT invites_member_kind CHECK (kind <> 'member' OR member_id IS NOT NULL),
   CONSTRAINT invites_admin_kind CHECK (kind <> 'admin' OR email IS NOT NULL),
   -- An open link is used by many people, so it is never marked claimed.
   CONSTRAINT invites_open_unclaimed CHECK (kind <> 'open' OR claimed_at IS NULL),
   CONSTRAINT invites_claim_complete CHECK ((claimed_at IS NULL) = (claimed_by IS NULL))
 );
-CREATE INDEX invites_ledger ON invites (ledger_id);
+CREATE INDEX invites_space ON invites (space_id);
 
 -- ---------------------------------------------------------------------------
 -- The audit trail (D40)
@@ -117,6 +117,13 @@ $$;
 CREATE TABLE command_log (
   id              uuid PRIMARY KEY,
   name            text NOT NULL CHECK (name <> ''),
+  -- The module the command belongs to, such as accounting; NULL for the
+  -- core's commands (D76).
+  module          text NULL CHECK (module <> ''),
+  -- The space the command touched, when it touched one.
+  space_id        uuid NULL,
+  -- S4 bridge, until S5 names a command's scope: the ledger, for the core's
+  -- commands that still take one and for accounting's.
   ledger_id       uuid NULL,
   actor           jsonb NOT NULL CHECK (actor ? '_tag'),
   actor_kind      text GENERATED ALWAYS AS (actor ->> '_tag') STORED,
@@ -147,6 +154,7 @@ CREATE TABLE command_log (
     status <> 'succeeded' OR actor_kind IS DISTINCT FROM 'agent' OR NOT (effects && ARRAY['post', 'admin']::text[])
   )
 );
+CREATE INDEX command_log_space ON command_log (space_id, recorded_at);
 CREATE INDEX command_log_ledger ON command_log (ledger_id, recorded_at);
 -- A key is used by at most one successful command of each actor (D32).
 -- Failed attempts may repeat it.
@@ -155,12 +163,13 @@ CREATE UNIQUE INDEX command_log_idempotency_unique ON command_log (actor_key, id
 
 -- What exactly changed, written by egre_row_change() (D40). table_name is
 -- the bare name for a core table and <schema>.<name> for a module's table,
--- such as accounting.drafts.
+-- such as accounting.drafts. space_id is the row's space: the row's own id
+-- for spaces, its space_id column for any other table that has one.
 CREATE TABLE row_changes (
   id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   table_name text NOT NULL,
   row_id     text NOT NULL,
-  ledger_id  uuid NULL,
+  space_id   uuid NULL,
   op         text NOT NULL CHECK (op IN ('INSERT', 'UPDATE', 'DELETE')),
   old_row    jsonb NULL,
   new_row    jsonb NULL,
@@ -170,7 +179,7 @@ CREATE TABLE row_changes (
   at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX row_changes_command ON row_changes (command_id);
-CREATE INDEX row_changes_ledger ON row_changes (ledger_id, id);
+CREATE INDEX row_changes_space ON row_changes (space_id, id);
 CREATE INDEX row_changes_row ON row_changes (table_name, row_id, id);
 
 -- ---------------------------------------------------------------------------
@@ -218,9 +227,9 @@ $$;
 
 -- Row changes (D40). Its arguments name columns to leave out of the JSON:
 -- secrets such as invites.token_hash, and bookkeeping such as
--- ledgers.next_seq. An UPDATE that changes only left-out columns writes no
--- row. SECURITY DEFINER, so the app needs no privilege on row_changes beyond
--- SELECT and cannot write rows of its own.
+-- accounting.ledgers.next_seq. An UPDATE that changes only left-out columns
+-- writes no row. SECURITY DEFINER, so the app needs no privilege on
+-- row_changes beyond SELECT and cannot write rows of its own.
 CREATE FUNCTION egre_row_change() RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -238,11 +247,12 @@ BEGIN
     RETURN NULL;
   END IF;
   any_j := coalesce(new_j, old_j);
-  INSERT INTO row_changes (table_name, row_id, ledger_id, op, old_row, new_row, command_id)
+  INSERT INTO row_changes (table_name, row_id, space_id, op, old_row, new_row, command_id)
   VALUES (
     CASE WHEN TG_TABLE_SCHEMA = 'public' THEN TG_TABLE_NAME ELSE TG_TABLE_SCHEMA || '.' || TG_TABLE_NAME END,
     any_j ->> 'id',
-    CASE WHEN TG_TABLE_NAME = 'ledgers' THEN any_j ->> 'id' ELSE any_j ->> 'ledger_id' END::uuid,
+    CASE WHEN TG_TABLE_SCHEMA = 'public' AND TG_TABLE_NAME = 'spaces' THEN any_j ->> 'id'
+      ELSE any_j ->> 'space_id' END::uuid,
     TG_OP,
     old_j,
     new_j,
@@ -339,15 +349,15 @@ REVOKE ALL ON FUNCTION egre_attach_command_check(regclass, text[]) FROM PUBLIC;
 -- The audit trail only grows. Audit metadata is never granted: recorded_at
 -- and txid come from their defaults (D36, D40). row_changes is written only
 -- by egre_row_change().
-SELECT egre_attach_insert_only('command_log', 'id', 'name', 'ledger_id', 'actor', 'roles', 'input', 'effects',
-  'status', 'result', 'error', 'self_approved', 'request_id', 'idempotency_key', 'trace_id', 'started_at',
-  'finished_at');
+SELECT egre_attach_insert_only('command_log', 'id', 'name', 'module', 'space_id', 'ledger_id', 'actor', 'roles',
+  'input', 'effects', 'status', 'result', 'error', 'self_approved', 'request_id', 'idempotency_key', 'trace_id',
+  'started_at', 'finished_at');
 SELECT egre_attach_insert_only('row_changes');
 
 -- A change outside any command has no command id, and stands out.
 SELECT egre_attach_command_check('row_changes', 'draft', 'post', 'admin');
 
-SELECT egre_attach_audit('ledgers', 'next_seq');
+SELECT egre_attach_audit('spaces');
 SELECT egre_attach_audit('members');
 SELECT egre_attach_audit('invites', 'token_hash');
 
@@ -355,10 +365,9 @@ SELECT egre_attach_audit('invites', 'token_hash');
 -- Grants for the app role on the mutable tables (D41). Nothing else is
 -- granted.
 
--- Not next_seq: only accounting.entry_number() moves it (D3).
-GRANT SELECT ON ledgers TO egre_app;
-GRANT INSERT (id, org_id, kind, slug, name, currency, status, settings) ON ledgers TO egre_app;
-GRANT UPDATE (name, status, settings) ON ledgers TO egre_app;
+GRANT SELECT ON spaces TO egre_app;
+GRANT INSERT (id, org_id, kind, slug, name, status, settings) ON spaces TO egre_app;
+GRANT UPDATE (name, status, settings) ON spaces TO egre_app;
 
 GRANT SELECT, INSERT, DELETE ON members TO egre_app;
 GRANT UPDATE (display_name, email, phone, user_id) ON members TO egre_app;

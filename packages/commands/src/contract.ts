@@ -2,7 +2,7 @@
 // Wave 2 implements dispatch, the outbox and the first commands against this
 // file. Change it only with the lead (D70).
 import type { FgaObject, FgaType, RelationOf, TupleKey } from "@egre/authz"
-import type { CommandLog, Invites, Ledgers, Members } from "@egre/db"
+import type { CommandLog, Invites, Members, Spaces } from "@egre/db"
 
 import {
   type Actor,
@@ -19,6 +19,7 @@ import {
   type UserId,
 } from "@egre/domain"
 import { Context, type Effect, type Option, type Schema } from "effect"
+import type { LedgerSpaces } from "./bridge.ts"
 
 // ---------------------------------------------------------------------------
 // Services a command body may use
@@ -39,7 +40,7 @@ export class CurrentCommand extends Context.Service<CurrentCommand, {
 // The audit trail, read-only. For `command.history` (D40).
 export class HistoryReader extends Context.Service<HistoryReader, Pick<
   CommandLog["Service"],
-  "get" | "listForLedger" | "rowChanges" | "rowChangesForLedger"
+  "get" | "listForLedger" | "rowChanges" | "rowChangesForSpace"
 >>()("egre/commands/HistoryReader") {}
 
 // Permission tuples to send to OpenFGA after commit (D31). A command enqueues
@@ -73,9 +74,9 @@ export class RoleReader extends Context.Service<RoleReader, {
 }>()("egre/commands/RoleReader") {}
 
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
-// transaction, so Ledgers and Members cannot write from a read command even
-// though the services have write methods.
-type Base = CurrentCommand | Ids | Ledgers | Members | HistoryReader
+// transaction, so Spaces and Members cannot write from a read command even
+// though the services have write methods. LedgerSpaces is the S4 bridge.
+type Base = CurrentCommand | Ids | Spaces | Members | HistoryReader | LedgerSpaces
 export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
@@ -203,7 +204,8 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
 //     READ ONLY and are not logged.
 //  6. Run the body with the services its tags allow.
-//  7. Write the command log row, with the ledger from ledgerOf(input, result),
+//  7. Write the command log row, with the command's module, the ledger from
+//     ledgerOf(input, result) and that ledger's space (the S4 bridge),
 //     the roles the user held (D50) and the command's sensitive fields
 //     redacted, then commit. The roles are looked up before the body. When
 //     only the result names the ledger, they are looked up after the body,

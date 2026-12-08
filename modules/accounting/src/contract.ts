@@ -3,6 +3,7 @@
 import { defineCommandFor } from "@egre/commands"
 import { Context, Effect, Layer } from "effect"
 import { Books } from "./Books.ts"
+import type { Ledgers } from "./Ledgers.ts"
 
 // A read-only view of the books. Every command of the module may read.
 export class BooksReader extends Context.Service<BooksReader, Pick<
@@ -24,14 +25,15 @@ export class BooksReader extends Context.Service<BooksReader, Pick<
 }
 
 // What each tag adds to the core's services for an accounting command. Only
-// `post` may append to the books.
+// `post` may append to the books. Every command may look up its ledger; a
+// read runs READ ONLY, so it cannot change one.
 export interface AccountingCapabilities {
-  readonly read: BooksReader
-  readonly draft: BooksReader
-  readonly post: BooksReader | Books
-  readonly admin: BooksReader
-  readonly external: BooksReader
-  readonly spend: BooksReader
+  readonly read: BooksReader | Ledgers
+  readonly draft: BooksReader | Ledgers
+  readonly post: BooksReader | Books | Ledgers
+  readonly admin: BooksReader | Ledgers
+  readonly external: BooksReader | Ledgers
+  readonly spend: BooksReader | Ledgers
 }
 
 // defineCommand for accounting: a `read` command that asks for Books does

@@ -7,9 +7,9 @@ import {
   type InviteKind,
   type InviteProblem,
   InviteUnusable,
-  type LedgerId,
   type MemberId,
   NotFound,
+  type SpaceId,
   type UserId,
 } from "@egre/domain"
 import { Clock, Context, Duration, Effect, Layer, Schema } from "effect"
@@ -31,7 +31,7 @@ export const newInviteToken = (): string => randomBytes(16).toString("base64url"
 export const hashInviteToken = (token: string): Uint8Array => new Uint8Array(createHash("sha256").update(token).digest())
 
 export interface NewInvite {
-  readonly ledgerId: LedgerId
+  readonly spaceId: SpaceId
   readonly kind: InviteKind
   // Required for a member link: the member it claims.
   readonly memberId?: MemberId | null
@@ -47,10 +47,10 @@ export interface ClaimOptions {
 
 export class Invites extends Context.Service<Invites, {
   // Returns the invite and its token. The token is not stored and cannot be
-  // shown again. NotFound: no such ledger or member.
+  // shown again. NotFound: no such space, or no such member in it.
   readonly create: (input: NewInvite) => Effect.Effect<{ readonly invite: Invite; readonly token: string }, NotFound>
   readonly get: (id: InviteId) => Effect.Effect<Invite, NotFound>
-  readonly list: (ledgerId: LedgerId) => Effect.Effect<ReadonlyArray<Invite>>
+  readonly list: (spaceId: SpaceId) => Effect.Effect<ReadonlyArray<Invite>>
   // The invite with this token hash, if it can be used now.
   readonly findByTokenHash: (tokenHash: Uint8Array) => Effect.Effect<Invite, InviteUnusable>
   // Claims the invite for a user, once (D48). A member link also links its
@@ -58,7 +58,7 @@ export class Invites extends Context.Service<Invites, {
   // marked claimed, because many people use it. Two concurrent claims: one
   // wins, the other gets InviteUnusable "claimed".
   // Conflict: the member belongs to another user, or the user already has a
-  // member in the ledger.
+  // member in the space.
   readonly claim: (
     tokenHash: Uint8Array,
     userId: UserId,
@@ -74,7 +74,7 @@ export class Invites extends Context.Service<Invites, {
       const ids = yield* Ids
 
       const columns = sql.literal(
-        "id, ledger_id, kind, member_id, email, token_hash, expires_at, revoked_at, claimed_at, claimed_by, claimed_member_id",
+        "id, space_id, kind, member_id, email, token_hash, expires_at, revoked_at, claimed_at, claimed_by, claimed_member_id",
       )
       const decodeAll = Schema.decodeUnknownEffect(Schema.Array(Invite))
       const notFound = (id: string) => new NotFound({ resource: "invite", id })
@@ -100,7 +100,7 @@ export class Invites extends Context.Service<Invites, {
           INSERT INTO invites ${
             sql.insert({
               id,
-              ledgerId: input.ledgerId,
+              spaceId: input.spaceId,
               kind: input.kind,
               memberId: input.memberId ?? null,
               email: input.email ?? null,
@@ -112,8 +112,8 @@ export class Invites extends Context.Service<Invites, {
           Effect.catchIf(isForeignKeyViolation("invites_member_fk"), () =>
             Effect.fail(notFound(input.memberId ?? "")),
           ),
-          Effect.catchIf(isForeignKeyViolation("invites_ledger_id_fkey"), () =>
-            Effect.fail(new NotFound({ resource: "ledger", id: input.ledgerId })),
+          Effect.catchIf(isForeignKeyViolation("invites_space_id_fkey"), () =>
+            Effect.fail(new NotFound({ resource: "space", id: input.spaceId })),
           ),
           Effect.catchTag("SqlError", Effect.die),
         )
@@ -126,8 +126,8 @@ export class Invites extends Context.Service<Invites, {
         return yield* firstRow(Invite, rows, () => notFound(id))
       })
 
-      const list = Effect.fn("Invites.list")(function* (ledgerId: LedgerId) {
-        const rows = yield* sql`SELECT ${columns} FROM invites WHERE ledger_id = ${ledgerId} ORDER BY created_at, id`
+      const list = Effect.fn("Invites.list")(function* (spaceId: SpaceId) {
+        const rows = yield* sql`SELECT ${columns} FROM invites WHERE space_id = ${spaceId} ORDER BY created_at, id`
         return yield* decodeAll(rows)
       }, Effect.orDie)
 
@@ -173,7 +173,7 @@ export class Invites extends Context.Service<Invites, {
                 WHERE id = ${invite.memberId} AND (user_id IS NULL OR user_id = ${userId})
                 RETURNING id`.pipe(
                 Effect.catchIf(isUniqueViolation("members_user_unique"), () =>
-                  Effect.fail(new Conflict({ message: "The user already has a member in this ledger" })),
+                  Effect.fail(new Conflict({ message: "The user already has a member in this space" })),
                 ),
                 Effect.catchTag("SqlError", Effect.die),
               )

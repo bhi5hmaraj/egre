@@ -2,15 +2,16 @@
 // command_log_idempotency_unique is on the key alone, so a key used by one
 // actor in one ledger blocks every other actor in every ledger, and
 // findByIdempotencyKey hands the first actor's record to anyone with the key.
+import { accountingTestDatabase } from "@egre/accounting/testing"
 import { CommandLog, Db } from "@egre/db"
-import { PgTestServer, TestDatabase } from "@egre/db/testing"
+import { PgTestServer } from "@egre/db/testing"
 import { CommandId, CommandLogRecord, UserActor, UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { makeLedger, rawId } from "../guards/fixtures.ts"
 
 layer(PgTestServer.layer)("regression: idempotency key scope", (it) => {
-  it.layer(TestDatabase.layerWithServices, { buildPerTest: true })((it) => {
+  it.layer(accountingTestDatabase, { buildPerTest: true })((it) => {
     it.effect("two people in two ledgers may use the same client key", () =>
       Effect.gen(function* () {
         const log = yield* CommandLog
@@ -21,6 +22,8 @@ layer(PgTestServer.layer)("regression: idempotency key scope", (it) => {
           new CommandLogRecord({
             id: CommandId.make(rawId()),
             name: "entry.record",
+            module: "accounting",
+            spaceId: null,
             ledgerId,
             actor: new UserActor({ userId: UserId.make(user) }),
             roles: [],

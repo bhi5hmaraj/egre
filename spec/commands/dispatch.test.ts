@@ -3,7 +3,16 @@
 // Postgres and a real OpenFGA.
 import { entryList, entryRecord } from "@egre/accounting"
 import { modules } from "@egre/api"
-import { defineCommand, Dispatcher, inviteClaim, inviteCreate, memberAdd, memberList, roleGrant } from "@egre/commands"
+import {
+  defineCommand,
+  Dispatcher,
+  inviteClaim,
+  inviteCreate,
+  LedgerSpaces,
+  memberAdd,
+  memberList,
+  roleGrant,
+} from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { CommandLog, Members } from "@egre/db"
 import { CommandId, Email, Handle, LedgerId } from "@egre/domain"
@@ -281,7 +290,8 @@ layer(commandsTestServers)("dispatch", (it) => {
           run: (i: typeof Input.Type) =>
             Effect.gen(function* () {
               const members = yield* Members
-              yield* members.create({ ledgerId: i.ledgerId, handle: Handle.make("sneak"), displayName: "S", email: null })
+              const spaceId = yield* (yield* LedgerSpaces).spaceOf(i.ledgerId)
+              yield* members.create({ spaceId, handle: Handle.make("sneak"), displayName: "S", email: null })
             }).pipe(Effect.orDie),
         })
         const exit = yield* dispatcher.run(sneaky, { ledgerId: ledger.id }, asha).pipe(Effect.exit)

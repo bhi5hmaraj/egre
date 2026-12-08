@@ -6,6 +6,10 @@
 -- core's guards with the egre_attach_* functions (packages/db/migrations).
 --
 -- Guards that live here:
+--   * a ledger belongs to one space, and a space has at most one ledger for
+--     now (D74);
+--   * a posting, a draft or a snapshot carries its ledger's space, and a
+--     member it names is a member of that space (D74);
 --   * the postings of an entry sum to zero, with at least two postings,
 --     checked at commit by a deferred constraint trigger (D61);
 --   * postings are written in the transaction of their entry, so a posted
@@ -21,10 +25,49 @@
 --     and an entry is reversed at most once (D40);
 --   * every entry belongs to a successful post command logged in its
 --     transaction, through egre.command_id (D36, D37, D38);
---   * every change to drafts writes a row change (D40).
+--   * every change to ledgers and drafts writes a row change (D40).
 
 CREATE SCHEMA accounting;
 GRANT USAGE ON SCHEMA accounting TO egre_app;
+
+-- ---------------------------------------------------------------------------
+-- Ledgers
+
+-- The books of one space (D74).
+CREATE TABLE accounting.ledgers (
+  id         uuid PRIMARY KEY,
+  space_id   uuid NOT NULL REFERENCES public.spaces (id),
+  currency   text NOT NULL DEFAULT 'INR' CHECK (currency = 'INR'),
+  status     text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  -- The number the next entry gets. Only accounting.entry_number() changes
+  -- it, with UPDATE ... SET next_seq = next_seq + 1 RETURNING, which locks
+  -- the row until commit, so numbers have no gaps (D3, D56).
+  next_seq   integer NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  -- One ledger per space for now. A space may later want a second one, such
+  -- as a separate fund (docs/plans/core-and-modules.md, "Unproven").
+  CONSTRAINT ledgers_space_unique UNIQUE (space_id),
+  CONSTRAINT ledgers_id_space_unique UNIQUE (id, space_id)
+);
+
+-- Copies the ledger's space into a row that has ledger_id and space_id, so
+-- that a foreign key to (member_id, space_id) in public.members holds a
+-- member to the ledger's space (D74). Always the ledger's, whatever the
+-- insert said: egre_app may not insert space_id. A foreign key to
+-- (ledger_id, space_id) in accounting.ledgers checks it again.
+CREATE FUNCTION accounting.ledger_space() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = accounting, pg_temp
+AS $$
+BEGIN
+  SELECT space_id INTO NEW.space_id FROM ledgers WHERE id = NEW.ledger_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ledger % does not exist', NEW.ledger_id
+      USING ERRCODE = 'foreign_key_violation', CONSTRAINT = TG_TABLE_NAME || '_ledger_space_fk';
+  END IF;
+  RETURN NEW;
+END
+$$;
 
 -- ---------------------------------------------------------------------------
 -- The books
@@ -51,7 +94,7 @@ CREATE TABLE accounting.entries (
   created_at    timestamptz NOT NULL DEFAULT now(),
   -- The transaction that wrote the entry. The app cannot set it.
   txid          bigint NOT NULL DEFAULT txid_current(),
-  CONSTRAINT entries_ledger_fk FOREIGN KEY (ledger_id) REFERENCES public.ledgers (id),
+  CONSTRAINT entries_ledger_fk FOREIGN KEY (ledger_id) REFERENCES accounting.ledgers (id),
   CONSTRAINT entries_seq_unique UNIQUE (ledger_id, seq),
   CONSTRAINT entries_id_ledger_unique UNIQUE (id, ledger_id),
   CONSTRAINT entries_command_fk FOREIGN KEY (command_id) REFERENCES public.command_log (id)
@@ -81,7 +124,7 @@ DECLARE
   taken         integer;
   ledger_status text;
 BEGIN
-  UPDATE public.ledgers SET next_seq = next_seq + 1 WHERE id = NEW.ledger_id
+  UPDATE ledgers SET next_seq = next_seq + 1 WHERE id = NEW.ledger_id
     RETURNING next_seq - 1, status INTO taken, ledger_status;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'ledger % does not exist', NEW.ledger_id
@@ -115,6 +158,8 @@ CREATE TABLE accounting.postings (
   amount    bigint NOT NULL CONSTRAINT postings_amount_bound CHECK (amount BETWEEN -1000000000000 AND 1000000000000),
   -- A member or custody account names its member, and no other account does.
   member_id uuid NULL,
+  -- The ledger's space, from accounting.ledger_space().
+  space_id  uuid NOT NULL,
   PRIMARY KEY (entry_id, position),
   CONSTRAINT postings_member_account CHECK (
     CASE WHEN account ~ '^Assets:(Members|Custody):'
@@ -123,15 +168,21 @@ CREATE TABLE accounting.postings (
     END
   ),
   CONSTRAINT postings_entry_fk FOREIGN KEY (entry_id, ledger_id) REFERENCES accounting.entries (id, ledger_id),
-  CONSTRAINT postings_member_fk FOREIGN KEY (member_id, ledger_id) REFERENCES public.members (id, ledger_id)
+  CONSTRAINT postings_ledger_space_fk FOREIGN KEY (ledger_id, space_id) REFERENCES accounting.ledgers (id, space_id),
+  -- The member is a member of the ledger's space (D74).
+  CONSTRAINT postings_member_fk FOREIGN KEY (member_id, space_id) REFERENCES public.members (id, space_id)
 );
 CREATE INDEX postings_ledger_account ON accounting.postings (ledger_id, account);
 CREATE INDEX postings_ledger_member ON accounting.postings (ledger_id, member_id) WHERE member_id IS NOT NULL;
 
+-- Named so that it fires before postings_member, which needs the space.
+CREATE TRIGGER postings_ledger_space BEFORE INSERT ON accounting.postings
+  FOR EACH ROW EXECUTE FUNCTION accounting.ledger_space();
+
 -- The handle in Assets:Members:<handle> or Assets:Custody:<handle> is the
 -- posting member's handle (D47). Handles never change (the app has no
 -- UPDATE on them), so checking at insert is enough. A member of another
--- ledger is left to postings_member_fk.
+-- space is left to postings_member_fk.
 CREATE FUNCTION accounting.posting_member() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = accounting, pg_temp
@@ -140,7 +191,7 @@ DECLARE
   member_handle text;
 BEGIN
   IF NEW.member_id IS NOT NULL THEN
-    SELECT handle INTO member_handle FROM public.members WHERE id = NEW.member_id AND ledger_id = NEW.ledger_id;
+    SELECT handle INTO member_handle FROM public.members WHERE id = NEW.member_id AND space_id = NEW.space_id;
     IF FOUND AND split_part(NEW.account, ':', 3) <> member_handle THEN
       RAISE EXCEPTION 'a posting on % names member %, whose handle is %', NEW.account, NEW.member_id, member_handle
         USING ERRCODE = 'check_violation', CONSTRAINT = 'postings_member_account';
@@ -260,7 +311,9 @@ CREATE CONSTRAINT TRIGGER entries_reversal_negates
 -- Money waiting for a person to approve it (D9, D39). Never part of a balance.
 CREATE TABLE accounting.drafts (
   id           uuid PRIMARY KEY,
-  ledger_id    uuid NOT NULL REFERENCES public.ledgers (id),
+  ledger_id    uuid NOT NULL,
+  -- The ledger's space, from accounting.ledger_space().
+  space_id     uuid NOT NULL,
   submitted_by jsonb NOT NULL,
   payload      jsonb NOT NULL,
   status       text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn')),
@@ -270,16 +323,22 @@ CREATE TABLE accounting.drafts (
   -- For StaleVersion: an update says which version it read.
   version      integer NOT NULL DEFAULT 1 CHECK (version >= 1),
   created_at   timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT drafts_ledger_space_fk FOREIGN KEY (ledger_id, space_id) REFERENCES accounting.ledgers (id, space_id),
   CONSTRAINT drafts_entry_fk FOREIGN KEY (entry_id, ledger_id) REFERENCES accounting.entries (id, ledger_id),
   CONSTRAINT drafts_decided CHECK ((status = 'pending') = (decided_at IS NULL)),
   CONSTRAINT drafts_approved_entry CHECK ((status = 'approved') = (entry_id IS NOT NULL))
 );
 CREATE INDEX drafts_ledger ON accounting.drafts (ledger_id, status);
 
+CREATE TRIGGER drafts_ledger_space BEFORE INSERT ON accounting.drafts
+  FOR EACH ROW EXECUTE FUNCTION accounting.ledger_space();
+
 -- Shared statements, frozen when shared (D43).
 CREATE TABLE accounting.snapshots (
   id               uuid PRIMARY KEY,
-  ledger_id        uuid NOT NULL REFERENCES public.ledgers (id),
+  ledger_id        uuid NOT NULL,
+  -- The ledger's space, from accounting.ledger_space().
+  space_id         uuid NOT NULL,
   kind             text NOT NULL CHECK (kind IN ('statement', 'reconciliation')),
   viewer           text NOT NULL,
   viewer_member_id uuid NULL,
@@ -287,9 +346,13 @@ CREATE TABLE accounting.snapshots (
   data             jsonb NOT NULL,
   command_id       uuid NULL DEFAULT public.egre_command_id(),
   shared_at        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT snapshots_viewer_fk FOREIGN KEY (viewer_member_id, ledger_id) REFERENCES public.members (id, ledger_id)
+  CONSTRAINT snapshots_ledger_space_fk FOREIGN KEY (ledger_id, space_id) REFERENCES accounting.ledgers (id, space_id),
+  CONSTRAINT snapshots_viewer_fk FOREIGN KEY (viewer_member_id, space_id) REFERENCES public.members (id, space_id)
 );
 CREATE INDEX snapshots_ledger ON accounting.snapshots (ledger_id, shared_at);
+
+CREATE TRIGGER snapshots_ledger_space BEFORE INSERT ON accounting.snapshots
+  FOR EACH ROW EXECUTE FUNCTION accounting.ledger_space();
 
 -- ---------------------------------------------------------------------------
 -- The core's guards (D40, D41, D76)
@@ -310,6 +373,12 @@ SELECT public.egre_attach_insert_only('accounting.postings', 'entry_id', 'ledger
 SELECT public.egre_attach_insert_only('accounting.snapshots', 'id', 'ledger_id', 'kind', 'viewer',
   'viewer_member_id', 'last_seq', 'data');
 SELECT public.egre_attach_command_check('accounting.snapshots');
+
+-- Not next_seq: only accounting.entry_number() moves it (D3).
+SELECT public.egre_attach_audit('accounting.ledgers', 'next_seq');
+GRANT SELECT ON accounting.ledgers TO egre_app;
+GRANT INSERT (id, space_id, currency, status) ON accounting.ledgers TO egre_app;
+GRANT UPDATE (status) ON accounting.ledgers TO egre_app;
 
 SELECT public.egre_attach_audit('accounting.drafts');
 GRANT SELECT, INSERT, DELETE ON accounting.drafts TO egre_app;

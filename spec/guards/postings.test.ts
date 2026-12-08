@@ -75,8 +75,8 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
     it.effect("a posting on a member's account names that member, and only such a posting names one", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const refused = [
           rawPair(ledger.id, ["Assets:Members:asha", null], ["Assets:Members:ravi", ravi.id]),
           rawPair(ledger.id, ["Assets:Custody:asha", ravi.id], ["Assets:Members:ravi", ravi.id]),
@@ -94,8 +94,8 @@ layer(PgTestServer.layer)("guard: postings", (it) => {
     it.effect("Books refuses member accounts swapped between two members", () =>
       Effect.gen(function* () {
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
-        const ravi = yield* makeMember(ledger.id, "ravi")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
+        const ravi = yield* makeMember(ledger.spaceId, "ravi")
         const error = yield* append(
           ledger.id,
           newEntry([posting("Assets:Members:asha", 500, ravi.id), posting("Assets:Members:ravi", -500, asha.id)], {

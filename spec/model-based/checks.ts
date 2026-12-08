@@ -25,10 +25,11 @@ const snapshot = Effect.gen(function* () {
           'error', error ->> '_tag', 'selfApproved', self_approved) ORDER BY recorded_at, id), '[]')
         FROM command_log),
       'ledgers', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'slug', slug, 'name', name, 'kind', kind, 'status', status) ORDER BY id), '[]')
-        FROM ledgers),
+          'id', l.id, 'spaceId', l.space_id, 'slug', s.slug, 'name', s.name, 'kind', s.kind, 'status', l.status)
+          ORDER BY l.id), '[]')
+        FROM accounting.ledgers l JOIN spaces s ON s.id = l.space_id),
       'members', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'ledgerId', ledger_id, 'handle', handle, 'displayName', display_name, 'email', email,
+          'id', id, 'spaceId', space_id, 'handle', handle, 'displayName', display_name, 'email', email,
           'userId', user_id) ORDER BY id), '[]')
         FROM members),
       'entries', (SELECT coalesce(json_agg(json_build_object(
@@ -44,9 +45,9 @@ const snapshot = Effect.gen(function* () {
         FROM (SELECT ledger_id, account, sum(amount) AS amount FROM accounting.postings
               GROUP BY ledger_id, account HAVING sum(amount) <> 0) b),
       'invites', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'ledgerId', ledger_id, 'kind', kind, 'memberId', member_id, 'email', email,
-          'expiresAt', expires_at, 'revoked', revoked_at IS NOT NULL, 'claimedBy', claimed_by) ORDER BY id), '[]')
-        FROM invites),
+          'id', i.id, 'ledgerId', l.id, 'kind', i.kind, 'memberId', i.member_id, 'email', i.email,
+          'expiresAt', i.expires_at, 'revoked', i.revoked_at IS NOT NULL, 'claimedBy', i.claimed_by) ORDER BY i.id), '[]')
+        FROM invites i JOIN accounting.ledgers l ON l.space_id = i.space_id),
       'lastChanges', (SELECT coalesce(json_agg(json_build_object(
           'table', table_name, 'op', op, 'rowId', row_id) ORDER BY id), '[]')
         FROM row_changes WHERE command_id = (SELECT id FROM command_log ORDER BY recorded_at DESC, id DESC LIMIT 1)),

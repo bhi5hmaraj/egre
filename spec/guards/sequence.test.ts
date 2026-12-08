@@ -2,9 +2,8 @@
 // repeats, even with many writers at once. Postgres orders them: a trigger on
 // entries takes the ledger's next number with UPDATE ... RETURNING, which
 // holds the row lock until commit. The app cannot move the number itself.
-import { Books } from "@egre/accounting"
+import { Books, Ledgers } from "@egre/accounting"
 import { accountingTestDatabase } from "@egre/accounting/testing"
-import { Ledgers } from "@egre/db"
 import { PgTestServer } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
@@ -43,7 +42,7 @@ layer(PgTestServer.layer)("guard: gapless entry numbers", (it) => {
           Array.from({ length: 20 }, (_, i) => i + 1),
         )
         const sql = yield* SqlClient.SqlClient
-        const next = yield* sql<{ nextSeq: number }>`SELECT next_seq FROM ledgers WHERE id = ${ledger.id}`
+        const next = yield* sql<{ nextSeq: number }>`SELECT next_seq FROM accounting.ledgers WHERE id = ${ledger.id}`
         assert.strictEqual(next[0]!.nextSeq, 21)
       }))
 
@@ -61,9 +60,9 @@ layer(PgTestServer.layer)("guard: gapless entry numbers", (it) => {
       Effect.gen(function* () {
         const ledger = yield* makeLedger("one")
         const other = yield* makeLedger("other")
-        const stranger = yield* makeMember(other.id, "ravi")
+        const stranger = yield* makeMember(other.spaceId, "ravi")
         yield* append(ledger.id, spend(100))
-        // The member belongs to another ledger: refused after the number was taken.
+        // The member belongs to another ledger's space: refused after the number was taken.
         const error = yield* append(
           ledger.id,
           newEntry([posting("Expenses:Food", 100), posting("Assets:Members:ravi", -100, stranger.id)]),

@@ -22,7 +22,7 @@ layer(PgTestServer.layer)("regression: audit attribution chosen by egre_app", (i
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
         const outcome = yield* sql
           .withTransaction(
             Effect.gen(function* () {
@@ -46,7 +46,7 @@ layer(PgTestServer.layer)("regression: audit attribution chosen by egre_app", (i
         const outcome = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              yield* sql`UPDATE ledgers SET next_seq = next_seq + 1 WHERE id = ${ledger.id}`
+              yield* sql`UPDATE accounting.ledgers SET next_seq = next_seq + 1 WHERE id = ${ledger.id}`
               yield* sql`
                 INSERT INTO accounting.entries (id, ledger_id, seq, date, kind, payee, source, command_id, created_at)
                 VALUES (${entryId}, ${ledger.id}, 2, '2026-01-10', 'spend', 'X', 'manual', ${first.commandId}, '2025-01-01')`

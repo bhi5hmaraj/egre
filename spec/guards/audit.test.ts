@@ -76,7 +76,7 @@ layer(PgTestServer.layer)("guard: audit attribution", (it) => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
-        const asha = yield* makeMember(ledger.id, "asha")
+        const asha = yield* makeMember(ledger.spaceId, "asha")
         const earlier = yield* append(ledger.id, spend(100))
         const rename = sql`UPDATE members SET display_name = 'Mallory' WHERE id = ${asha.id}`
         const attempts = [

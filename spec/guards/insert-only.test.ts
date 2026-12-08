@@ -88,13 +88,15 @@ layer(PgTestServer.layer)("guard: insert-only tables", (it) => {
         assert.strictEqual(pgError(error).code, "42501")
       }))
 
-    it.effect("egre_app cannot change a member's handle or a ledger's id", () =>
+    it.effect("egre_app cannot change a member's handle, a space's org or a ledger's space", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const ledger = yield* makeLedger()
         const handle = yield* sql`UPDATE members SET handle = 'x'`.pipe(Effect.flip)
         assert.strictEqual(pgError(handle).code, "42501")
-        const id = yield* sql`UPDATE ledgers SET org_id = ${ledger.id}`.pipe(Effect.flip)
+        const org = yield* sql`UPDATE spaces SET org_id = ${ledger.id}`.pipe(Effect.flip)
+        assert.strictEqual(pgError(org).code, "42501")
+        const id = yield* sql`UPDATE accounting.ledgers SET space_id = ${ledger.spaceId}`.pipe(Effect.flip)
         assert.strictEqual(pgError(id).code, "42501")
       }))
   })

@@ -105,6 +105,15 @@
   - `space.create` replaces `event.create` and turns on the space's default modules. Accounting creates the space's ledger when it is turned on.
   - `member.*`, `invite.*` and `role.*` take `spaceId`. A command of a module that is off in the space fails with `Forbidden`.
   - `ledgerOf` becomes `scopeOf` (space or ledger) for the command log.
+  - Delete the S4 bridge, listed below.
+- [ ] The S4 bridge. S4 moved members and invites to spaces but kept the commands' inputs and outputs. These pieces hold the two together, and S5 deletes each one:
+  - `packages/commands/src/bridge.ts`: the `LedgerSpaces` service and the `EventLedger` record, and their export from `index.ts`.
+  - `LedgerSpaces` in `Base` (`contract.ts`) and in `BodyServices`, and `spaceOfLedger` (`dispatch.ts`). The command log's `space_id` then comes from `scopeOf`.
+  - `ledgerSpacesLayer` in `modules/accounting/src/Ledgers.ts`, and `LedgerSpaces` in `accountingModule`'s layer and type.
+  - The `spaceOf`, `ledgerOf` and `open` calls in `event.create`, `member.add`, `member.list`, `invite.create`, `invite.claim` and `invite.revoke`.
+  - `command_log.ledger_id`, `CommandLogRecord.ledgerId` and `CommandLog.listForLedger`, once `scopeOf` names the scope.
+  - The `LedgerSpaces` lookup in the read-only test of `spec/commands/dispatch.test.ts`.
+  - For S6 and S7: `spaceId` beside `ledgerId` in the fake dispatcher's state, `Member.ledgerId` in the model, and the join from invites to `accounting.ledgers` in `spec/model-based/checks.ts`.
 - [ ] Result: the commands work as before. The catalog is the core's commands plus accounting's.
 - [ ] Verify:
   - `pnpm vitest run spec/commands` passes, and so does the catalog structural test.
