@@ -44,7 +44,9 @@ Do not give OpenFGA a public domain. egre reaches it on the private network.
 
 ## egre
 
-Build from the repository's `Dockerfile`. Set the health check path to `/healthz`: it answers only once the migrations have run.
+Build from the repository's `Dockerfile`. Set the health check path to `/healthz`: it answers only once the migrations have run. Railway sets `PORT` (8080), so the public domain's target port is 8080.
+
+Live: the Railway project `egre` (services `Postgres`, `openfga`, `egre`; branch `slice-1`) serves https://egre-production.up.railway.app.
 
 | Variable | Required | Value on Railway |
 |---|---|---|
