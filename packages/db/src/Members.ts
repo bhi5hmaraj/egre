@@ -1,4 +1,4 @@
-import { Conflict, type Email, type Handle, Ids, Member, MemberId, NotFound, type SpaceId, type UserId } from "@egre/domain"
+import { Conflict, type Email, type Handle, Ids, Member, MemberId, NotFound, SpaceId, type UserId } from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 import { firstRow, isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
@@ -23,6 +23,8 @@ export class Members extends Context.Service<Members, {
   readonly list: (spaceId: SpaceId) => Effect.Effect<ReadonlyArray<Member>>
   readonly findByHandle: (spaceId: SpaceId, handle: Handle) => Effect.Effect<Member, NotFound>
   readonly findByUser: (spaceId: SpaceId, userId: UserId) => Effect.Effect<Member, NotFound>
+  // The spaces where the user is a claimed member (D47), each once.
+  readonly spacesOf: (userId: UserId) => Effect.Effect<ReadonlyArray<SpaceId>>
   readonly update: (id: MemberId, changes: MemberChanges) => Effect.Effect<Member, NotFound>
   // Links the member to a user (D47). Linking again to the same user does
   // nothing. Conflict: the member belongs to another user, or the user
@@ -105,7 +107,15 @@ export class Members extends Context.Service<Members, {
         return yield* new Conflict({ message: "The member belongs to another user" })
       })
 
-      return Members.of({ create, get, list, findByHandle, findByUser, update, linkUser })
+      const decodeSpaceIds = Schema.decodeUnknownEffect(Schema.Array(SpaceId))
+
+      const spacesOf = Effect.fn("Members.spacesOf")(function* (userId: UserId) {
+        const rows = yield* sql<{ spaceId: string }>`
+          SELECT DISTINCT space_id FROM members WHERE user_id = ${userId} ORDER BY space_id`
+        return yield* decodeSpaceIds(rows.map((row) => row.spaceId))
+      }, Effect.orDie)
+
+      return Members.of({ create, get, list, findByHandle, findByUser, spacesOf, update, linkUser })
     }),
   )
 }

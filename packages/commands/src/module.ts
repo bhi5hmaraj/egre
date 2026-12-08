@@ -4,7 +4,7 @@
 // another module (spec/structure/dependencies.test.ts).
 import { modFilePath, readModFile } from "@egre/authz"
 import type { Members, Spaces } from "@egre/db"
-import { type Ids, ModuleId } from "@egre/domain"
+import { type Ids, ModuleId, type SpaceId } from "@egre/domain"
 import { Effect, type Layer, Schema } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as Path from "node:path"
@@ -47,6 +47,15 @@ export interface EgreModule<Services = never> {
   // module's, writes, and takes that input. None: turning it on only
   // records it.
   readonly enable?: string
+  // What the module shows a client about itself in a space, such as the
+  // books accounting opened there: what its `enable` command set up, as it
+  // is now, encoded with that command's success schema, so a client reads
+  // it as it reads what turning the module on returned. The core's space
+  // reads (SpaceReader) call it for each space that has turned the module
+  // on, in a read-only transaction, over the core's services; the module
+  // provides its own. Only a module with an `enable` command has one
+  // (`checkModules`).
+  readonly view?: (spaceId: SpaceId) => Effect.Effect<unknown, never, CoreServices>
 }
 
 // Two commands of the composed catalog have the same name. `owner` is the
@@ -108,8 +117,9 @@ export class ModuleMisconfigured extends Schema.TaggedError<ModuleMisconfigured>
 const probe = { spaceId: "00000000-0000-7000-8000-000000000000" }
 
 // Each module's id is a ModuleId, its `enable` command, if any, is one of
-// its own commands that writes and takes { spaceId }, and every default
-// module is one of the modules (D76).
+// its own commands that writes and takes { spaceId }, a module with a
+// `view` has an `enable` command, and every default module is one of the
+// modules (D76).
 export const checkModules = (
   modules: ReadonlyArray<EgreModule>,
   defaults: ReadonlyArray<string>,
@@ -118,7 +128,10 @@ export const checkModules = (
     for (const module of modules) {
       const wrong = (message: string) => new ModuleMisconfigured({ module: module.id, message })
       if (!Schema.is(ModuleId)(module.id)) return yield* wrong("Its id is not a ModuleId")
-      if (module.enable === undefined) continue
+      if (module.enable === undefined) {
+        if (module.view !== undefined) return yield* wrong("It has a view but no enable command, whose result it shows")
+        continue
+      }
       const command = module.commands.find((c) => c.name === module.enable)
       if (command === undefined) return yield* wrong(`Its enable command ${module.enable} is not one of its commands`)
       if (command.effects.every((tag) => tag === "read")) {

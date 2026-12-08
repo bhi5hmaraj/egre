@@ -94,6 +94,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
           }),
         )
         assert.strictEqual(yield* Effect.promise(() => health.text()), "ok")
+        // Railway's health check.
+        assert.strictEqual((yield* call(`${base}/healthz`)).status, 200)
 
         // Better Auth made its tables in its own schema.
         const tables = yield* db.asOwner((sql) =>
@@ -107,8 +109,9 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // OpenAPI.
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
         const operations = Object.values(openapi.paths as Record<string, object>).flatMap((m) => Object.keys(m))
-        // The core's 10 routes, module.enable's among them, and accounting's 5.
-        assert.strictEqual(operations.length, 15)
+        // The core's 12 routes, module.enable's and the two space reads
+        // among them, and accounting's 5.
+        assert.strictEqual(operations.length, 17)
 
         // Sign up, then reconcile through the API with the session cookie.
         const signUp = yield* call(`${base}/api/auth/sign-up/email`, {

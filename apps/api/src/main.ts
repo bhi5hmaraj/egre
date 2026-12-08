@@ -13,6 +13,7 @@
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { Authz } from "@egre/authz"
+import { SpaceReader } from "@egre/commands"
 import { DbConfig, dbServicesLayer, migrationsLayer, PgLive, pgClientOptions } from "@egre/db"
 import { Ids } from "@egre/domain"
 import { Config, Effect, Layer, Option } from "effect"
@@ -35,7 +36,7 @@ const migrations = Layer.unwrap(
   }),
 )
 
-// What the commands run on (D55).
+// What the commands and the space reads run on (D55).
 const infraLayer = Layer.mergeAll(dbServicesLayer, Authz.layer).pipe(
   Layer.provideMerge(PgLive),
   Layer.provide(DbConfig.layer),
@@ -62,7 +63,7 @@ const server = NodeHttpServer.layerConfig(createServer, {
 // The last layer provided is built first. AuthConfig goes last, so a bad
 // secret stops main before it touches the database.
 export const mainLayer = HttpRouter.serve(appLayer).pipe(
-  Layer.provide(dispatcherLayer.pipe(Layer.provide(infraLayer))),
+  Layer.provide(Layer.merge(dispatcherLayer, SpaceReader.layer(modules)).pipe(Layer.provide(infraLayer))),
   Layer.provide(server),
   Layer.provide(migrations),
   Layer.provide(telemetry),

@@ -319,10 +319,38 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       }))
   })
 
+  describe("space reads", () => {
+    it.effect("list and get a person's spaces with their books, run no command, and refuse another's space", () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeDispatcher
+        const asha = yield* EdgeTest.client(yield* newUser)
+        const kiran = yield* EdgeTest.client(yield* newUser)
+        const created = yield* asha.spaces.create({ headers: {}, payload: { ...retreat, slug: Slug.make("reads-2026") } })
+        const spaceId = created.space.id
+        const start = (yield* fake.calls).length
+
+        const listed = yield* asha.spaces.list()
+        assert.deepStrictEqual(listed.map((view) => view.space.id), [spaceId])
+        assert.strictEqual(listed[0]!.modules.accounting?.id, created.modules.accounting?.id)
+        const one = yield* asha.spaces.get({ params: { spaceId } })
+        assert.deepStrictEqual(one, listed[0])
+        assert.deepStrictEqual(yield* kiran.spaces.list(), [])
+        const refused = yield* Effect.flip(kiran.spaces.get({ params: { spaceId } }))
+        assert.instanceOf(refused, Forbidden)
+        // Reads, not commands: nothing reached dispatch.
+        assert.strictEqual((yield* fake.calls).length, start)
+
+        assert.strictEqual((yield* rawGet("/v1/spaces")).status, 401)
+        assert.strictEqual((yield* rawGet(`/v1/spaces/not-a-uuid`, yield* newUser)).status, 422)
+      }))
+  })
+
   describe("OpenAPI (D19)", () => {
     // Every command has one route, shaped by resource: people under their
     // space, money under its ledger.
     const expected = [
+      "get /v1/spaces",
+      "get /v1/spaces/{spaceId}",
       "post /v1/spaces",
       "post /v1/spaces/{spaceId}/modules",
       "post /v1/spaces/{spaceId}/members",

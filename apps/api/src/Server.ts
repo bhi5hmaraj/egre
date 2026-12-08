@@ -70,8 +70,13 @@ const authRoutes = Layer.unwrap(
   }),
 )
 
-const healthRoute = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"))
+// Up and migrated: the process serves only after its migrations ran. Railway
+// checks /healthz; /health is the same.
+const healthRoutes = Layer.mergeAll(
+  HttpRouter.add("GET", "/health", HttpServerResponse.text("ok")),
+  HttpRouter.add("GET", "/healthz", HttpServerResponse.text("ok")),
+)
 
-export const appLayer = Layer.mergeAll(apiRoutes, authRoutes, mcpLayer, healthRoute).pipe(
+export const appLayer = Layer.mergeAll(apiRoutes, authRoutes, mcpLayer, healthRoutes).pipe(
   Layer.provide(Auth.layer),
 )

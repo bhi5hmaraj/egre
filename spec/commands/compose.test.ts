@@ -124,6 +124,15 @@ describe("checkModules", () => {
       yield* checkModules([fine], ["chores"])
     }))
 
+  it.effect("fails for a module with a view but no enable command, whose result the view would show", () =>
+    Effect.gen(function* () {
+      const viewOnly = { ...moduleOf("chores", ["chore.add"]), view: () => Effect.succeed(null) }
+      const error = yield* Effect.flip(checkModules([viewOnly], []))
+      assert.strictEqual(error._tag, "ModuleMisconfigured")
+      assert.strictEqual(error.module, "chores")
+      assert.isFunction(accountingModule.view)
+    }))
+
   it.effect("fails for a default module the app does not compose, or a module id that is not a ModuleId", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(checkModules([accountingModule], ["accounting", "chores"]))
