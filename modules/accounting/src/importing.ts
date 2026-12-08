@@ -93,6 +93,9 @@ export const Description = Schema.String.pipe(
   ),
 )
 
+/** The categories an extractor chooses from, as the web app offers them. */
+export const importCategories = ["Food", "Accommodation", "Travel", "Activities", "Supplies", "Other"] as const
+
 /** One row of a statement, receipt or invoice, as an extractor reads it. */
 export const ExtractedRow = Schema.Struct({
   date: CalendarDate,
