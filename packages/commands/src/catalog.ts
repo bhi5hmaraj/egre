@@ -99,7 +99,8 @@ export const Catalog = {
     input: Schema.Struct(OnLedger),
     success: Schema.Struct({ journal: Schema.String }),
   },
-  // The token is returned once and stored only as a hash (D48).
+  // The token is returned once and stored only as a hash (D48). An
+  // idempotent replay returns the invite id with the token "[redacted]".
   "invite.create": {
     effects: ["admin"],
     input: Schema.Struct({ ...OnLedger, kind: InviteKind, memberId: Schema.NullOr(MemberId), email: Schema.NullOr(Email) }),

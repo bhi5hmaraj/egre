@@ -110,6 +110,15 @@ const decodeKey = (key: string | undefined) =>
     Effect.mapError(() => new InvalidInput({ message: "An Idempotency-Key is 1 to 255 printable ASCII characters" })),
   )
 
+// What the command log keeps of a sensitive field.
+export const redacted = "[redacted]"
+
+// The encoded value with the named top-level fields replaced by "[redacted]".
+const redact = (value: unknown, fields: ReadonlyArray<string> | undefined): unknown =>
+  fields === undefined || fields.length === 0 || value === null || typeof value !== "object" || Array.isArray(value)
+    ? value
+    : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fields.includes(k) ? redacted : v]))
+
 // The failures dispatch itself raises, for encoding a failed log row.
 const dispatchErrors: ReadonlyArray<Schema.Top> = [
   Forbidden,
@@ -189,7 +198,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
       const found = yield* findByKey(actor, key)
       if (Option.isNone(found)) return Option.none<A>()
       const first = found.value
-      if (first.name !== command.name || canonicalJson(first.input) !== canonicalJson(input)) {
+      if (first.name !== command.name || canonicalJson(first.input) !== canonicalJson(redact(input, command.sensitive?.input))) {
         return yield* new IdempotencyConflict({ key })
       }
       // A void result is stored as null.
@@ -285,7 +294,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
         ledgerId,
         actor,
         roles,
-        input: encodedInput,
+        input: redact(encodedInput, command.sensitive?.input),
         effects: command.effects,
         requestId: options.requestId ?? null,
         idempotencyKey: key ?? null,
@@ -302,7 +311,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (commands: ReadonlyArr
           new CommandLogRecord({
             ...row,
             status: "succeeded",
-            result: encoded === undefined ? null : encoded,
+            result: encoded === undefined ? null : redact(encoded, command.sensitive?.result),
             error: null,
             selfApproved,
             finishedAt: yield* now,

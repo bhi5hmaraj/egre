@@ -213,6 +213,23 @@ layer(commandsTestServers)("dispatch", (it) => {
         assert.strictEqual((yield* commandLogRows("role.grant")).length, 1)
       }))
 
+    it.effect("a replayed invite.create names the invite but does not show its token again (D48)", () =>
+      Effect.gen(function* () {
+        const { ledger } = yield* createRetreat()
+        const raviMember = yield* addMember(ledger.id, "ravi")
+        const dispatcher = yield* Dispatcher
+        const input = { ledgerId: ledger.id, kind: "member" as const, memberId: raviMember.id, email: null }
+        const first = yield* dispatcher.run(inviteCreate, input, asha, { idempotencyKey: "invite-ravi" })
+        const again = yield* dispatcher.run(inviteCreate, input, asha, { idempotencyKey: "invite-ravi" })
+        assert.strictEqual(again.inviteId, first.inviteId)
+        assert.strictEqual(again.token, "[redacted]")
+        assert.notStrictEqual(first.token, "[redacted]")
+        // A claim retried with its key converges too, though its token is not logged.
+        const claim = yield* dispatcher.run(inviteClaim, { token: first.token }, ravi, { idempotencyKey: "claim-1" })
+        const reclaim = yield* dispatcher.run(inviteClaim, { token: first.token }, ravi, { idempotencyKey: "claim-1" })
+        assert.deepStrictEqual(reclaim, claim)
+      }))
+
     it.effect("dispatch by name decodes JSON input and finds the command", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()

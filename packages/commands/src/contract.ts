@@ -114,6 +114,15 @@ export interface Command<
   readonly errors: ReadonlyArray<Schema.Top>
   // The ledger the command touches, for the command log and row_changes.
   readonly ledgerOf: (input: I) => string | null
+  // Fields of the encoded input and result that are secrets, such as an
+  // invite token (D48). dispatch writes "[redacted]" for them in the command
+  // log, which is insert-only and shown by command.history (D40, D41). An
+  // idempotent replay returns the logged result, so it shows "[redacted]"
+  // too, and the replay check compares inputs without them.
+  readonly sensitive?: {
+    readonly input?: ReadonlyArray<keyof IE & string>
+    readonly result?: ReadonlyArray<keyof AE & string>
+  }
   readonly permission: Permission<I>
   readonly run: (input: I) => Effect.Effect<A, E, ServicesFor<Tags>>
 }
@@ -159,8 +168,8 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
 //     READ ONLY and are not logged.
 //  6. Run the body with the services its tags allow.
-//  7. Write the command log row, with the roles the user held (D50), then
-//     commit.
+//  7. Write the command log row, with the roles the user held (D50) and the
+//     command's sensitive fields redacted, then commit.
 //  8. Send the outbox to OpenFGA and wait for it, so the caller sees its own
 //     permission changes (D31).
 //  A failure of a write command after step 1 rolls back and writes a

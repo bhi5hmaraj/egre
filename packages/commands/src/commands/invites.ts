@@ -33,9 +33,11 @@ const claimTuples: Record<InviteKind, (invite: Invite, user: UserId) => Readonly
 
 export const inviteCreate = defineCommand({
   ...shapeOf("invite.create"),
-  doc: "Make an invite link (D48): a member link for one member, an admin invite bound to an email, or an open join link. The token is returned once and stored only as a hash.",
+  doc: "Make an invite link (D48): a member link for one member, an admin invite bound to an email, or an open join link. The token is returned once and stored only as a hash. A retry with the same Idempotency-Key returns the invite id and the token as \"[redacted]\": revoke the invite and make another if the token was lost.",
   errors: [InvalidInput, NotFound],
   ledgerOf: (input) => input.ledgerId,
+  // Shown once, here; never kept in the log. A replay shows "[redacted]".
+  sensitive: { result: ["token"] },
   permission: check("can_manage_members", (input: In<"invite.create">) => Obj.ledger(input.ledgerId)),
   run: Effect.fn("invite.create")(function* (input: In<"invite.create">) {
     const invites = yield* Invites
@@ -52,6 +54,7 @@ export const inviteClaim = defineCommand({
   errors: [InviteUnusable, Conflict, Unauthenticated],
   // The ledger is known only from the token.
   ledgerOf: () => null,
+  sensitive: { input: ["token"] },
   permission: signedIn,
   run: Effect.fn("invite.claim")(function* (input: In<"invite.claim">) {
     const userId = yield* currentUser
