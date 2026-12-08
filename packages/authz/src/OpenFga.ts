@@ -3,8 +3,10 @@
 // `Authz` is built on it.
 //
 // Failures: a transient failure (network, timeout, 429, 5xx) is retried with
-// a named policy (D57). Whatever is left, and every other failure, is a
-// defect: no caller can act on it (D54).
+// a named policy (D57). A write that OpenFGA refuses for what it says (a 400
+// about the tuples) fails with TuplesRefused: sending it again cannot help,
+// and the outbox must skip it (D31). Whatever is left, and every other
+// failure, is a defect: no caller can act on it (D54).
 import { Retry } from "@egre/domain"
 import { Cause, Context, Effect, Layer, Option, Redacted, Schema, Semaphore } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
@@ -20,6 +22,28 @@ export class OpenFgaError extends Schema.TaggedError<OpenFgaError>()("OpenFgaErr
   transient: Schema.Boolean,
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
+
+// OpenFGA refused a write because of the tuples in it, such as a user longer
+// than 512 bytes. The same write is refused every time.
+export class TuplesRefused extends Schema.TaggedError<TuplesRefused>()("TuplesRefused", {
+  status: Schema.Number,
+  code: Schema.optionalKey(Schema.String),
+  message: Schema.String,
+}) {}
+
+// 400s that are about the store or the model, not the tuples sent: every
+// write would get them, so they are not a refusal of one write.
+const storeOrModelCodes: ReadonlySet<string> = new Set([
+  "authorization_model_not_found",
+  "latest_authorization_model_not_found",
+  "authorization_model_id_too_long",
+  "store_id_invalid_length",
+  "store_id_not_found",
+  "invalid_authorization_model",
+])
+
+const isRefusal = (e: OpenFgaError): boolean =>
+  e.status === 400 && (e.code === undefined || !storeOrModelCodes.has(e.code))
 
 // The parts of a tuple key a delete or a check names. Conditions are not
 // part of a tuple's identity.
@@ -141,8 +165,8 @@ export class OpenFga extends Context.Service<
     readonly listObjects: (storeId: string, request: ListObjectsRequest) => Effect.Effect<ReadonlyArray<string>>
     // Idempotent: writing a tuple that exists, or deleting one that does not,
     // is not an error. At most `maxTuplesPerWrite` tuples, writes and deletes
-    // together; one call is atomic.
-    readonly write: (storeId: string, request: WriteRequest) => Effect.Effect<void>
+    // together; one call is atomic. TuplesRefused: OpenFGA refused the tuples.
+    readonly write: (storeId: string, request: WriteRequest) => Effect.Effect<void, TuplesRefused>
     // Every page of tuples that match the filter.
     readonly read: (storeId: string, filter: ReadFilter) => Effect.Effect<ReadonlyArray<TupleKey>>
   }
@@ -165,13 +189,13 @@ export class OpenFga extends Context.Service<
 
 
     // One call: send, decode a 2xx body or fail with OpenFGA's error, then
-    // time out, retry and die as the kind of call asks.
-    const send = <S extends Schema.ConstraintDecoder<unknown>>(
+    // time out and retry as the kind of call asks.
+    const attempt = <S extends Schema.ConstraintDecoder<unknown>>(
       operation: string,
       kind: keyof typeof Retry.openFga,
       request: HttpClientRequest.HttpClientRequest,
       schema: S,
-    ): Effect.Effect<S["Type"]> =>
+    ) =>
       client.execute(request).pipe(
         Effect.mapError(
           (cause) =>
@@ -206,8 +230,15 @@ export class OpenFga extends Context.Service<
         }),
         Effect.timeout(Retry.openFga[kind].total),
         semaphore.withPermits(1),
-        Effect.orDie,
       )
+
+    // A call whose every failure is a defect.
+    const send = <S extends Schema.ConstraintDecoder<unknown>>(
+      operation: string,
+      kind: keyof typeof Retry.openFga,
+      request: HttpClientRequest.HttpClientRequest,
+      schema: S,
+    ): Effect.Effect<S["Type"]> => attempt(operation, kind, request, schema).pipe(Effect.orDie)
 
     const post = (path: string, body: unknown) => HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body))
 
@@ -286,7 +317,7 @@ export class OpenFga extends Context.Service<
         return yield* Effect.die(new Error(`OpenFga.write takes at most ${maxTuplesPerWrite} tuples in one call`))
       }
       if (request.writes.length === 0 && request.deletes.length === 0) return
-      yield* send(
+      yield* attempt(
         "write",
         "write",
         post(`/stores/${storeId}/write`, {
@@ -299,6 +330,18 @@ export class OpenFga extends Context.Service<
             : { deletes: { tuple_keys: request.deletes.map(keyOf), on_missing: "ignore" } }),
         }),
         Empty,
+      ).pipe(
+        Effect.catch((e) =>
+          e instanceof OpenFgaError && isRefusal(e)
+            ? Effect.fail(
+              new TuplesRefused({
+                status: e.status ?? 400,
+                ...(e.code === undefined ? {} : { code: e.code }),
+                message: e.message,
+              }),
+            )
+            : Effect.die(e)
+        ),
       )
     })
 
