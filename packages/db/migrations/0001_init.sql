@@ -17,7 +17,11 @@
 --   * a reversal has a reason, posts exactly its target's postings negated,
 --     and an entry is reversed at most once (D40);
 --   * every entry belongs to a command, through egre.command_id (D36, D38);
---   * every change to a mutable table writes a row_changes row (D40).
+--   * every change to a mutable table writes a row_changes row (D40);
+--   * the audit metadata comes from the database: the app cannot set
+--     recorded_at, created_at or txid, and an entry, row change or snapshot
+--     names a command only if that command's log row was written in the
+--     same transaction (D36, D40, D41).
 
 -- The app's role. Roles are global to the cluster, so it may exist already.
 -- Its password is set outside migrations.
@@ -169,6 +173,38 @@ CREATE INDEX row_changes_command ON row_changes (command_id);
 CREATE INDEX row_changes_ledger ON row_changes (ledger_id, id);
 CREATE INDEX row_changes_row ON row_changes (table_name, row_id, id);
 
+-- Checked at commit for a row that names a command: the command's log row
+-- was written in this transaction, the command succeeded, and its effects
+-- include one of the trigger's arguments (none: any effects). So the app
+-- cannot file a write under an earlier command, or under a command it never
+-- logged (D36, D38, D40).
+CREATE FUNCTION egre_check_command() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  needs text[] := coalesce(TG_ARGV::text[], '{}');
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM command_log c
+    WHERE c.id = NEW.command_id AND c.txid = txid_current() AND c.status = 'succeeded'
+      AND (cardinality(needs) = 0 OR c.effects && needs)
+  ) THEN
+    RAISE EXCEPTION 'a row of % names command %, but no successful command with that id and effects % was logged in this transaction',
+      TG_TABLE_NAME, NEW.command_id, needs
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_NAME;
+  END IF;
+  RETURN NULL;
+END
+$$;
+
+-- A change outside any command has no command id, and stands out.
+CREATE CONSTRAINT TRIGGER row_changes_command
+  AFTER INSERT ON row_changes
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.command_id IS NOT NULL)
+  EXECUTE FUNCTION egre_check_command('draft', 'post', 'admin');
+
 -- ---------------------------------------------------------------------------
 -- The books
 
@@ -208,6 +244,14 @@ CREATE TABLE entries (
 -- An entry is reversed at most once.
 CREATE UNIQUE INDEX entries_reversed_once ON entries (reverses_id) WHERE reverses_id IS NOT NULL;
 CREATE INDEX entries_command ON entries (command_id);
+
+-- Only a post command writes entries (D37, D55). Fires after the
+-- entries_command_fk trigger ("RI_..." sorts first), so a command with no
+-- log row at all is reported as that foreign key.
+CREATE CONSTRAINT TRIGGER entries_command
+  AFTER INSERT ON entries
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION egre_check_command('post');
 
 -- Numbers a new entry (D3, D56). Takes the ledger's next number, which locks
 -- the ledger's row until commit, so concurrent entries queue here and a
@@ -434,6 +478,12 @@ CREATE TABLE snapshots (
 );
 CREATE INDEX snapshots_ledger ON snapshots (ledger_id, shared_at);
 
+CREATE CONSTRAINT TRIGGER snapshots_command
+  AFTER INSERT ON snapshots
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.command_id IS NOT NULL)
+  EXECUTE FUNCTION egre_check_command();
+
 -- ---------------------------------------------------------------------------
 -- Insert-only tables refuse UPDATE, DELETE and TRUNCATE even for the owner.
 -- The app role also lacks the privileges (see the grants below). A real
@@ -522,8 +572,16 @@ CREATE TRIGGER drafts_row_changes AFTER INSERT OR UPDATE OR DELETE ON drafts
 -- ---------------------------------------------------------------------------
 -- Grants for the app role (D41). Nothing else is granted.
 
-GRANT SELECT, INSERT ON postings, command_log, snapshots TO egre_app;
--- Not command_id, created_at or txid: they come from their defaults (D36, D40).
+-- Audit metadata is never granted: command_log.recorded_at and txid,
+-- entries.command_id, created_at and txid, snapshots.command_id and
+-- shared_at come from their defaults (D36, D40).
+GRANT SELECT, INSERT ON postings TO egre_app;
+GRANT SELECT ON command_log TO egre_app;
+GRANT INSERT (id, name, ledger_id, actor, roles, input, effects, status, result, error, self_approved,
+              request_id, idempotency_key, trace_id, started_at, finished_at)
+  ON command_log TO egre_app;
+GRANT SELECT ON snapshots TO egre_app;
+GRANT INSERT (id, ledger_id, kind, viewer, viewer_member_id, last_seq, data) ON snapshots TO egre_app;
 GRANT SELECT ON entries TO egre_app;
 GRANT INSERT (id, ledger_id, seq, date, kind, payee, memo, reverses_id, reason, source, source_ref, self_approved)
   ON entries TO egre_app;
