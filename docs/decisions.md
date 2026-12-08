@@ -1146,10 +1146,10 @@ The coverage check fails if any of these are missing. This replaces "every comma
 
 ### D65. How the tests run
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · The "Real services" line is superseded by D72
 
 - **Runner.** `@effect/vitest`. Effect code is tested with `it.effect`. Properties over single values use `it.effect.prop` with generators from the D59 schemas, so test inputs always match the real types.
-- **Real services.** Postgres and OpenFGA run in containers through Testcontainers, started once for a test file with `it.layer`. *Superseded by D72: once per run.*
+- **Real services.** Postgres and OpenFGA run in containers through Testcontainers, started once for a test file with `it.layer`.
 - **Isolation.** Each test gets its own database, created from a migrated template database (`CREATE DATABASE ... TEMPLATE ...`), and its own OpenFGA store with the model written to it. Tests do not share state and can run in parallel.
 - **Determinism.** Test layers replace `Ids` and `Clock` (`TestClock`). Every random run prints its seed and can be replayed.
 - **Fault injection.** Test layers wrap `Authz`, `Outbox` and `Db`, and fail on purpose: OpenFGA unavailable, serialization conflicts, timeouts. The model tests run again under these layers and must reach the same final state (D56, D57).
