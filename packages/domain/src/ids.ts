@@ -17,8 +17,12 @@ export const CommandId = Uuid.pipe(Schema.brand("CommandId"))
 export type CommandId = typeof CommandId.Type
 // A user id comes from the sign-in provider, so it is not a UUID. It becomes
 // the id of an OpenFGA object, `user:<id>`, which cannot hold ":", "#" or
-// whitespace; and `user:*` means every user, so "*" is refused too.
-export const UserId = Schema.String.pipe(Schema.check(Schema.isPattern(/^[^:#*\s]+$/)), Schema.brand("UserId"))
+// whitespace; and `user:*` means every user, so "*" is refused too. OpenFGA
+// takes a user of at most 512 characters, so the id has at most 507.
+export const UserId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[^:#*\s]+$/), Schema.isMaxCodePoints(512 - "user:".length)),
+  Schema.brand("UserId"),
+)
 export type UserId = typeof UserId.Type
 export const InviteId = Uuid.pipe(Schema.brand("InviteId"))
 export type InviteId = typeof InviteId.Type

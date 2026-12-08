@@ -55,6 +55,15 @@ export const Conditions = {
 export type FgaType = keyof typeof Relations
 export type RelationOf<T extends FgaType> = (typeof Relations)[T][number]
 
+// The relations whose tuples may carry a condition, by object type. Such a
+// tuple may be stored with another condition than the one being written,
+// and OpenFGA keeps one tuple per user, relation and object, so a write reads
+// it first (`Authz.apply`). spec/authz/harness.test.ts checks this list
+// against the model.
+export const ConditionalRelations: { readonly [T in FgaType]?: ReadonlyArray<RelationOf<T>> } = {
+  ledger: ["auditor"],
+}
+
 // The ledger roles in the model. The app shows fewer (`Role` in the domain,
 // D46): owner, admin (organizer and treasurer) and participant.
 export const LedgerRole = Schema.Literals(["owner", "organizer", "treasurer", "auditor", "participant"])

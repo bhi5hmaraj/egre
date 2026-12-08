@@ -87,12 +87,25 @@ export const relationsOfRole = (role: Role): ReadonlyArray<"owner" | "organizer"
   }
 }
 
+// The app roles (D46) that a set of ledger roles amounts to: what a screen
+// shows. An owner is not listed as admin as well.
+export const appRolesOf = (held: ReadonlyArray<LedgerRole>): ReadonlyArray<Role> => [
+  ...(held.includes("owner")
+    ? ["owner" as const]
+    : held.includes("organizer") && held.includes("treasurer")
+    ? ["admin" as const]
+    : []),
+  ...(held.includes("participant") ? ["participant" as const] : []),
+]
+
 // Owners and admins must be people with accounts: the model only allows
 // participant to name a member.
 export type GranteeFor<R extends Role | LedgerRole> = R extends "participant" ? Grantee : Grantee & { readonly _tag: "user" }
 
 // Visibility switches the owner turns on by writing a tuple (docs/authz.md).
 export const VisibilityGrant = Schema.Literals([
+  // Totals only, without the expense lines (D16, D6).
+  "participants_see_summary",
   "participants_see_expenses",
   "participants_see_member_detail",
   "organizers_see_member_detail",
@@ -201,6 +214,8 @@ export const Tuples = {
     [...new Set(grants)].map((grant) => {
       const object = Obj.ledger(ledger)
       switch (grant) {
+        case "participants_see_summary":
+          return tuple(`ledger:${ledger}#participant`, "summary_viewer", object)
         case "participants_see_expenses":
           return tuple(`ledger:${ledger}#participant`, "expense_viewer", object)
         case "participants_see_member_detail":

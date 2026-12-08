@@ -2,7 +2,7 @@
 // ledger, OpenFGA's answers agree with a small evaluator of the ledger
 // relations written in TypeScript. The evaluator reads like the model:
 // if the two disagree, one of them is wrong.
-import { Authz, Grantee, Obj, type RelationOf, Tuples, type TupleKey, type VisibilityGrant } from "@egre/authz"
+import { appRolesOf, Authz, Grantee, Obj, type RelationOf, Tuples, type TupleKey, type VisibilityGrant } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { LedgerId, MemberId, type Role, UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
@@ -22,6 +22,7 @@ const World = Schema.Struct({
   users: Schema.Tuple([UserFacts, UserFacts, UserFacts]),
   members: Schema.Tuple([MemberFacts, MemberFacts]),
   grants: Schema.Struct({
+    participants_see_summary: Schema.Boolean,
     participants_see_expenses: Schema.Boolean,
     participants_see_member_detail: Schema.Boolean,
     organizers_see_member_detail: Schema.Boolean,
@@ -64,7 +65,8 @@ const evaluate = (world: World, user: number): Record<Checked, boolean> => {
     organizer,
     treasurer,
     participant,
-    can_view_summary: world.grants.public_summary || expenseViewer,
+    can_view_summary: world.grants.public_summary || (world.grants.participants_see_summary && participant) ||
+      expenseViewer,
     can_view_expenses: expenseViewer,
     can_view_member_detail: memberDetailViewer,
     can_submit_expense: participant || organizer || treasurer,
@@ -126,7 +128,10 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("ledger relations", (it) 
             checked.forEach((relation, k) => {
               assert.strictEqual(actual[k], expected[relation], `user ${i} ${relation} in ${JSON.stringify(world)}`)
             })
-            assert.deepStrictEqual(yield* authz.roles(user, ledger), appRoles(expected))
+            const held = yield* authz.roles(user, ledger)
+            const roles = ["owner", "organizer", "treasurer", "participant"] as const
+            assert.deepStrictEqual(held, roles.filter((r) => expected[r]))
+            assert.deepStrictEqual(appRolesOf(held), appRoles(expected))
           }
         }),
       { timeout: 120_000, arbitrary: { runs: 40 } },

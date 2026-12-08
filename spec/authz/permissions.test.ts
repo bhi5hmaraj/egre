@@ -1,7 +1,7 @@
 // Permission scenarios against a real OpenFGA, through the Authz service.
 // They mirror the important cases of authz/model.fga.yaml, but write their
 // tuples with the typed helpers the app uses.
-import { Authz, Grantee, Obj, Tuples, VisibilityPolicy } from "@egre/authz"
+import { appRolesOf, Authz, Grantee, Obj, Tuples, VisibilityPolicy } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { Forbidden, type LedgerId, type UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
@@ -98,10 +98,16 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("permissions", (it) => {
         })
         yield* expectOn(stranger, hampi, { can_view_summary: false, can_submit_expense: false })
 
-        assert.deepStrictEqual(yield* authz.roles(meera, hampi), ["owner"])
-        assert.deepStrictEqual(yield* authz.roles(dev, hampi), ["admin"])
+        // The command log records every ledger role held (D50); the app
+        // shows its three (D46).
+        assert.deepStrictEqual(yield* authz.roles(meera, hampi), ["owner", "organizer", "treasurer"])
+        assert.deepStrictEqual(yield* authz.roles(dev, hampi), ["organizer", "treasurer"])
         assert.deepStrictEqual(yield* authz.roles(asha, hampi), ["participant"])
         assert.deepStrictEqual(yield* authz.roles(stranger, hampi), [])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(meera, hampi)), ["owner"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(dev, hampi)), ["admin"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(asha, hampi)), ["participant"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(stranger, hampi)), [])
       }))
 
     it.effect("org roles reach the org's ledgers", () =>
@@ -117,6 +123,11 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("permissions", (it) => {
         })
         // Org roles do not reach a ledger outside the org.
         yield* expectOn(tara, flat, { owner: false, can_view_summary: false })
+        // The roles an org role gives are the actor's roles in the ledger (D50).
+        const authz = yield* Authz
+        assert.deepStrictEqual(yield* authz.roles(tara, coorg), ["owner", "organizer", "treasurer", "auditor"])
+        assert.deepStrictEqual(yield* authz.roles(kiran, coorg), ["auditor"])
+        assert.deepStrictEqual(yield* authz.roles(tara, flat), [])
       }))
 
     it.effect("an organizer approves expenses but does not see member detail until the owner allows it", () =>
@@ -182,10 +193,14 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("permissions", (it) => {
         yield* expectOn(meera, hampi, { owner: true, can_record_money: true, can_manage_roles: true })
         yield* expectOn(meera, coorg, { participant: true, can_record_money: false, can_view_member_detail: false })
 
-        // The app roles, as the command log records them.
-        assert.deepStrictEqual(yield* authz.roles(meera, hampi), ["owner"])
+        // The roles the command log records, and the app roles they amount to.
+        assert.deepStrictEqual(yield* authz.roles(meera, hampi), ["owner", "organizer", "treasurer"])
         assert.deepStrictEqual(yield* authz.roles(meera, coorg), ["participant"])
         assert.deepStrictEqual(yield* authz.roles(asha, hampi), ["participant"])
+        assert.deepStrictEqual(yield* authz.roles(asha, coorg), ["treasurer", "participant"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(meera, hampi)), ["owner"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(meera, coorg)), ["participant"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(asha, hampi)), ["participant"])
 
         const ledgersAshaSubmitsTo = yield* authz.listObjects(asha, "can_submit_expense", "ledger")
         assert.sameMembers(ledgersAshaSubmitsTo.map((o) => o.id), [coorg, hampi])
@@ -269,9 +284,11 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("permissions", (it) => {
 
         yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2027-02-10T00:00:00Z")))
         yield* expectOn(sponsor, coorg, { can_view_member_detail: true, can_view_expenses: true, can_record_money: false })
+        assert.deepStrictEqual(yield* authz.roles(sponsor, coorg), ["auditor"])
 
         yield* TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe("2027-03-02T00:00:00Z")))
         yield* expectOn(sponsor, coorg, { can_view_member_detail: false, can_view_expenses: false })
+        assert.deepStrictEqual(yield* authz.roles(sponsor, coorg), [])
       }))
 
     it.effect("require fails with Forbidden when the answer is no", () =>
@@ -303,7 +320,8 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("permissions", (it) => {
         yield* seedCoorg
         yield* authz.grantRole(coorg, "admin", Grantee.user(meera))
         yield* expectOn(meera, coorg, { can_record_money: true, can_approve_expense: true, can_view_member_detail: true })
-        assert.deepStrictEqual(yield* authz.roles(meera, coorg), ["admin", "participant"])
+        assert.deepStrictEqual(yield* authz.roles(meera, coorg), ["organizer", "treasurer", "participant"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(meera, coorg)), ["admin", "participant"])
 
         yield* authz.revokeRole(coorg, "admin", Grantee.user(meera))
         yield* expectOn(meera, coorg, {
@@ -313,6 +331,7 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("permissions", (it) => {
           can_view_expenses: true,
         })
         assert.deepStrictEqual(yield* authz.roles(meera, coorg), ["participant"])
+        assert.deepStrictEqual(appRolesOf(yield* authz.roles(meera, coorg)), ["participant"])
 
         // A participant who is removed sees nothing, and loses the entries
         // that are not their own.

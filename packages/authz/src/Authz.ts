@@ -4,7 +4,7 @@ import { Forbidden, type LedgerId, type MemberId, type Role, type UserId } from 
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
-import { type FgaType, loadModel, type RelationOf, sameModel } from "./model.ts"
+import { ConditionalRelations, type FgaType, LedgerRole, loadModel, type RelationOf, sameModel } from "./model.ts"
 import { maxTuplesPerWrite, OpenFga, type ReadFilter } from "./OpenFga.ts"
 import {
   type EntryTuples,
@@ -17,6 +17,20 @@ import {
   Tuples,
   type VisibilityGrant,
 } from "./tuples.ts"
+
+// A tuple's identity in OpenFGA: one tuple per user, relation and object.
+const keyString = (t: TupleKey): string => `${t.object}#${t.relation}@${t.user}`
+
+// A tuple's condition, in one form for comparison.
+const conditionOf = (t: TupleKey): string =>
+  t.condition === undefined
+    ? ""
+    : JSON.stringify([t.condition.name, Object.entries(t.condition.context ?? {}).sort(([a], [b]) => (a < b ? -1 : 1))])
+
+// One tuple per key; the last one given wins.
+const uniqueKeys = (tuples: ReadonlyArray<TupleKey>): ReadonlyArray<TupleKey> => [
+  ...new Map(tuples.map((t) => [keyString(t), t])).values(),
+]
 
 export interface CheckOptions {
   // Values for the model's conditions. `current_time` is set from Effect's
@@ -63,16 +77,21 @@ export class Authz extends Context.Service<
       options?: CheckOptions,
     ) => Effect.Effect<ReadonlyArray<FgaObject<T>>>
 
-    // Idempotent: an existing tuple is not written twice, and a missing one is
-    // not an error to delete. A change of at most 100 tuples is atomic.
+    // Idempotent: the store ends as asked however often they run. Writing a
+    // tuple replaces a stored one with the same key and another condition,
+    // such as an auditor's end date; deleting a missing one is not an error.
+    // A change of at most 100 tuples that replaces no condition is atomic.
     readonly write: (tuples: ReadonlyArray<TupleKey>) => Effect.Effect<void>
     readonly delete: (tuples: ReadonlyArray<TupleKey>) => Effect.Effect<void>
     readonly apply: (changes: TupleChanges) => Effect.Effect<void>
     readonly read: (filter: ReadFilter) => Effect.Effect<ReadonlyArray<TupleKey>>
 
-    // The app roles (D46) the user holds in one ledger, for the command log
-    // (D50). An owner is not listed as admin as well.
-    readonly roles: (user: UserId, ledger: LedgerId) => Effect.Effect<ReadonlyArray<Role>>
+    // Every ledger role the user holds in one ledger, for the command log
+    // (D50): held directly, through another role (an owner is also organizer
+    // and treasurer), or through an org role (org finance is an auditor). An
+    // auditor whose access has expired holds nothing. `appRolesOf` gives the
+    // app's three roles (D46).
+    readonly roles: (user: UserId, ledger: LedgerId) => Effect.Effect<ReadonlyArray<LedgerRole>>
 
     // Typed changes, built from `Tuples`.
     readonly grantRole: <R extends Role>(ledger: LedgerId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
@@ -147,12 +166,33 @@ export class Authz extends Context.Service<
       )
     })
 
-    // Up to 100 tuples go in one atomic call. A larger change is sent in
-    // pieces, deletes first; every piece is idempotent, so a retry is safe.
+    // Does the store hold the tuple's key with another condition? Only the
+    // relations that take a condition can, so only those are read.
+    const storedOtherwise = Effect.fnUntraced(function* (tuple: TupleKey) {
+      const type = tuple.object.slice(0, tuple.object.indexOf(":")) as FgaType
+      const conditional: ReadonlyArray<string> = ConditionalRelations[type] ?? []
+      if (!conditional.includes(tuple.relation)) return []
+      const stored = yield* fga.read(storeId, { user: tuple.user, relation: tuple.relation, object: tuple.object })
+      return stored.filter((t) => conditionOf(t) !== conditionOf(tuple))
+    })
+
+    // The store ends with the deletes gone and the writes present, as given,
+    // whatever it held before and however large the change. A change goes in
+    // one atomic call when it can. OpenFGA takes a key only once per call and
+    // does not replace a tuple's condition, so a key that is stored with
+    // another condition is deleted in a call of its own first. A larger
+    // change goes in pieces of 100, deletes first: the model has no
+    // exclusion, so no state in between grants more than the state before
+    // (during the deletes) or the state after (during the writes). Every
+    // piece is idempotent, so a retry is safe.
     const apply = Effect.fn("Authz.apply")(function* (changes: TupleChanges) {
-      const writes = changes.writes ?? []
-      const deletes = changes.deletes ?? []
-      if (writes.length + deletes.length <= maxTuplesPerWrite) {
+      const writes = uniqueKeys(changes.writes ?? [])
+      const written = new Set(writes.map(keyString))
+      const replaced = (yield* Effect.forEach(writes, storedOtherwise, { concurrency: "unbounded" })).flat()
+      // A key both deleted and written ends written; if it is stored with
+      // another condition, it is in `replaced`.
+      const deletes = uniqueKeys([...(changes.deletes ?? []).filter((t) => !written.has(keyString(t))), ...replaced])
+      if (replaced.length === 0 && writes.length + deletes.length <= maxTuplesPerWrite) {
         return yield* fga.write(storeId, { modelId, writes, deletes })
       }
       for (let i = 0; i < deletes.length; i += maxTuplesPerWrite) {
@@ -172,20 +212,9 @@ export class Authz extends Context.Service<
 
     const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId) {
       const object = Obj.ledger(ledger)
-      const [owner, organizer, treasurer, participant] = yield* Effect.all(
-        [
-          check(user, "owner", object),
-          check(user, "organizer", object),
-          check(user, "treasurer", object),
-          check(user, "participant", object),
-        ],
-        { concurrency: 4 },
-      )
-      const held: Array<Role> = []
-      if (owner) held.push("owner")
-      else if (organizer && treasurer) held.push("admin")
-      if (participant) held.push("participant")
-      return held
+      const all = LedgerRole.literals
+      const held = yield* Effect.forEach(all, (role) => check(user, role, object), { concurrency: all.length })
+      return all.filter((_, i) => held[i])
     })
 
     return Authz.of({
