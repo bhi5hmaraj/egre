@@ -1,7 +1,7 @@
 // D3, D56, invariant 3: entry numbers in a ledger have no gaps and no
-// repeats, even with many writers at once. Postgres orders them: each append
-// takes the ledger's next number with UPDATE ... RETURNING, which holds the
-// row lock until commit.
+// repeats, even with many writers at once. Postgres orders them: a trigger on
+// entries takes the ledger's next number with UPDATE ... RETURNING, which
+// holds the row lock until commit. The app cannot move the number itself.
 import { Books, Ledgers } from "@egre/db"
 import { PgTestServer, TestDatabase } from "@egre/db/testing"
 import { assert, layer } from "@effect/vitest"

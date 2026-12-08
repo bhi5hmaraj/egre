@@ -27,7 +27,6 @@ const rawReversal = (ledgerId: LedgerId, seq: number, reversesId: string, reason
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* rawCommand(rawId())
-        yield* sql`UPDATE ledgers SET next_seq = next_seq + 1 WHERE id = ${ledgerId}`
         yield* rawEntry({ id: rawId(), ledgerId, seq, amounts: [-100, 100], kind: "reversal", reversesId, reason })
       }),
     )

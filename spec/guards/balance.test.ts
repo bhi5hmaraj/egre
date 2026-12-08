@@ -21,7 +21,6 @@ layer(PgTestServer.layer)("guard: entries balance", (it) => {
           .withTransaction(
             Effect.gen(function* () {
               yield* rawCommand(rawId())
-              yield* sql`UPDATE ledgers SET next_seq = next_seq + 1 WHERE id = ${ledger.id}`
               yield* rawEntry({ id: rawId(), ledgerId: ledger.id, seq: 1, amounts })
               yield* Ref.set(bodyDone, true)
             }),

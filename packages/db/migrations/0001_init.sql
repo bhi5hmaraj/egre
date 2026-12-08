@@ -8,8 +8,9 @@
 --     checked at commit by a deferred constraint trigger (D61);
 --   * entries, postings, snapshots, command_log and row_changes are
 --     insert-only for the app (D3, D41, D43);
---   * entry numbers are unique in a ledger, and allocated from
---     ledgers.next_seq inside the posting transaction (D3, D56);
+--   * entry numbers have no gaps and no repeats in a ledger: a trigger
+--     takes each one from ledgers.next_seq, which the app cannot change, and
+--     checks that the entry before it exists (D3, D56);
 --   * a reversal has a reason, and an entry is reversed at most once (D40);
 --   * every entry belongs to a command, through egre.command_id (D36, D38);
 --   * every change to a mutable table writes a row_changes row (D40).
@@ -44,7 +45,7 @@ CREATE TABLE ledgers (
   currency   text NOT NULL DEFAULT 'INR' CHECK (currency = 'INR'),
   status     text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
   settings   jsonb NOT NULL DEFAULT '{}'::jsonb,
-  -- The number the next entry gets. Taken with
+  -- The number the next entry gets. Only egre_entry_number() changes it, with
   -- UPDATE ... SET next_seq = next_seq + 1 RETURNING, which locks the row
   -- until commit, so numbers have no gaps (D3, D56).
   next_seq   integer NOT NULL DEFAULT 1 CHECK (next_seq >= 1),
@@ -169,7 +170,8 @@ CREATE INDEX row_changes_row ON row_changes (table_name, row_id, id);
 
 CREATE TABLE entries (
   id            uuid PRIMARY KEY,
-  ledger_id     uuid NOT NULL REFERENCES ledgers (id),
+  ledger_id     uuid NOT NULL,
+  -- Set by egre_entry_number() when the insert leaves it out.
   seq           integer NOT NULL CHECK (seq >= 1),
   date          date NOT NULL,
   kind          text NOT NULL CHECK (kind IN (
@@ -186,6 +188,7 @@ CREATE TABLE entries (
   command_id    uuid NOT NULL DEFAULT egre_command_id(),
   self_approved boolean NOT NULL DEFAULT false,
   created_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT entries_ledger_fk FOREIGN KEY (ledger_id) REFERENCES ledgers (id),
   CONSTRAINT entries_seq_unique UNIQUE (ledger_id, seq),
   CONSTRAINT entries_id_ledger_unique UNIQUE (id, ledger_id),
   CONSTRAINT entries_command_fk FOREIGN KEY (command_id) REFERENCES command_log (id)
@@ -199,6 +202,45 @@ CREATE TABLE entries (
 -- An entry is reversed at most once.
 CREATE UNIQUE INDEX entries_reversed_once ON entries (reverses_id) WHERE reverses_id IS NOT NULL;
 CREATE INDEX entries_command ON entries (command_id);
+
+-- Numbers a new entry (D3, D56). Takes the ledger's next number, which locks
+-- the ledger's row until commit, so concurrent entries queue here and a
+-- rollback gives the number back. An insert may name its number, as long as
+-- it is that one: a number above it would leave a gap, and one below it is a
+-- repeat that entries_seq_unique refuses. The entry before it must exist.
+-- SECURITY DEFINER, because the app cannot change next_seq.
+CREATE FUNCTION egre_entry_number() RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  taken         integer;
+  ledger_status text;
+BEGIN
+  UPDATE ledgers SET next_seq = next_seq + 1 WHERE id = NEW.ledger_id
+    RETURNING next_seq - 1, status INTO taken, ledger_status;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'ledger % does not exist', NEW.ledger_id
+      USING ERRCODE = 'foreign_key_violation', CONSTRAINT = 'entries_ledger_fk';
+  END IF;
+  IF ledger_status <> 'open' THEN
+    RAISE EXCEPTION 'ledger % is closed and takes no entries', NEW.ledger_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'entries_ledger_open';
+  END IF;
+  NEW.seq := coalesce(NEW.seq, taken);
+  IF NEW.seq > taken
+     OR (NEW.seq > 1 AND NOT EXISTS (SELECT 1 FROM entries WHERE ledger_id = NEW.ledger_id AND seq = NEW.seq - 1)) THEN
+    RAISE EXCEPTION 'entry number % would leave a gap in ledger %: the next number is %', NEW.seq, NEW.ledger_id, taken
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'entries_seq_gapless';
+  END IF;
+  RETURN NEW;
+END
+$$;
+REVOKE ALL ON FUNCTION egre_entry_number() FROM PUBLIC;
+
+CREATE TRIGGER entries_number BEFORE INSERT ON entries
+  FOR EACH ROW EXECUTE FUNCTION egre_entry_number();
 
 CREATE TABLE postings (
   entry_id  uuid NOT NULL,
@@ -394,8 +436,10 @@ CREATE TRIGGER drafts_row_changes AFTER INSERT OR UPDATE OR DELETE ON drafts
 GRANT SELECT, INSERT ON entries, postings, command_log, snapshots TO egre_app;
 GRANT SELECT ON row_changes TO egre_app;
 
-GRANT SELECT, INSERT ON ledgers TO egre_app;
-GRANT UPDATE (name, status, settings, next_seq) ON ledgers TO egre_app;
+-- Not next_seq: only egre_entry_number() moves it (D3).
+GRANT SELECT ON ledgers TO egre_app;
+GRANT INSERT (id, org_id, kind, slug, name, currency, status, settings) ON ledgers TO egre_app;
+GRANT UPDATE (name, status, settings) ON ledgers TO egre_app;
 
 GRANT SELECT, INSERT, DELETE ON members TO egre_app;
 GRANT UPDATE (display_name, email, phone, user_id) ON members TO egre_app;

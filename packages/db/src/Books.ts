@@ -25,7 +25,7 @@ import {
 import { reverse as reversalOf, validateEntry } from "@egre/ledger"
 import { Context, Effect, Layer, Schema, SchemaTransformation } from "effect"
 import { SqlClient } from "effect/sql"
-import { isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
+import { isCheckViolation, isForeignKeyViolation, isNotNullViolation, isUniqueViolation } from "./internal.ts"
 
 // Postgres bigint arrives from @effect/sql-pg 4.2.1 as a JS bigint (not a
 // string). Decode it to Paise with this schema, never with Number(...) by hand.
@@ -164,29 +164,6 @@ export class Books extends Context.Service<Books, {
           return p.account === q.account && p.amount === q.amount && p.memberId === q.memberId
         })
 
-      // Takes the next number. The UPDATE locks the ledger's row until the
-      // transaction ends, so concurrent appends queue here, and a rollback
-      // gives the number back (D3, D56).
-      const nextSeq = (ledgerId: LedgerId) =>
-        Effect.gen(function* () {
-          const taken = yield* sql<{ seq: number; commandId: string | null }>`
-            UPDATE ledgers SET next_seq = next_seq + 1
-            WHERE id = ${ledgerId} AND status = 'open'
-            RETURNING next_seq - 1 AS seq, egre_command_id() AS command_id`.pipe(Effect.orDie)
-          if (taken.length === 0) {
-            const found = yield* sql<{ status: string }>`SELECT status FROM ledgers WHERE id = ${ledgerId}`.pipe(
-              Effect.orDie,
-            )
-            if (found.length === 0) return yield* new NotFound({ resource: "ledger", id: ledgerId })
-            return yield* new PeriodClosed({ ledgerId })
-          }
-          const { commandId, seq } = taken[0]!
-          if (commandId === null) {
-            return yield* Effect.die(new Error("Books writes must run inside Db.withCommand"))
-          }
-          return { seq, commandId }
-        })
-
       // Writes an entry that has been checked.
       const insert = Effect.fnUntraced(function* (ledgerId: LedgerId, entry: NewEntry, options?: AppendOptions) {
         if (entry.postings.length > maxPostings) {
@@ -196,13 +173,13 @@ export class Books extends Context.Service<Books, {
         const selfApproved = options?.selfApproved ?? false
         return yield* sql.withTransaction(
           Effect.gen(function* () {
-            const { commandId, seq } = yield* nextSeq(ledgerId)
-            yield* sql`
+            // The database numbers the entry (egre_entry_number) and fills in
+            // the command from egre.command_id.
+            const inserted = yield* sql<{ seq: number; commandId: string }>`
               INSERT INTO entries ${
                 sql.insert({
                   id,
                   ledgerId,
-                  seq,
                   date: entry.date,
                   kind: entry.kind,
                   payee: entry.payee,
@@ -213,7 +190,14 @@ export class Books extends Context.Service<Books, {
                   sourceRef: entry.sourceRef,
                   selfApproved,
                 })
-              }`.pipe(
+              } RETURNING seq, command_id`.pipe(
+              Effect.catchIf(isNotNullViolation("command_id"), () =>
+                Effect.die(new Error("Books writes must run inside Db.withCommand")),
+              ),
+              Effect.catchIf(isForeignKeyViolation("entries_ledger_fk"), () =>
+                Effect.fail(new NotFound({ resource: "ledger", id: ledgerId })),
+              ),
+              Effect.catchIf(isCheckViolation("entries_ledger_open"), () => Effect.fail(new PeriodClosed({ ledgerId }))),
               Effect.catchIf(isUniqueViolation("entries_reversed_once"), () =>
                 Effect.fail(new Conflict({ message: `Entry ${entry.reversesId} has been reversed already` })),
               ),
@@ -221,6 +205,7 @@ export class Books extends Context.Service<Books, {
                 Effect.fail(new NotFound({ resource: "entry", id: entry.reversesId ?? "" })),
               ),
             )
+            const { commandId, seq } = inserted[0]!
             const [first, ...rest] = entry.postings.map((p, position) => ({
               entryId: id,
               ledgerId,
