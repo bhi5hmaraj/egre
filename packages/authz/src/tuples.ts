@@ -87,6 +87,17 @@ export const relationsOfRole = (role: Role): ReadonlyArray<"owner" | "organizer"
   }
 }
 
+// The app roles (D46) that a set of ledger roles amounts to: what a screen
+// shows. An owner is not listed as admin as well.
+export const appRolesOf = (held: ReadonlyArray<LedgerRole>): ReadonlyArray<Role> => [
+  ...(held.includes("owner")
+    ? ["owner" as const]
+    : held.includes("organizer") && held.includes("treasurer")
+    ? ["admin" as const]
+    : []),
+  ...(held.includes("participant") ? ["participant" as const] : []),
+]
+
 // Owners and admins must be people with accounts: the model only allows
 // participant to name a member.
 export type GranteeFor<R extends Role | LedgerRole> = R extends "participant" ? Grantee : Grantee & { readonly _tag: "user" }

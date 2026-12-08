@@ -4,7 +4,7 @@ import { Forbidden, type LedgerId, type MemberId, type Role, type UserId } from 
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { FgaConfig } from "./FgaConfig.ts"
-import { type FgaType, loadModel, type RelationOf, sameModel } from "./model.ts"
+import { type FgaType, LedgerRole, loadModel, type RelationOf, sameModel } from "./model.ts"
 import { maxTuplesPerWrite, OpenFga, type ReadFilter } from "./OpenFga.ts"
 import {
   type EntryTuples,
@@ -70,9 +70,12 @@ export class Authz extends Context.Service<
     readonly apply: (changes: TupleChanges) => Effect.Effect<void>
     readonly read: (filter: ReadFilter) => Effect.Effect<ReadonlyArray<TupleKey>>
 
-    // The app roles (D46) the user holds in one ledger, for the command log
-    // (D50). An owner is not listed as admin as well.
-    readonly roles: (user: UserId, ledger: LedgerId) => Effect.Effect<ReadonlyArray<Role>>
+    // Every ledger role the user holds in one ledger, for the command log
+    // (D50): held directly, through another role (an owner is also organizer
+    // and treasurer), or through an org role (org finance is an auditor). An
+    // auditor whose access has expired holds nothing. `appRolesOf` gives the
+    // app's three roles (D46).
+    readonly roles: (user: UserId, ledger: LedgerId) => Effect.Effect<ReadonlyArray<LedgerRole>>
 
     // Typed changes, built from `Tuples`.
     readonly grantRole: <R extends Role>(ledger: LedgerId, role: R, grantee: GranteeFor<R>) => Effect.Effect<void>
@@ -172,20 +175,9 @@ export class Authz extends Context.Service<
 
     const roles = Effect.fn("Authz.roles")(function* (user: UserId, ledger: LedgerId) {
       const object = Obj.ledger(ledger)
-      const [owner, organizer, treasurer, participant] = yield* Effect.all(
-        [
-          check(user, "owner", object),
-          check(user, "organizer", object),
-          check(user, "treasurer", object),
-          check(user, "participant", object),
-        ],
-        { concurrency: 4 },
-      )
-      const held: Array<Role> = []
-      if (owner) held.push("owner")
-      else if (organizer && treasurer) held.push("admin")
-      if (participant) held.push("participant")
-      return held
+      const all = LedgerRole.literals
+      const held = yield* Effect.forEach(all, (role) => check(user, role, object), { concurrency: all.length })
+      return all.filter((_, i) => held[i])
     })
 
     return Authz.of({
