@@ -12,7 +12,7 @@ Two people can also share expenses without a group; Egre keeps a hidden two-pers
 
 ## Spaces and modules
 
-A group or an event is a **space** (D74). The space owns its people, their roles, its invites and its history, whatever the group does together. What it does comes from **modules** (D75, D76), which the space's owner turns on. Money is the first module: turning on accounting opens the space's books, a **ledger**, and everything below about money happens in that ledger. A later module, such as schedules or tasks, uses the same people and roles.
+A group or an event is a **space** (D74). The space owns its people, their roles, its invites and its history, whatever the group does together. What it does comes from **modules** (D75, D76). A new space turns on the app's default modules in the same call, and the app turns on accounting by default, so an event has its books from the start. The space's owner can turn on another module later. Money is the first module: turning on accounting opens the space's books, a **ledger**, and everything below about money happens in that ledger. A later module, such as schedules or tasks, uses the same people and roles.
 
 In the API, people are under `/v1/spaces/{spaceId}/...` and money is under `/v1/ledgers/{ledgerId}/...`.
 

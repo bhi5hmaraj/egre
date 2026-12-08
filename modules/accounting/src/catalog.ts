@@ -18,7 +18,8 @@ export class Settlement extends Schema.Class<Settlement>("Settlement")({
 }) {}
 
 export const AccountingCatalog = {
-  // Turns accounting on in a space: opens the space's books (D74, D76).
+  // Opens a space's books (D74): accounting's `enable` command, which the core
+  // runs nested when a space turns accounting on (D76).
   "ledger.open": {
     effects: ["admin"],
     input: Schema.Struct(OnSpace),

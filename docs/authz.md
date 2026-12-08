@@ -74,7 +74,7 @@ On a space (the core):
 |---|---|
 | `can_manage_members` | Organizers: add members, create and revoke invites |
 | `can_manage_roles` | Owners |
-| `can_manage_modules` | Owners: turn a module on, such as `ledger.open` |
+| `can_manage_modules` | Owners: turn a module on (`module.enable`), and the module's own `enable` command, such as `ledger.open` |
 | `can_close` | Owners |
 | `can_view_members`, `can_view_history` | Organizers, the org's finance people, and in a group its participants (`member_viewer`) |
 

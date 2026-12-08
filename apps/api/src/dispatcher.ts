@@ -4,10 +4,10 @@
 // the fake in test-support instead.
 import { AuthzOutbox, Dispatcher } from "@egre/commands"
 import { Layer } from "effect"
-import { modules } from "./catalog.ts"
+import { defaultModules, modules } from "./catalog.ts"
 import { userDirectoryLayer } from "./UserDirectory.ts"
 
 export const dispatcherLayer = AuthzOutbox.layerBackground.pipe(
-  Layer.provideMerge(Dispatcher.layer(modules)),
+  Layer.provideMerge(Dispatcher.layer(modules, { defaultModules })),
   Layer.provide(userDirectoryLayer),
 )

@@ -10,7 +10,7 @@
 // So the first payment of MAX_SAFE_INTEGER is already refused, as input,
 // where this test first expected it to be accepted.
 import { balancesGet, maxPostingPaise, Paise } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Dispatcher } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { assert, layer } from "@effect/vitest"
@@ -23,7 +23,7 @@ const tagOf = <A, E>(exit: Exit.Exit<A, E>) =>
   Option.getOrUndefined(Exit.findErrorOption(exit)) as { readonly _tag?: string } | undefined
 
 layer(commandsTestServers)("regression: accepted entries keep the balances readable", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("two payments of MAX_SAFE_INTEGER paise", () =>
       Effect.gen(function* () {
         const { ledger, member } = yield* createRetreat()

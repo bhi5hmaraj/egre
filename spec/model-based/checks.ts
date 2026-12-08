@@ -23,8 +23,12 @@ const snapshot = Effect.gen(function* () {
     SELECT json_build_object(
       'log', (SELECT coalesce(json_agg(json_build_object(
           'id', id, 'name', name, 'module', module, 'spaceId', space_id, 'actor', actor, 'roles', roles, 'status', status,
-          'error', error ->> '_tag', 'selfApproved', self_approved) ORDER BY recorded_at, id), '[]')
+          'error', error ->> '_tag', 'selfApproved', self_approved, 'nested', parent_id IS NOT NULL)
+          ORDER BY recorded_at, id), '[]')
         FROM command_log),
+      'spaceModules', (SELECT coalesce(json_agg(json_build_object(
+          'spaceId', space_id, 'module', module) ORDER BY space_id, module), '[]')
+        FROM space_modules),
       'spaces', (SELECT coalesce(json_agg(json_build_object(
           'id', id, 'kind', kind, 'slug', slug, 'name', name, 'status', status) ORDER BY id), '[]')
         FROM spaces),
@@ -51,9 +55,14 @@ const snapshot = Effect.gen(function* () {
           'id', id, 'spaceId', space_id, 'kind', kind, 'memberId', member_id, 'email', email,
           'expiresAt', expires_at, 'revoked', revoked_at IS NOT NULL, 'claimedBy', claimed_by) ORDER BY id), '[]')
         FROM invites),
+      -- The row changes of the last command a caller ran, and of the
+      -- commands it ran nested (D76).
       'lastChanges', (SELECT coalesce(json_agg(json_build_object(
           'table', table_name, 'op', op, 'rowId', row_id) ORDER BY id), '[]')
-        FROM row_changes WHERE command_id = (SELECT id FROM command_log ORDER BY recorded_at DESC, id DESC LIMIT 1)),
+        FROM row_changes WHERE command_id IN (
+          SELECT c.id FROM command_log c, (SELECT id FROM command_log WHERE parent_id IS NULL
+            ORDER BY recorded_at DESC, id DESC LIMIT 1) last
+          WHERE c.id = last.id OR c.parent_id = last.id)),
       'broken', json_build_object(
         -- D3, D45: every entry balances, and entry numbers have no gaps.
         'unbalancedEntries', (SELECT count(*) FROM (SELECT entry_id FROM accounting.postings GROUP BY entry_id
@@ -72,7 +81,10 @@ const snapshot = Effect.gen(function* () {
           WHERE c.id IS NULL OR c.status <> 'succeeded' OR c.actor_kind = 'agent'
             OR NOT (c.effects && ARRAY['post']) OR c.self_approved <> e.self_approved),
         -- D31: dispatch waits for OpenFGA, so nothing is left in the outbox.
-        'unsentPermissions', (SELECT count(*) FROM authz_outbox WHERE sent_at IS NULL)
+        'unsentPermissions', (SELECT count(*) FROM authz_outbox WHERE sent_at IS NULL),
+        -- D76: a nested command ran in its parent's transaction.
+        'nestedOutsideParent', (SELECT count(*) FROM command_log c JOIN command_log p ON p.id = c.parent_id
+          WHERE c.txid <> p.txid)
       )
     ) AS state`
   return rows[0]!.state
@@ -85,6 +97,7 @@ const noneBroken = {
   agentPostsOrAdmin: 0,
   entriesWithoutTheirCommand: 0,
   unsentPermissions: 0,
+  nestedOutsideParent: 0,
 }
 
 // The database agrees with the model: the command log, the last command's
@@ -97,6 +110,11 @@ const checkDatabase = (s: State, call: Call, changes: Step["changes"]) =>
     if (isWrite(call.name)) same(db.lastChanges, changes, "the row changes of the command")
     const byId = <T extends { readonly id: string }>(list: ReadonlyArray<T>) => [...list].sort((a, b) => cmp(a.id, b.id))
     same(db.spaces, byId(s.spaces).map(spaceView), "the spaces")
+    same(
+      db.spaceModules,
+      [...s.modules].sort((a, b) => cmp(a.spaceId, b.spaceId) || cmp(a.module, b.module)),
+      "the modules each space turned on",
+    )
     same(db.ledgers, byId(s.ledgers).map(ledgerView), "the ledgers")
     same(db.members, byId(s.members).map(memberView), "the members")
     same(

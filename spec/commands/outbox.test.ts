@@ -1,7 +1,7 @@
 // The permission outbox (D31): tuples are stored with their command, sent to
 // OpenFGA after commit, and a drain converges however often it runs.
 import { AccountingObj } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Authz, Obj, type TupleKey } from "@egre/authz"
 import { AuthzOutbox, Dispatcher, roleGrant, roleRevoke } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -26,7 +26,7 @@ const forgetSent = Effect.gen(function* () {
 })
 
 layer(commandsTestServers)("authz outbox", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("the tuples of a command are in OpenFGA when dispatch returns", () =>
       Effect.gen(function* () {
         const { ledger, member } = yield* createRetreat()
@@ -63,8 +63,8 @@ layer(commandsTestServers)("authz outbox", (it) => {
 
         const outbox = yield* AuthzOutbox
         yield* forgetSent
-        // space.create, ledger.open, role.grant and role.revoke each queued
-        // one row.
+        // space.create, the ledger.open it ran nested (D76), role.grant and
+        // role.revoke each queued one row.
         assert.strictEqual(yield* outbox.drain, 4)
         assert.deepStrictEqual(yield* allTuples, expected)
         // The revoke was sent after the grant, so Ravi is still not an admin.

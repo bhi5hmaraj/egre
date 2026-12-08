@@ -7,10 +7,12 @@ import { spaceCreate } from "./spaces.ts"
 import { commandHistory } from "./history.ts"
 import { inviteClaim, inviteCreate, inviteRevoke } from "./invites.ts"
 import { memberAdd, memberList } from "./members.ts"
+import { moduleEnable } from "./modules.ts"
 import { roleGrant, roleRevoke } from "./roles.ts"
 
 export const coreRegistry = {
   "space.create": spaceCreate,
+  "module.enable": moduleEnable,
   "member.add": memberAdd,
   "member.list": memberList,
   "role.grant": roleGrant,
@@ -21,4 +23,15 @@ export const coreRegistry = {
   "command.history": commandHistory,
 } as const satisfies { readonly [N in CoreCommandName]: AnyCommand & { readonly name: N } }
 
-export { commandHistory, inviteClaim, inviteCreate, inviteRevoke, memberAdd, memberList, roleGrant, roleRevoke, spaceCreate }
+export {
+  commandHistory,
+  inviteClaim,
+  inviteCreate,
+  inviteRevoke,
+  memberAdd,
+  memberList,
+  moduleEnable,
+  roleGrant,
+  roleRevoke,
+  spaceCreate,
+}

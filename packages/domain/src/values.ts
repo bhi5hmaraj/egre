@@ -7,6 +7,14 @@ export const Slug = Schema.String.pipe(
 )
 export type Slug = typeof Slug.Type
 
+// The id of a module, such as "accounting" (D76). It also names the module's
+// Postgres schema, so it starts with a letter.
+export const ModuleId = Schema.String.pipe(
+  Schema.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,39}$/)),
+  Schema.brand("ModuleId"),
+)
+export type ModuleId = typeof ModuleId.Type
+
 // A participant's view sums other people's member accounts into
 // Assets:Members:others (docs/accounting.md, "Ledger export"), so no member
 // may have this handle.

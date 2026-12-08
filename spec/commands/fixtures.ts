@@ -1,6 +1,6 @@
 // Shared helpers for the command tests: actors, forms and readers of what a
 // caller can observe (the command log, row changes, the outbox, OpenFGA).
-import { Category, type EntryForm, entryRecord, ledgerOpen, Paise } from "@egre/accounting"
+import { Category, type EntryForm, entryRecord, Ledger, Paise } from "@egre/accounting"
 import { Dispatcher, memberAdd, roleGrant, spaceCreate } from "@egre/commands"
 import {
   type Actor,
@@ -15,7 +15,7 @@ import {
   UserActor,
   UserId,
 } from "@egre/domain"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { SqlClient } from "effect/sql"
 
 export const user = (name: string) => new UserActor({ userId: UserId.make(name) })
@@ -34,12 +34,13 @@ export const date = CalendarDate.make("2026-01-10")
 export const header = { date, payee: "Homestay", memo: "", source: "manual", sourceRef: null } as const
 export const ref = (member: Member) => ({ id: member.id, handle: member.handle })
 
-// Asha creates the Coorg retreat and opens its books. She is its owner and
-// its first member.
+// Asha creates the Coorg retreat, and its books open in the same call: the
+// app turns accounting on by default (D76). She is its owner and its first
+// member.
 export const createRetreat = (owner: UserActor = asha, slug = "coorg") =>
   Effect.gen(function* () {
     const dispatcher = yield* Dispatcher
-    const { space, member } = yield* dispatcher.run(
+    const { space, member, modules } = yield* dispatcher.run(
       spaceCreate,
       {
         kind: "event",
@@ -50,7 +51,7 @@ export const createRetreat = (owner: UserActor = asha, slug = "coorg") =>
       },
       owner,
     )
-    const ledger = yield* dispatcher.run(ledgerOpen, { spaceId: space.id }, owner)
+    const ledger = yield* Schema.decodeUnknownEffect(Ledger)(modules["accounting"]).pipe(Effect.orDie)
     return { space, ledger, member }
   })
 
@@ -101,7 +102,8 @@ export const commandLogRows = (name?: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return (yield* sql`
-      SELECT id, name, module, space_id, actor, roles, input, status, result, error, self_approved, idempotency_key
+      SELECT id, name, module, space_id, actor, roles, input, status, result, error, self_approved, idempotency_key,
+        parent_id
       FROM command_log ${name === undefined ? sql`` : sql`WHERE name = ${name}`} ORDER BY recorded_at, id`) as ReadonlyArray<
       Record<string, any>
     >

@@ -24,7 +24,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
     Effect.gen(function* () {
       // Given Asha's retreat and a personal token she made for her agent.
       const asha = yield* Scenario.signUp("Asha")
-      const { space } = yield* asha.api.spaces.create({
+      const created = yield* asha.api.spaces.create({
         headers: {},
         payload: {
           kind: "event",
@@ -34,8 +34,8 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
           displayName: "Asha",
         },
       })
-      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: space.id } })
-      const spaceId = space.id
+      const ledger = Scenario.booksOf(created)
+      const spaceId = created.space.id
       const ledgerId = ledger.id
       const token = yield* Scenario.personalToken(asha)
       const theAgent = new AgentActor({ agentId: token.id, onBehalfOf: asha.userId })

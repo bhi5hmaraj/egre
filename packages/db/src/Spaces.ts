@@ -1,7 +1,18 @@
-import { Conflict, Ids, NotFound, type OrgId, type Slug, Space, SpaceId, type SpaceKind, type SpaceStatus } from "@egre/domain"
+import {
+  Conflict,
+  Ids,
+  ModuleId,
+  NotFound,
+  type OrgId,
+  type Slug,
+  Space,
+  SpaceId,
+  type SpaceKind,
+  type SpaceStatus,
+} from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { firstRow, isUniqueViolation } from "./internal.ts"
+import { firstRow, isForeignKeyViolation, isUniqueViolation } from "./internal.ts"
 
 export interface NewSpace {
   readonly orgId: OrgId
@@ -19,6 +30,12 @@ export class Spaces extends Context.Service<Spaces, {
   readonly findBySlug: (orgId: OrgId, slug: Slug) => Effect.Effect<Space, NotFound>
   readonly rename: (id: SpaceId, name: string) => Effect.Effect<Space, NotFound>
   readonly setStatus: (id: SpaceId, status: SpaceStatus) => Effect.Effect<Space, NotFound>
+  // The modules the space has turned on, in the order it turned them on
+  // (D76). None for a space that does not exist.
+  readonly modules: (id: SpaceId) => Effect.Effect<ReadonlyArray<ModuleId>>
+  // Records that the space turned the module on, under the running command.
+  // Conflict: it is on already. NotFound: there is no such space.
+  readonly enableModule: (id: SpaceId, module: ModuleId) => Effect.Effect<void, Conflict | NotFound>
 }>()("egre/db/Spaces") {
   static readonly layer = Layer.effect(
     Spaces,
@@ -65,7 +82,25 @@ export class Spaces extends Context.Service<Spaces, {
         return yield* firstRow(Space, rows, () => notFound(id))
       })
 
-      return Spaces.of({ create, get, findBySlug, rename, setStatus })
+      const decodeModules = Schema.decodeUnknownEffect(Schema.Array(ModuleId))
+
+      const modules = Effect.fn("Spaces.modules")(function* (id: SpaceId) {
+        const rows = yield* sql<{ module: string }>`
+          SELECT module FROM space_modules WHERE space_id = ${id} ORDER BY enabled_at, module`
+        return yield* decodeModules(rows.map((row) => row.module))
+      }, Effect.orDie)
+
+      const enableModule = Effect.fn("Spaces.enableModule")(function* (id: SpaceId, module: ModuleId) {
+        yield* sql`INSERT INTO space_modules ${sql.insert({ spaceId: id, module })}`.pipe(
+          Effect.catchIf(isUniqueViolation("space_modules_once"), () =>
+            Effect.fail(new Conflict({ message: `The module "${module}" is on in this space already` })),
+          ),
+          Effect.catchIf(isForeignKeyViolation("space_modules_space_id_fkey"), () => Effect.fail(notFound(id))),
+          Effect.catchTag("SqlError", Effect.die),
+        )
+      })
+
+      return Spaces.of({ create, get, findBySlug, rename, setStatus, modules, enableModule })
     }),
   )
 }

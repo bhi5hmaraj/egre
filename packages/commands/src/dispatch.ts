@@ -6,12 +6,14 @@ import {
   Actor,
   CommandId,
   CommandLogRecord,
+  Conflict,
   type EffectTag,
   Forbidden,
   IdempotencyConflict,
   IdempotencyKey,
   Ids,
   InvalidInput,
+  type ModuleId,
   NotFound,
   type SpaceId,
   Unauthenticated,
@@ -29,11 +31,12 @@ import {
   type DispatchOptions,
   HistoryReader,
   type ModuleCapabilities,
+  ModuleSwitch,
   Outbox,
   RoleReader,
   UserDirectory,
 } from "./contract.ts"
-import { checkModelFiles, composeCatalog, type EgreModule } from "./module.ts"
+import { checkModelFiles, checkModules, composeCatalog, type EgreModule } from "./module.ts"
 import { AuthzOutbox } from "./outbox.ts"
 
 // Every core service a command body may be given, beside the modules'. Its
@@ -48,6 +51,7 @@ type BodyServices =
   | Invites
   | UserDirectory
   | RoleReader
+  | ModuleSwitch
 
 // The user whose permissions apply (D38, D50). An agent has its person's
 // permissions at most (D39); the system has none to check.
@@ -147,6 +151,31 @@ const errorJson = (command: AnyCommand, cause: Cause.Cause<unknown>): unknown =>
 
 const now = Effect.map(Clock.currentTimeMillis, (ms) => new Date(ms))
 
+// The failures of a nested command that its parent passes on as its own
+// (ModuleSwitch.enable): dispatch's, and the ones turning a module on has.
+const passedOn: ReadonlyArray<Schema.Top> = [...dispatchErrors, Conflict]
+const isPassedOn = Schema.is(Schema.Union(passedOn))
+
+// The command that runs a nested one (D76): its id, its actor, and what the
+// nested command adds to it. The nested command's queued tuples count for
+// the parent's permission checks and roles, and the parent drains the
+// outbox once it commits.
+interface Parent {
+  readonly id: CommandId
+  readonly actor: Actor
+  readonly written: Ref.Ref<ReadonlyArray<TupleKey>>
+  readonly enqueued: Ref.Ref<boolean>
+}
+
+// What the app composes beside the catalog, for turning modules on (D76):
+// each module's `enable` command, if it has one, and the modules a new space
+// gets when its creator names none.
+export interface ModuleSetup {
+  readonly enables: ReadonlyMap<string, string | undefined>
+  readonly defaults: ReadonlyArray<ModuleId>
+}
+const noModules: ModuleSetup = { enables: new Map(), defaults: [] }
+
 const traceId = Effect.currentSpan.pipe(
   Effect.map((span): string | null => span.traceId),
   Effect.orElseSucceed(() => null),
@@ -157,11 +186,13 @@ const traceId = Effect.currentSpan.pipe(
 // unlock. `moduleOf` names the module of each module command, for the
 // command log; a core command is not in it. `heldRoles` are the roles the
 // log lists (D50): the core's and the modules' (`heldRolesWith`).
+// `setup` says how each module is turned on in a space.
 export const makeDispatcher = Effect.fnUntraced(function* (
   catalog: ReadonlyMap<string, AnyCommand>,
   moduleServices: Context.Context<never>,
   moduleOf: ReadonlyMap<string, string> = new Map(),
   heldRoles: ReadonlyArray<string> = heldRolesWith([]),
+  setup: ModuleSetup = noModules,
 ) {
   const db = yield* Db
   const sql = yield* SqlClient.SqlClient
@@ -244,8 +275,15 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       return Option.some(result)
     })
 
-  // Steps 2 and 3.
-  const authorize = (command: AnyCommand, input: unknown, actor: Actor, userId: UserId | null) =>
+  // Steps 2 and 3. A nested command's check counts the tuples its parent
+  // has queued, such as the owner a new space has (D76).
+  const authorize = (
+    command: AnyCommand,
+    input: unknown,
+    actor: Actor,
+    userId: UserId | null,
+    written: ReadonlyArray<TupleKey> = [],
+  ) =>
     Effect.gen(function* () {
       if (actor._tag === "agent") {
         const refused = command.effects.find((tag) => refusedToAgents.has(tag))
@@ -259,9 +297,48 @@ export const makeDispatcher = Effect.fnUntraced(function* (
         case "Check": {
           if (userId === null) return
           const { relation, object } = permission.check(input)
-          return yield* authz.require(userId, relation, object)
+          return yield* authz.require(userId, relation, object, written.length === 0 ? undefined : { contextualTuples: written })
         }
       }
+    })
+
+  // D76: a module's command runs only in a space that has turned the module
+  // on (Forbidden). A command that names no space, such as one on a ledger
+  // that does not exist, is left to its permission check and its body.
+  const requireModuleOn = (command: AnyCommand, spaceId: SpaceId | null) =>
+    Effect.gen(function* () {
+      const module = moduleOf.get(command.name)
+      if (module === undefined || spaceId === null) return
+      const on = yield* spaces.modules(spaceId)
+      if (!on.includes(module as ModuleId)) {
+        return yield* new Forbidden({ action: `module:${module}`, object: `space:${spaceId}` })
+      }
+    })
+
+  // ModuleSwitch for one running command, the parent of the module's
+  // `enable` command (contract.ts).
+  const moduleSwitch = (parent: Parent) =>
+    ModuleSwitch.of({
+      defaults: setup.defaults,
+      enable: (spaceId, module) =>
+        Effect.gen(function* () {
+          if (!setup.enables.has(module)) {
+            return yield* new InvalidInput({ message: `There is no module "${module}"` })
+          }
+          yield* spaces.enableModule(spaceId, module)
+          const name = setup.enables.get(module)
+          if (name === undefined) return null
+          const command = catalog.get(name)!
+          const input = yield* Schema.decodeUnknownEffect(command.input as Schema.Codec<unknown, unknown>)({ spaceId }).pipe(
+            Effect.orDie,
+          )
+          const result = yield* execute<unknown, unknown>(command, input, parent.actor, {}, parent)
+          return yield* Schema.encodeUnknownEffect(command.success as Schema.Codec<unknown, unknown>)(result).pipe(
+            Effect.orDie,
+          )
+        }).pipe(
+          Effect.catchIf((e) => !isPassedOn(e), Effect.die),
+        ) as Effect.Effect<unknown, InvalidInput | Conflict | NotFound | DispatchError>,
     })
 
   // Step 6, with the services for one command id.
@@ -271,8 +348,10 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       const enqueued = yield* Ref.make(false)
       // The tuples the command queued for writing, to count its own grants
       // in the roles of a command whose space is known only from its result.
+      // A nested command's count too (D76).
       const written = yield* Ref.make<ReadonlyArray<TupleKey>>([])
       const context = services.pipe(
+        Context.add(ModuleSwitch, moduleSwitch({ id, actor, written, enqueued })),
         Context.add(
           CurrentCommand,
           CurrentCommand.of({
@@ -306,11 +385,16 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       }
     })
 
+  // `parent`: the command this one runs nested in, in its transaction (D76).
+  // A nested command is not replayed by key, does not drain the outbox (its
+  // parent does once it commits), and is not logged when it fails: its
+  // parent fails with it, and the parent's failure is logged.
   const execute = <A, E>(
     command: AnyCommand,
     input: unknown,
     actor: Actor,
     options: DispatchOptions,
+    parent?: Parent,
   ): Effect.Effect<A, E | DispatchError> =>
     Effect.gen(function* () {
       const encodedInput = yield* Schema.encodeUnknownEffect(command.input as Schema.Codec<unknown, unknown>)(input).pipe(
@@ -334,8 +418,9 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       // in its result; a failed run of it is logged without one.
       const spaceId = yield* scopeOf(command, input, undefined)
       const startedAt = yield* now
+      const parentWritten = parent === undefined ? undefined : yield* Ref.get(parent.written)
       // D50: the roles held when the command ran, kept even if they change.
-      const roles = [...(yield* rolesIn(userId, spaceId))]
+      const roles = [...(yield* rolesIn(userId, spaceId, parentWritten))]
       const row = {
         id,
         name: command.name,
@@ -349,10 +434,15 @@ export const makeDispatcher = Effect.fnUntraced(function* (
         idempotencyKey: key ?? null,
         traceId: yield* traceId,
         startedAt,
+        parentId: parent?.id ?? null,
       }
 
       const commit = Effect.gen(function* () {
         const { result, selfApproved, enqueued, written } = yield* body<A, E>(command, input, id, actor, userId)
+        if (parent !== undefined) {
+          yield* Ref.update(parent.written, (w) => [...w, ...written])
+          if (enqueued) yield* Ref.set(parent.enqueued, true)
+        }
         // The space the result names. If the input did not name it, the
         // user held no role there before the command; the roles logged are
         // the ones the command gave them (its own tuples counted, D50), such
@@ -377,8 +467,16 @@ export const makeDispatcher = Effect.fnUntraced(function* (
         return { result, enqueued }
       })
 
+      if (parent !== undefined) {
+        yield* authorize(command, input, actor, userId, parentWritten)
+        yield* requireModuleOn(command, spaceId)
+        const { result } = yield* db.withCommand(id)(commit)
+        return result
+      }
+
       const attempt = Effect.gen(function* () {
         yield* authorize(command, input, actor, userId)
+        yield* requireModuleOn(command, spaceId)
         if (key !== undefined) {
           const first = yield* replay<A>(command, actor, key, encodedInput)
           if (Option.isSome(first)) return first.value
@@ -458,19 +556,30 @@ export class Dispatcher extends Context.Service<Dispatcher, DispatcherShape>()("
   // fga.mod does not list a module's permission model. Also provides
   // AuthzOutbox, so the app can drain it in the background. Keep the layer
   // in a constant: each call builds a new Dispatcher.
-  static readonly layer = (modules: ReadonlyArray<EgreModule>) =>
+  // `defaultModules` are the ids of the modules a new space turns on when
+  // its creator names none (D76): the app's choice, not the core's.
+  static readonly layer = (
+    modules: ReadonlyArray<EgreModule>,
+    options: { readonly defaultModules?: ReadonlyArray<string> } = {},
+  ) =>
     Layer.effect(
       Dispatcher,
       Effect.gen(function* () {
         const catalog = yield* composeCatalog(Object.values(coreRegistry), modules).pipe(Effect.orDie)
         yield* checkModelFiles(modules).pipe(Effect.orDie)
+        const defaults = options.defaultModules ?? []
+        yield* checkModules(modules, defaults).pipe(Effect.orDie)
+        const setup: ModuleSetup = {
+          enables: new Map(modules.map((m) => [m.id, m.enable] as const)),
+          defaults: defaults as ReadonlyArray<ModuleId>,
+        }
         const moduleLayers = modules.reduce(
           (all, module) => Layer.merge(all, module.layer),
           Layer.empty as EgreModule["layer"],
         )
         const moduleOf = new Map(modules.flatMap((m) => m.commands.map((c) => [c.name, m.id] as const)))
         const heldRoles = heldRolesWith(modules.flatMap((m) => m.roles))
-        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers), moduleOf, heldRoles)
+        return yield* makeDispatcher(catalog, yield* Layer.build(moduleLayers), moduleOf, heldRoles, setup)
       }),
     ).pipe(Layer.provideMerge(AuthzOutbox.layer))
 }

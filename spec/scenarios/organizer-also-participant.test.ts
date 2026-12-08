@@ -25,7 +25,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: the organizer is
       // books and Kiran as a second admin.
       const asha = yield* Scenario.signUp("Asha")
       const kiran = yield* Scenario.signUp("Kiran")
-      const { space: weekend, member: ashaMember } = yield* asha.api.spaces.create({
+      const created = yield* asha.api.spaces.create({
         headers: {},
         payload: {
           kind: "event",
@@ -35,7 +35,8 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: the organizer is
           displayName: "Asha",
         },
       })
-      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: weekend.id } })
+      const { space: weekend, member: ashaMember } = created
+      const ledger = Scenario.booksOf(created)
       const space = { spaceId: weekend.id }
       const params = { ledgerId: ledger.id }
       const meera = yield* asha.api.members.add({

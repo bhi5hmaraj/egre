@@ -11,6 +11,7 @@ import {
   InviteKind,
   Member,
   MemberId,
+  ModuleId,
   Role,
   Slug,
   Space,
@@ -26,10 +27,17 @@ export const OnSpace = { spaceId: SpaceId }
 // How many rows a list returns at most: a positive whole number.
 export const Limit = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
 
+// What turning modules on returned, by module id: each module's `enable`
+// command's result, encoded with that command's own success schema, or null
+// for a module with nothing to set up (D76). The app knows its modules and
+// gives these a type at its edge.
+export const EnabledModules = Schema.Record(Schema.String, Schema.Unknown)
+
 export const CoreCatalog = {
   // Creates an event or a group in a new org. The caller becomes its owner
-  // and a member with the given handle, linked to their account. Modules are
-  // turned on by their own commands, such as accounting's ledger.open.
+  // and a member with the given handle, linked to their account. It turns on
+  // the modules named, or the app's defaults when none are named, each
+  // through its own command in the same transaction (D76).
   "space.create": {
     effects: ["admin"],
     input: Schema.Struct({
@@ -38,8 +46,15 @@ export const CoreCatalog = {
       name: Schema.NonEmptyString,
       handle: Handle,
       displayName: Schema.NonEmptyString,
+      modules: Schema.optional(Schema.Array(ModuleId)),
     }),
-    success: Schema.Struct({ space: Space, member: Member }),
+    success: Schema.Struct({ space: Space, member: Member, modules: EnabledModules }),
+  },
+  // Turns a module on in a space later (D76).
+  "module.enable": {
+    effects: ["admin"],
+    input: Schema.Struct({ ...OnSpace, module: ModuleId }),
+    success: EnabledModules,
   },
   // Adds a person to a space before they have an account (D47).
   "member.add": {

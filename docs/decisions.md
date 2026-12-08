@@ -1275,6 +1275,7 @@ Accepted · 2026-12-08 · Supersedes D73
 ### D76. The module contract
 
 Accepted · 2026-12-08
+Built · 2026-12-08: "spaces turn modules on". A space lists its modules in `space_modules`. `space.create` turns on the app's defaults (accounting) or the modules named, and `module.enable` turns one on later; each runs the module's `enable` command through nested dispatch, in the same transaction, with a log row that names its parent.
 
 **Context.** A module must plug into every part of the core that a command touches: the catalog, the database, the permission model, the HTTP and MCP edges, and the tests. If each module wires itself in by hand, the wiring differs and the guarantees of the core (D36 to D41) can be skipped.
 

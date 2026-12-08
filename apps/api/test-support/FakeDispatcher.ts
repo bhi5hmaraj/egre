@@ -10,8 +10,9 @@
 // can check what reached dispatch and how each failure maps to a status.
 //
 // The state is in memory: spaces, their ledgers, members, entries and invite
-// tokens, enough for a client to create an event, open its books, add
-// members and record entries.
+// tokens, enough for a client to create an event with its books, add
+// members and record entries. Like the app, it turns accounting on in a new
+// space unless the caller names other modules.
 import {
   type AnyCommand,
   CurrentCommand,
@@ -61,7 +62,8 @@ export class FakeDispatcher extends Context.Service<FakeDispatcher, {
 // The doc each fake command carries. The real docs come with the real
 // commands; MCP tool descriptions come from whichever Dispatcher runs.
 export const fakeDocs: Record<CommandName, string> = {
-  "space.create": "Create an event or a group. You become its owner and a member.",
+  "space.create": "Create an event or a group. You become its owner and a member. Its books open too.",
+  "module.enable": "Turn a module on in an event or a group.",
   "ledger.open": "Open the books of an event or a group.",
   "member.add": "Add a person to an event before they have an account.",
   "member.list": "List the members of an event.",
@@ -112,6 +114,28 @@ const makeFake = () => {
     Effect.suspend(() => {
       const state = ledgers.get(ledgerId)
       return state === undefined ? Effect.fail(new NotFound({ resource: "ledger", id: ledgerId })) : Effect.succeed(state)
+    })
+
+  // Turns accounting on: opens the space's books, and returns the ledger as
+  // the core returns a module's result, encoded.
+  const openBooks = (space: SpaceState) => {
+    const ledger = decode(Catalog["ledger.open"].success, {
+      id: nextId(),
+      spaceId: space.space.id,
+      currency: "INR",
+      status: "open",
+    })
+    ledgers.set(ledger.id, { ledger, space, entries: [] })
+    return Schema.encodeSync(Catalog["ledger.open"].success)(ledger)
+  }
+
+  // What turning these modules on returns, by module id. Only accounting is
+  // known.
+  const turnOn = (space: SpaceState, names: ReadonlyArray<string>) =>
+    Effect.suspend(() => {
+      const unknown = names.find((name) => name !== "accounting")
+      if (unknown !== undefined) return Effect.fail(new InvalidInput({ message: `There is no module "${unknown}"` }))
+      return Effect.succeed(Object.fromEntries(names.map((name) => [name, openBooks(space)] as const)))
     })
 
   const userIdOf = (actor: Actor) =>
@@ -166,8 +190,15 @@ const makeFake = () => {
           email: null,
           userId: userIdOf(actor),
         })
-        spaces.set(space.id, { space, members: [member] })
-        return { space, member }
+        const state = { space, members: [member] }
+        spaces.set(space.id, state)
+        const modules = yield* turnOn(state, input.modules ?? ["accounting"])
+        return { space, member, modules }
+      })),
+    fake("module.enable", (input) =>
+      Effect.gen(function* () {
+        const space = yield* spaceOf(input.spaceId)
+        return yield* turnOn(space, [input.module])
       })),
     fake("ledger.open", (input) =>
       Effect.gen(function* () {

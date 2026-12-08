@@ -87,7 +87,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: a participant jo
     Effect.gen(function* () {
       // Given Asha's retreat, with Ravi on the books but not signed up.
       const asha = yield* Scenario.signUp("Asha")
-      const { space } = yield* asha.api.spaces.create({
+      const created = yield* asha.api.spaces.create({
         headers: {},
         payload: {
           kind: "event",
@@ -97,7 +97,8 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: a participant jo
           displayName: "Asha",
         },
       })
-      const ledger = yield* asha.api.ledgers.open({ headers: {}, payload: { spaceId: space.id } })
+      const { space } = created
+      const ledger = Scenario.booksOf(created)
       const retreat = { spaceId: space.id, ledgerId: ledger.id }
       const params = { ledgerId: ledger.id }
       const ravisMember = yield* asha.api.members.add({

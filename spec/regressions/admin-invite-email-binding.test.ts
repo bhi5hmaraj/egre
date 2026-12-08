@@ -3,7 +3,7 @@
 // claimer: whoever holds the token becomes an admin (organizer and
 // treasurer), with the right to record money.
 import { AccountingObj } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Authz } from "@egre/authz"
 import { Dispatcher, inviteClaim, inviteCreate } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -13,7 +13,7 @@ import { Effect, Exit, Option } from "effect"
 import { asha, createRetreat, meera, stranger } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: admin invites are bound to their email", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("a user other than the invited address cannot claim an admin invite", () =>
       Effect.gen(function* () {
         const { space, ledger } = yield* createRetreat()

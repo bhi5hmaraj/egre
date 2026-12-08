@@ -4,7 +4,7 @@ Egre keeps double-entry books in its accounting module (D75, D76), in `modules/a
 
 ## The entity
 
-Each group and each event is a **space** of the core (D74). The space owns its people, their roles, its invites and its history. When the space's owner turns accounting on (`ledger.open`, `POST /v1/ledgers`), the space gets its own books, called a **ledger** (D2): one ledger per space for now. An org may later have a ledger too, for money it keeps between events. A person is never an entity: a person is a member of the space, and appears in its ledger through accounts that name that member.
+Each group and each event is a **space** of the core (D74). The space owns its people, their roles, its invites and its history. When the space turns accounting on, the space gets its own books, called a **ledger** (D2): one ledger per space for now. The app turns accounting on when the space is made (`space.create`, `POST /v1/spaces`), unless its creator names other modules; the owner can turn it on later (`module.enable`, `POST /v1/spaces/{spaceId}/modules`). Either way the core runs accounting's `ledger.open`, nested in the same transaction (D76), and returns the new ledger with the space. An org may later have a ledger too, for money it keeps between events. A person is never an entity: a person is a member of the space, and appears in its ledger through accounts that name that member.
 
 ## Chart of accounts
 

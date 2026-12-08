@@ -2,7 +2,7 @@
 // idempotency, through Dispatcher.run and Dispatcher.dispatch against a real
 // Postgres and a real OpenFGA.
 import { entryList, entryRecord } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import {
   defineCommand,
   Dispatcher,
@@ -34,7 +34,7 @@ import {
 } from "./fixtures.ts"
 
 layer(commandsTestServers)("dispatch", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("a write logs one row with the actor, the roles held, the input and the result", () =>
       Effect.gen(function* () {
         const { space } = yield* createRetreat()

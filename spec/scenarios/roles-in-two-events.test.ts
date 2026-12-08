@@ -78,10 +78,10 @@ const statusesOn = (person: Person, event: Event) =>
     return result
   })
 
-// An event with its books open.
+// An event with its books open, in one call (D76).
 const newEvent = (owner: Person, slug: string, name: string) =>
   Effect.gen(function* () {
-    const { space } = yield* owner.api.spaces.create({
+    const created = yield* owner.api.spaces.create({
       headers: {},
       payload: {
         kind: "event",
@@ -91,8 +91,7 @@ const newEvent = (owner: Person, slug: string, name: string) =>
         displayName: owner.name,
       },
     })
-    const ledger = yield* owner.api.ledgers.open({ headers: {}, payload: { spaceId: space.id } })
-    return { spaceId: space.id, ledgerId: ledger.id }
+    return { spaceId: created.space.id, ledgerId: Scenario.booksOf(created).id }
   })
 
 layer(Scenario.layer, { excludeTestServices: true })("Scenario: roles in two events", (it) => {

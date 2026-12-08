@@ -163,6 +163,7 @@ const accounting = (effects: ReadonlyArray<EffectTag>, who: Who): Rule => ({
 // to agents, posts and admin commands are not (D39).
 export const rules: { readonly [N in CommandName]: Rule } = {
   "space.create": core(["admin"], signedIn, "result"),
+  "module.enable": core(["admin"], onSpace("can_manage_modules")),
   "member.add": core(["draft"], onSpace("can_manage_members")),
   "member.list": core(["read"], onSpace("can_view_members")),
   "role.grant": core(["admin"], onSpace("can_manage_roles")),

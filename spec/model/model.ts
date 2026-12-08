@@ -13,7 +13,7 @@ import {
   reverse,
   suggestSettlements,
 } from "@egre/accounting"
-import type { Catalog, CommandName } from "@egre/api"
+import { type Catalog, type CommandName, defaultModules, modules as composedModules } from "@egre/api"
 import { type Actor, EntryId } from "@egre/domain"
 import { Result } from "effect"
 import { isWrite, refusal, rolesOf, rules } from "./permissions.ts"
@@ -27,6 +27,7 @@ import {
   type LogRow,
   type Member,
   membersIn,
+  modulesOn,
   type RowChange,
   type Space,
   spaceOf,
@@ -64,6 +65,10 @@ export interface Step {
   readonly state: State
   readonly changes: ReadonlyArray<RowChange>
 }
+
+// The modules the app composes, and those a new space turns on when its
+// creator names none (D76).
+const knownModules = composedModules.map((m) => m.id)
 
 // Every person signed up with the address <their id>@example.com: the test
 // user directory, a fact of the world the model runs in.
@@ -117,6 +122,7 @@ export const logView = (row: LogRow) => ({
   status: row.status,
   error: row.error,
   selfApproved: row.selfApproved,
+  nested: row.nested,
 })
 
 export const actorJson = (actor: Actor) =>
@@ -153,9 +159,11 @@ type Done = {
   readonly state: State
   readonly changes?: ReadonlyArray<RowChange>
   readonly selfApproved?: boolean
+  // The log rows of the commands it ran nested (D76), after its own.
+  readonly nested?: ReadonlyArray<LogRow>
 }
 const fail = (error: string, reason?: string): Fail => (reason === undefined ? { _tag: "fail", error } : { _tag: "fail", error, reason })
-const done = (value: unknown, state: State, extra: Pick<Done, "changes" | "selfApproved"> = {}): Done => ({
+const done = (value: unknown, state: State, extra: Pick<Done, "changes" | "selfApproved" | "nested"> = {}): Done => ({
   _tag: "done",
   value,
   state,
@@ -163,6 +171,7 @@ const done = (value: unknown, state: State, extra: Pick<Done, "changes" | "selfA
 })
 
 interface Context {
+  readonly actor: Actor
   readonly user: string | null
   readonly fresh: Fresh
 }
@@ -198,8 +207,44 @@ const post = (s: State, ledgerId: string, user: string | null, fresh: Fresh, mad
   return done(entryView(entry), { ...s, entries: [...s.entries, entry] }, { selfApproved: entry.selfApproved })
 }
 
+// Turns a module on in a space (D76): its row in space_modules, then its
+// enable command, run nested as the same actor. Accounting's opens the
+// space's books; the nested ledger.open is logged with the roles held
+// before it ran.
+const turnOn = (
+  s: State,
+  spaceId: string,
+  module: string,
+  { actor, user, fresh }: Context,
+): { state: State; value: unknown; changes: ReadonlyArray<RowChange>; nested: ReadonlyArray<LogRow> } => {
+  const on: State = { ...s, modules: [...s.modules, { spaceId, module }] }
+  // A module with nothing to set up.
+  if (module !== "accounting") return { state: on, value: null, changes: [], nested: [] }
+  const ledger: Ledger = { id: fresh.ledgerId ?? "", spaceId }
+  const opened: LogRow = {
+    name: "ledger.open",
+    module: "accounting",
+    spaceId,
+    actor,
+    roles: user === null ? [] : rolesOf(on, user, spaceId),
+    status: "succeeded",
+    error: null,
+    selfApproved: false,
+    nested: true,
+  }
+  return {
+    state: { ...on, ledgers: [...on.ledgers, ledger] },
+    value: ledgerView(ledger),
+    changes: [{ table: "accounting.ledgers", op: "INSERT", rowId: ledger.id }],
+    nested: [opened],
+  }
+}
+
 const bodies: { readonly [N in CommandName]: Body<N> } = {
-  "space.create": (s, input, { user, fresh }) => {
+  "space.create": (s, input, ctx) => {
+    const { user, fresh } = ctx
+    const wanted = [...new Set(input.modules ?? defaultModules)]
+    if (wanted.some((m) => !knownModules.includes(m))) return fail("InvalidInput")
     const space: Space = { id: fresh.spaceId ?? "", kind: input.kind, slug: input.slug, name: input.name }
     const member: Member = {
       id: fresh.memberId ?? "",
@@ -209,19 +254,38 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
       email: null,
       userId: user,
     }
-    const next = withGrant(
+    let next = withGrant(
       { ...s, spaces: [...s.spaces, space], members: [...s.members, member] },
       { spaceId: space.id, userId: user ?? "", role: "owner" },
     )
-    return done({ space: spaceView(space), member: memberView(member) }, next, {
-      changes: [
-        { table: "spaces", op: "INSERT", rowId: space.id },
-        { table: "members", op: "INSERT", rowId: member.id },
-        { table: "members", op: "UPDATE", rowId: member.id },
-      ],
-    })
+    const modules: Record<string, unknown> = {}
+    const changes: Array<RowChange> = [
+      { table: "spaces", op: "INSERT", rowId: space.id },
+      { table: "members", op: "INSERT", rowId: member.id },
+      { table: "members", op: "UPDATE", rowId: member.id },
+    ]
+    const nested: Array<LogRow> = []
+    for (const module of wanted) {
+      const turned = turnOn(next, space.id, module, ctx)
+      next = turned.state
+      modules[module] = turned.value
+      changes.push(...turned.changes)
+      nested.push(...turned.nested)
+    }
+    return done({ space: spaceView(space), member: memberView(member), modules }, next, { changes, nested })
   },
 
+  "module.enable": (s, input, ctx) => {
+    if (!knownModules.includes(input.module)) return fail("InvalidInput")
+    if (!spaceExists(s, input.spaceId)) return fail("NotFound")
+    // Turning a module on twice is a Conflict, not a second set of books.
+    if (modulesOn(s, input.spaceId).includes(input.module)) return fail("Conflict")
+    const turned = turnOn(s, input.spaceId, input.module, ctx)
+    return done({ [input.module]: turned.value }, turned.state, { changes: turned.changes, nested: turned.nested })
+  },
+
+  // Run directly, only in a space that has turned accounting on (step), where
+  // the books are open already: module.enable and space.create run it.
   "ledger.open": (s, input, { fresh }) => {
     if (!spaceExists(s, input.spaceId)) return fail("NotFound")
     // A space keeps one set of books.
@@ -438,7 +502,15 @@ export const step = (s: State, call: Call, fresh: Fresh): Step => {
     ...(entryId === undefined ? {} : { entryId }),
   })
   const body = bodies[call.name] as Body<CommandName>
-  const result: Fail | Done = refused !== undefined ? fail(refused) : body(s, call.input as never, { user, fresh })
+  // D76: a module's write command in a space that has not turned the module
+  // on is Forbidden, after the permission check.
+  const module = rules[call.name].module
+  const moduleOff = module !== null && isWrite(call.name) && spaceId !== null && !modulesOn(s, spaceId).includes(module)
+  const result: Fail | Done = refused !== undefined
+    ? fail(refused)
+    : moduleOff
+    ? fail("Forbidden")
+    : body(s, call.input as never, { actor: call.actor, user, fresh })
   const after = result._tag === "done" ? result.state : s
   // A space known only from the result is logged with the roles the
   // command left the person with there (D50).
@@ -455,8 +527,10 @@ export const step = (s: State, call: Call, fresh: Fresh): Step => {
       status: result._tag === "done" ? "succeeded" : "failed",
       error: result._tag === "done" ? null : result.error,
       selfApproved: result._tag === "done" ? result.selfApproved ?? false : false,
+      nested: false,
     }
     : undefined
+  const nested = result._tag === "done" ? result.nested ?? [] : []
   return {
     outcome: result._tag === "done"
       ? { _tag: "ok", value: result.value }
@@ -464,7 +538,7 @@ export const step = (s: State, call: Call, fresh: Fresh): Step => {
       ? { _tag: "error", error: result.error }
       : { _tag: "error", error: result.error, reason: result.reason },
     allowed: refused === undefined,
-    state: row === undefined ? after : { ...after, log: [...after.log, row] },
+    state: row === undefined ? after : { ...after, log: [...after.log, row, ...nested] },
     changes: result._tag === "done" ? result.changes ?? [] : [],
   }
 }

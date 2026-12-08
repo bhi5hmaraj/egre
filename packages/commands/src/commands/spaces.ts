@@ -1,14 +1,14 @@
 import { Grantee, Tuples } from "@egre/authz"
 import { Members, Spaces } from "@egre/db"
-import { Ids, OrgId, Unauthenticated } from "@egre/domain"
+import { Conflict, Ids, InvalidInput, NotFound, OrgId, Unauthenticated } from "@egre/domain"
 import { Effect } from "effect"
-import { defineCommand, Outbox, signedIn } from "../contract.ts"
+import { defineCommand, ModuleSwitch, Outbox, signedIn } from "../contract.ts"
 import { currentUser, type In, shapeOf } from "./shared.ts"
 
 export const spaceCreate = defineCommand({
   ...shapeOf("space.create"),
-  doc: "Create an event or a group, in a new org. The caller becomes its owner, and a member with the given handle who takes part in it. Modules are turned on by their own commands, such as the one that opens its books.",
-  errors: [Unauthenticated],
+  doc: "Create an event or a group, in a new org. The caller becomes its owner, and a member with the given handle who takes part in it. It turns on the modules named in `modules`, or the app's default modules when that is left out, such as accounting, which opens its books; [] turns none on. Each module sets itself up through its own command, in the same transaction, so either all of it happens or none. An unknown module is InvalidInput. Returns the space, the member, and what each module set up, by module id.",
+  errors: [Unauthenticated, InvalidInput, NotFound, Conflict],
   // The space does not exist until the body makes it.
   scopeOf: (_input, result) => Effect.succeed(result?.space.id ?? null),
   permission: signedIn,
@@ -38,6 +38,12 @@ export const spaceCreate = defineCommand({
         ...Tuples.claim(member.id, userId),
       ],
     })
-    return { space, member }
+    // D76: each module, once, in the order named.
+    const switcher = yield* ModuleSwitch
+    const modules: Record<string, unknown> = {}
+    for (const module of new Set(input.modules ?? switcher.defaults)) {
+      modules[module] = yield* switcher.enable(space.id, module)
+    }
+    return { space, member, modules }
   }),
 })

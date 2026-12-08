@@ -4,7 +4,7 @@
 // invite.create makes one, and every signed-in user who gets the link becomes
 // a participant who sees every expense.
 import { AccountingObj } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Authz } from "@egre/authz"
 import { Dispatcher, inviteCreate } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -13,7 +13,7 @@ import { Effect, Exit } from "effect"
 import { asha, createRetreat, stranger } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: open links are off", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("invite.create refuses an open link on an event that never turned them on", () =>
       Effect.gen(function* () {
         const { space, ledger } = yield* createRetreat()

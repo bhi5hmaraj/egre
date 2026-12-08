@@ -19,7 +19,7 @@ const organizerWithToken = (n: number) =>
   Effect.gen(function* () {
     const { cookie, userId } = yield* EdgeTest.signUp(`organizer${n}@example.com`, password, `Organizer ${n}`)
     const client = yield* EdgeTest.client(cookie)
-    const { space } = yield* client.spaces.create({
+    const created = yield* client.spaces.create({
       headers: {},
       payload: {
         kind: "event",
@@ -29,7 +29,9 @@ const organizerWithToken = (n: number) =>
         displayName: "Asha",
       },
     })
-    const ledger = yield* client.ledgers.open({ headers: {}, payload: { spaceId: space.id } })
+    // The books open in the same call (D76).
+    const { space } = created
+    const ledger = created.modules.accounting!
     const token = yield* EdgeTest.createToken(cookie)
     return { userId, space, ledger, token }
   })

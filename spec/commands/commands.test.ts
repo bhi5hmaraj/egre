@@ -11,7 +11,7 @@ import {
   ledgerExport,
   ledgerOpen,
 } from "@egre/accounting"
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Authz } from "@egre/authz"
 import {
   commandHistory,
@@ -52,8 +52,8 @@ const tickets = (first: Member, ...rest: ReadonlyArray<Member>): EntryForm => ({
 })
 
 layer(commandsTestServers)("commands", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
-    it.effect("space.create makes the space, the owner and the owner's member; ledger.open its books", () =>
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
+    it.effect("space.create makes the space, the owner and the owner's member, and by default its books", () =>
       Effect.gen(function* () {
         const { space, ledger, member } = yield* createRetreat()
         assert.strictEqual(space.slug, "coorg")

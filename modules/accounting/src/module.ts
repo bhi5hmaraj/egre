@@ -20,4 +20,6 @@ export const accountingModule: EgreModule<Books | BooksReader | Ledgers> = {
   roles: accountingRoles,
   layer: accountingLayer,
   api: accountingApi,
+  // Turning accounting on in a space opens its books (D76).
+  enable: "ledger.open",
 }

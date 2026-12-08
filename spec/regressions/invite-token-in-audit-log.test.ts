@@ -4,7 +4,7 @@
 // of invite.create (result) and invite.claim (input) is kept for ever in an
 // insert-only table, and command.history shows it again to anyone who may
 // read the history.
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Dispatcher, commandHistory, inviteClaim, inviteCreate } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { Email } from "@egre/domain"
@@ -13,7 +13,7 @@ import { Effect } from "effect"
 import { asha, commandLogRows, createRetreat, meera } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: invite tokens stay out of the audit trail", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("neither command.history nor command_log holds the plain token", () =>
       Effect.gen(function* () {
         const { space } = yield* createRetreat()

@@ -12,7 +12,14 @@ export interface Space {
   readonly name: string
 }
 
-// The books of one space, once accounting is on in it (ledger.open).
+// A module a space has turned on (D76).
+export interface SpaceModule {
+  readonly spaceId: string
+  readonly module: string
+}
+
+// The books of one space, once accounting is on in it: turning it on runs
+// ledger.open, nested.
 export interface Ledger {
   readonly id: string
   readonly spaceId: string
@@ -81,6 +88,8 @@ export interface LogRow {
   readonly status: "succeeded" | "failed"
   readonly error: string | null
   readonly selfApproved: boolean
+  // Run by another command through dispatch, in its transaction (D76).
+  readonly nested: boolean
 }
 
 // A row change a command leaves in a mutable table (D40).
@@ -94,6 +103,7 @@ export interface State {
   // The clock, in milliseconds: invites expire against it.
   readonly now: number
   readonly spaces: ReadonlyArray<Space>
+  readonly modules: ReadonlyArray<SpaceModule>
   readonly ledgers: ReadonlyArray<Ledger>
   readonly members: ReadonlyArray<Member>
   readonly entries: ReadonlyArray<Entry>
@@ -106,6 +116,7 @@ export interface State {
 export const emptyState = (now: number): State => ({
   now,
   spaces: [],
+  modules: [],
   ledgers: [],
   members: [],
   entries: [],
@@ -116,6 +127,10 @@ export const emptyState = (now: number): State => ({
 
 export const userOf = (actor: Actor): string | null =>
   actor._tag === "user" ? actor.userId : actor._tag === "agent" ? actor.onBehalfOf : null
+
+// The modules a space has turned on, in order.
+export const modulesOn = (s: State, spaceId: string): ReadonlyArray<string> =>
+  s.modules.filter((m) => m.spaceId === spaceId).map((m) => m.module)
 
 export const membersIn = (s: State, spaceId: string | undefined): ReadonlyArray<Member> =>
   s.members.filter((m) => m.spaceId === spaceId)

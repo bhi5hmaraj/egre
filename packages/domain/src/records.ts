@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Model } from "effect/schema"
 import { Actor, EffectTag } from "./actors.ts"
 import { CommandId, InviteId, MemberId, OrgId, SpaceId, UserId } from "./ids.ts"
@@ -57,7 +57,9 @@ export type CommandStatus = typeof CommandStatus.Type
 // One row of the command log (D36, D40, D50, D51, D58). `input`, `result`
 // and `error` are already encoded with the command's own schemas. `module` is
 // the module the command belongs to, or null for the core's (D76). `spaceId`
-// is the space it ran in, when it ran in one.
+// is the space it ran in, when it ran in one. `parentId` is the command that
+// ran this one through dispatch, in the same transaction, such as the
+// space.create that turned a module on (D76); null for a command a caller ran.
 export class CommandLogRecord extends Schema.Class<CommandLogRecord>("CommandLogRecord")({
   id: CommandId,
   name: Schema.NonEmptyString,
@@ -76,6 +78,7 @@ export class CommandLogRecord extends Schema.Class<CommandLogRecord>("CommandLog
   traceId: Schema.NullOr(Schema.String),
   startedAt: Schema.Date,
   finishedAt: Schema.Date,
+  parentId: Schema.NullOr(CommandId).pipe(Schema.withConstructorDefault(Effect.succeed(null))),
 }) {}
 
 export const RowChangeOp = Schema.Literals(["INSERT", "UPDATE", "DELETE"])

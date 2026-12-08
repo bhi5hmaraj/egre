@@ -42,7 +42,7 @@ export class CommandLog extends Context.Service<CommandLog, {
       const sql = yield* PgClient.PgClient
 
       const columns = sql.literal(
-        "id, name, module, space_id, actor, roles, input, effects, status, result, error, self_approved, request_id, idempotency_key, trace_id, started_at, finished_at",
+        "id, name, module, space_id, actor, roles, input, effects, status, result, error, self_approved, request_id, idempotency_key, trace_id, started_at, finished_at, parent_id",
       )
       const changeColumns = sql.literal(
         "id, table_name, row_id, space_id, op, old_row, new_row, command_id, txid, db_user, at",
@@ -73,6 +73,7 @@ export class CommandLog extends Context.Service<CommandLog, {
               traceId: record.traceId,
               startedAt: record.startedAt,
               finishedAt: record.finishedAt,
+              parentId: record.parentId,
             })
           }`.pipe(
           Effect.catchIf(isUniqueViolation("command_log_idempotency_unique"), () =>

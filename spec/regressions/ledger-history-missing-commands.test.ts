@@ -4,7 +4,7 @@
 // ran), so the claim that made someone an admin of the event, and the event's
 // creation, were not in the event's history, and the claim row recorded no
 // roles. They now name their space from their result (scopeOf).
-import { modules } from "@egre/api"
+import { defaultModules, modules } from "@egre/api"
 import { Dispatcher, commandHistory, inviteClaim, inviteCreate } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { Email } from "@egre/domain"
@@ -13,7 +13,7 @@ import { Effect } from "effect"
 import { asha, createRetreat, meera } from "../commands/fixtures.ts"
 
 layer(commandsTestServers)("regression: the space's history lists every write in the space", (it) => {
-  it.layer(commandsTestLayer(modules), { buildPerTest: true })((it) => {
+  it.layer(commandsTestLayer(modules, { defaultModules }), { buildPerTest: true })((it) => {
     it.effect("the claim of an admin invite, and the event's creation, are in the event's history", () =>
       Effect.gen(function* () {
         const { space } = yield* createRetreat()

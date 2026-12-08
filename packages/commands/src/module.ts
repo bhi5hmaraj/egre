@@ -4,7 +4,7 @@
 // another module (spec/structure/dependencies.test.ts).
 import { modFilePath, readModFile } from "@egre/authz"
 import type { Members, Spaces } from "@egre/db"
-import type { Ids } from "@egre/domain"
+import { type Ids, ModuleId } from "@egre/domain"
 import { Effect, type Layer, Schema } from "effect"
 import type { SqlClient } from "effect/sql"
 import * as Path from "node:path"
@@ -40,6 +40,13 @@ export interface EgreModule<Services = never> {
   readonly layer: Layer.Layer<Services, never, CoreServices>
   // Its HTTP routes and the statuses of its own errors (`@egre/commands/edge`).
   readonly api: ModuleApi
+  // The name of its own command that sets it up in a space, such as
+  // accounting's ledger.open. Turning the module on runs it through
+  // dispatch, nested in the command that turns it on, with the input
+  // { spaceId } (D76). Composing the app checks that the command is the
+  // module's, writes, and takes that input. None: turning it on only
+  // records it.
+  readonly enable?: string
 }
 
 // Two commands of the composed catalog have the same name. `owner` is the
@@ -86,6 +93,43 @@ export const checkModelFiles = (
       const file = fileURLToPath(module.authz)
       if (!listed.has(Path.resolve(file))) {
         return yield* new ModelFileMissing({ module: module.id, file: Path.relative(root, file) })
+      }
+    }
+  })
+
+// A module's id, its `enable` command or a default module is wrong, so the
+// app cannot turn the module on as D76 says.
+export class ModuleMisconfigured extends Schema.TaggedError<ModuleMisconfigured>()("ModuleMisconfigured", {
+  module: Schema.String,
+  message: Schema.String,
+}) {}
+
+// Any space id: `enable` commands must take an input of this shape.
+const probe = { spaceId: "00000000-0000-7000-8000-000000000000" }
+
+// Each module's id is a ModuleId, its `enable` command, if any, is one of
+// its own commands that writes and takes { spaceId }, and every default
+// module is one of the modules (D76).
+export const checkModules = (
+  modules: ReadonlyArray<EgreModule>,
+  defaults: ReadonlyArray<string>,
+): Effect.Effect<void, ModuleMisconfigured> =>
+  Effect.gen(function* () {
+    for (const module of modules) {
+      const wrong = (message: string) => new ModuleMisconfigured({ module: module.id, message })
+      if (!Schema.is(ModuleId)(module.id)) return yield* wrong("Its id is not a ModuleId")
+      if (module.enable === undefined) continue
+      const command = module.commands.find((c) => c.name === module.enable)
+      if (command === undefined) return yield* wrong(`Its enable command ${module.enable} is not one of its commands`)
+      if (command.effects.every((tag) => tag === "read")) {
+        return yield* wrong(`Its enable command ${module.enable} only reads`)
+      }
+      const input = Schema.decodeUnknownExit(command.input as Schema.Codec<unknown, unknown>)(probe)
+      if (input._tag === "Failure") return yield* wrong(`Its enable command ${module.enable} does not take { spaceId }`)
+    }
+    for (const id of defaults) {
+      if (!modules.some((module) => module.id === id)) {
+        return yield* new ModuleMisconfigured({ module: id, message: "A default module that the app does not compose" })
       }
     }
   })
