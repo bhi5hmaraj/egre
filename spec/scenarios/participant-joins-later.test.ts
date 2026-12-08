@@ -93,13 +93,13 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: a participant jo
       assert.isNull(ravisMember.userId)
 
       // And his ₹12,000 ticket, and two payments of ₹5,000 and ₹4,000.
-      const ravi_ = ref(ravisMember)
+      const ravisRef = ref(ravisMember)
       const hdfc = { _tag: "Bank", name: Slug.make("hdfc") } as const
       yield* asha.api.entries.record({
         params,
         headers: {},
         payload: {
-          form: { _tag: "charge", ...day("2026-01-05"), payee: "Tickets", lines: [{ member: ravi_, amount: rupees(12_000) }] },
+          form: { _tag: "charge", ...day("2026-01-05"), payee: "Tickets", lines: [{ member: ravisRef, amount: rupees(12_000) }] },
         },
       })
       for (const [date, amount] of [["2026-01-10", 5_000], ["2026-01-25", 4_000]] as const) {
@@ -107,7 +107,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: a participant jo
           params,
           headers: {},
           payload: {
-            form: { _tag: "payment", ...day(date), payee: "Ravi", member: ravi_, amount: rupees(amount), receivedBy: hdfc },
+            form: { _tag: "payment", ...day(date), payee: "Ravi", member: ravisRef, amount: rupees(amount), receivedBy: hdfc },
           },
         })
       }
