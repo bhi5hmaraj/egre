@@ -9,7 +9,7 @@ export class FgaConfig extends Context.Service<
     // The preshared key, when OpenFGA requires one (D28).
     readonly apiToken: Option.Option<Redacted.Redacted>
     readonly storeId: string
-    // When absent, the layer writes authz/model.fga to the store at startup,
+    // When absent, the layer writes the model of fga.mod to the store at startup,
     // unless the latest model there is already the same, and uses that.
     readonly modelId: Option.Option<string>
   }

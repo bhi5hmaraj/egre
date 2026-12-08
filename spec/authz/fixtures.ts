@@ -1,6 +1,7 @@
 // Readable ids for the permission scenarios. Each test has its own store, so
 // fixed ids do not collide.
-import { BankImportId, EntryId, LedgerId, MemberId, OrgId, ReceiptId, UserId } from "@egre/domain"
+import { BankImportId, ReceiptId } from "@egre/accounting"
+import { EntryId, LedgerId, MemberId, OrgId, SpaceId, UserId } from "@egre/domain"
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`
 
@@ -21,10 +22,25 @@ export const users = {
 }
 
 export const org = OrgId.make(uuid(0x0100))
+// Each event or group is a space, which holds its people, and the space's
+// ledger, which holds its books (D74).
+export const spaces = {
+  coorg: SpaceId.make(uuid(0x0211)),
+  hampi: SpaceId.make(uuid(0x0212)),
+  flat: SpaceId.make(uuid(0x0213)),
+  // A picnic keeps no books, so it has no ledger.
+  picnic: SpaceId.make(uuid(0x0214)),
+}
 export const ledgers = {
   coorg: LedgerId.make(uuid(0x0201)),
   hampi: LedgerId.make(uuid(0x0202)),
   flat: LedgerId.make(uuid(0x0203)),
+}
+// Where each one's roles are held.
+export const scopes = {
+  coorg: { space: spaces.coorg, ledger: ledgers.coorg },
+  hampi: { space: spaces.hampi, ledger: ledgers.hampi },
+  flat: { space: spaces.flat, ledger: ledgers.flat },
 }
 export const members = {
   coorgRavi: MemberId.make(uuid(0x0301)),

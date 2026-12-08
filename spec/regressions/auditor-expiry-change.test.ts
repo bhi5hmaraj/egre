@@ -4,12 +4,13 @@
 // old grant stays in force.
 import { Authz, Grantee, Obj, Tuples } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
-import { LedgerId, UserId } from "@egre/domain"
+import { LedgerId, SpaceId, UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { DateTime, Effect, Exit } from "effect"
 import { TestClock } from "effect/testing"
 
 const ledger = LedgerId.make("00000000-0000-4000-8000-000000000201")
+const space = SpaceId.make("00000000-0000-4000-8000-000000000211")
 const sponsor = UserId.make("sponsor")
 const at = (iso: string) => TestClock.setTime(DateTime.toEpochMillis(DateTime.makeUnsafe(iso)))
 
@@ -47,7 +48,7 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("auditor expiry can be se
         const old = Tuples.auditor(ledger, sponsor)
         const next = Tuples.auditor(ledger, sponsor, DateTime.makeUnsafe("2027-02-01T00:00:00Z"))
         const filler = Array.from({ length: 120 }, (_, i) =>
-          Tuples.role(ledger, "participant", Grantee.user(UserId.make(`p${i}`)))).flat()
+          Tuples.role({ space, ledger }, "participant", Grantee.user(UserId.make(`p${i}`)))).flat()
         yield* authz.write(old)
         const large = yield* authz.apply({ deletes: old, writes: [...next, ...filler] }).pipe(Effect.exit)
         yield* authz.delete([...next, ...filler])

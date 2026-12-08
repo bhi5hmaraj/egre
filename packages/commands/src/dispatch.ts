@@ -1,6 +1,6 @@
 // dispatch: the one way a command runs (D36). The steps and their order are
 // in contract.ts, above DispatcherShape.
-import { Authz, type FgaType, type RelationOf, type TupleKey } from "@egre/authz"
+import { Authz, scopeOfLedger, spaceOfLedger, type TupleKey } from "@egre/authz"
 import { CommandLog, Db, Invites, Ledgers, Members } from "@egre/db"
 import {
   Actor,
@@ -176,7 +176,8 @@ export const makeDispatcher = Effect.fnUntraced(function* (
 
   const roleReader = RoleReader.of({
     owners: Effect.fn("RoleReader.owners")(function* (ledgerId: LedgerId) {
-      const object = `ledger:${ledgerId}`
+      // S3 bridge: the ledger's space has its id (spaceOfLedger).
+      const object = `space:${spaceOfLedger(ledgerId)}`
       const direct = yield* authz.read({ relation: "owner", object })
       // owner: [user] or admin from org; an org's admin: [user] or owner.
       const orgs = (yield* authz.read({ relation: "org", object })).map((t) => t.user)
@@ -241,7 +242,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
         case "Check": {
           if (userId === null) return
           const { relation, object } = permission.check(input)
-          return yield* authz.require(userId, relation as RelationOf<FgaType>, object)
+          return yield* authz.require(userId, relation, object)
         }
       }
     })
@@ -317,7 +318,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       const ledgerId = command.ledgerOf(input, undefined) as LedgerId | null
       const startedAt = yield* now
       // D50: the roles held when the command ran, kept even if they change.
-      const roles = userId !== null && ledgerId !== null ? [...(yield* authz.roles(userId, ledgerId))] : []
+      const roles = userId !== null && ledgerId !== null ? [...(yield* authz.roles(userId, scopeOfLedger(ledgerId)))] : []
       const row = {
         id,
         name: command.name,
@@ -343,7 +344,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
           ? roles
           : userId === null || resultLedger === null
           ? []
-          : [...(yield* authz.roles(userId, resultLedger, { contextualTuples: written }))]
+          : [...(yield* authz.roles(userId, scopeOfLedger(resultLedger), { contextualTuples: written }))]
         const encoded = yield* Schema.encodeUnknownEffect(command.success as Schema.Codec<unknown, unknown>)(result).pipe(
           Effect.orDie,
         )

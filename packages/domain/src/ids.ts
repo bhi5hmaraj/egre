@@ -3,7 +3,7 @@ import { uuidV7Unsafe } from "effect/crypto/SecureRandom"
 
 // Ids are UUIDv7 strings (D32). Each kind has its own brand so that ids of
 // different kinds cannot be mixed up (D59).
-const Uuid = Schema.String.pipe(
+export const Uuid = Schema.String.pipe(
   Schema.check(Schema.isPattern(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)),
 )
 
@@ -44,10 +44,6 @@ export const DraftId = Uuid.pipe(Schema.brand("DraftId"))
 export type DraftId = typeof DraftId.Type
 export const OrgId = Uuid.pipe(Schema.brand("OrgId"))
 export type OrgId = typeof OrgId.Type
-export const ReceiptId = Uuid.pipe(Schema.brand("ReceiptId"))
-export type ReceiptId = typeof ReceiptId.Type
-export const BankImportId = Uuid.pipe(Schema.brand("BankImportId"))
-export type BankImportId = typeof BankImportId.Type
 
 // UUIDv7 ids for new rows (D32, D55). Services take their ids from here, so
 // tests can make them predictable.

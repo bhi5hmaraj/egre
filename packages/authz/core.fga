@@ -1,0 +1,44 @@
+module core
+
+# The core of Egre's permission model (D74, D75): people, orgs and spaces.
+# Modules add their own types in their own files, and fga.mod at the root of
+# the repository lists every file (D76).
+
+# A person with an Egre account.
+type user
+
+# A community that runs events and groups. Org roles reach into its spaces.
+type org
+  relations
+    define owner: [user]
+    define admin: [user] or owner
+    # Sees what modules show the org's finance people, such as the full books
+    # of every ledger in the org (accounting). Changes nothing.
+    define finance: [user] or owner
+    define member: [user] or admin or finance
+
+# An event or a group: the people who coordinate together (D74). Every role
+# is a relation between a user and one space, so the same user can hold
+# different roles in different spaces, and several roles in one (D50).
+# Modules inherit these roles: accounting's ledger reads them from its space.
+type space
+  relations
+    define org: [org]
+
+    # Roles
+    define owner: [user] or admin from org
+    define organizer: [user] or owner
+    define participant: [user, member#user]
+
+    # Actions
+    define can_manage_members: organizer
+    define can_manage_roles: owner
+    define can_close: owner
+
+# A person's place in one space. It exists before the person signs up (D47).
+# Its user is set when an invite is claimed, so every tuple that names
+# member:x#user starts to apply to that user with no rewrite.
+type member
+  relations
+    define space: [space]
+    define user: [user]

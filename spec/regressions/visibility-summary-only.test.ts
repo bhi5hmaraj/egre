@@ -3,13 +3,14 @@
 // `ledger#participant` as summary_viewer, but no VisibilityGrant writes it,
 // so the only way to give participants the summary without the expense
 // lines is to make the summary public to everyone.
-import { Authz, Grantee, Obj, VisibilityGrant } from "@egre/authz"
+import { Authz, Grantee, Obj, Tuples, VisibilityGrant } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
-import { LedgerId, UserId } from "@egre/domain"
+import { LedgerId, SpaceId, UserId } from "@egre/domain"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 
 const ledger = LedgerId.make("00000000-0000-4000-8000-000000000201")
+const space = SpaceId.make("00000000-0000-4000-8000-000000000211")
 const ravi = UserId.make("ravi")
 const stranger = UserId.make("stranger")
 
@@ -19,7 +20,8 @@ layer(OpenFgaTest.container, { timeout: "2 minutes" })("visibility: totals only 
       Effect.gen(function* () {
         const authz = yield* Authz
         const all = VisibilityGrant.literals
-        yield* authz.grantRole(ledger, "participant", Grantee.user(ravi))
+        yield* authz.write(Tuples.ledgerInSpace(ledger, space))
+        yield* authz.grantRole({ space, ledger }, "participant", Grantee.user(ravi))
         const found: Array<ReadonlyArray<string>> = []
         for (let mask = 0; mask < 1 << all.length; mask++) {
           const grants = all.filter((_, i) => (mask & (1 << i)) !== 0)

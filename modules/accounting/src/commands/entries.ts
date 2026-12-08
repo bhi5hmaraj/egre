@@ -1,8 +1,9 @@
-import { Obj, Tuples } from "@egre/authz"
+import { Obj } from "@egre/authz"
 import { check, CurrentCommand, Outbox } from "@egre/commands"
 import { Members } from "@egre/db"
 import { Conflict, type LedgerId, type MemberId, NotFound, type UserId } from "@egre/domain"
 import { Effect } from "effect"
+import { AccountingObj, AccountingTuples } from "../authz.ts"
 import { Books } from "../Books.ts"
 import { BooksReader, defineAccountingCommand } from "../contract.ts"
 import { InvalidEntry, PeriodClosed, Unbalanced } from "../errors.ts"
@@ -41,7 +42,7 @@ const afterPosting = (entry: Entry, flagged: boolean) =>
     const outbox = yield* Outbox
     if (flagged) yield* current.flagSelfApproved
     yield* outbox.enqueue({
-      writes: Tuples.entry({
+      writes: AccountingTuples.entry({
         id: entry.id,
         ledgerId: entry.ledgerId,
         spending: isSpending(entry.postings),
@@ -87,9 +88,9 @@ export const entryReverse = defineAccountingCommand({
   doc: "Post the negation of an entry, with a reason (D3, D40). It keeps the entry's date, so the books of a past event stay in its period. Record the corrected entry with entry.record.",
   errors: [NotFound, PeriodClosed, Conflict, InvalidEntry],
   ledgerOf: (input) => input.ledgerId,
-  // The model's own rule for reversing (authz/model.fga). An entry that does
+  // The model's own rule for reversing (accounting.fga). An entry that does
   // not exist is Forbidden, so its existence does not leak.
-  permission: check("can_reverse", (input: In<"entry.reverse">) => Obj.entry(input.entryId)),
+  permission: check("can_reverse", (input: In<"entry.reverse">) => AccountingObj.entry(input.entryId)),
   run: Effect.fn("entry.reverse")(function* (input: In<"entry.reverse">) {
     const books = yield* Books
     const current = yield* CurrentCommand

@@ -1,39 +1,26 @@
-model
-  schema 1.1
+module accounting
 
-# A person with an Egre account.
-type user
+# The accounting module's permissions (D75, D76): ledgers and what is in them.
 
-# A community that runs events and groups. Org roles reach into its ledgers.
-type org
+# An org's finance people audit the books of every space in the org. A ledger
+# cannot follow two links (space, then org), so the space passes it on.
+extend type space
   relations
-    define owner: [user]
-    define admin: [user] or owner
-    # Sees the full books of every ledger in the org, changes nothing.
-    define finance: [user] or owner
-    define member: [user] or admin or finance
+    define finance: finance from org
 
-# A person's place in one ledger. It exists before the person signs up
-# (D47). Its user is set when an invite is claimed, so every tuple that names
-# member:x#user starts to apply to that user with no rewrite.
-type member
-  relations
-    define ledger: [ledger]
-    define user: [user]
-
-# A group or an event: one set of books. Every role is a relation between a
-# user and one ledger, so the same user can hold different roles in
-# different ledgers, and several roles in one (D50).
+# The books of one space (D74). Owner, organizer and participant are the
+# space's roles, read through the ledger's space. Treasurer, auditor and the
+# visibility settings belong to the ledger.
 type ledger
   relations
-    define org: [org]
+    define space: [space]
 
     # Roles
-    define owner: [user] or admin from org
-    define organizer: [user] or owner
+    define owner: owner from space
+    define organizer: organizer from space
+    define participant: participant from space
     define treasurer: [user] or owner
-    define auditor: [user, user with before_expiry] or finance from org
-    define participant: [user, member#user]
+    define auditor: [user, user with before_expiry] or finance from space
 
     # Visibility. The owner sets the policy by writing or deleting tuples on
     # these relations. A userset such as ledger:x#participant grants a whole
@@ -51,13 +38,10 @@ type ledger
     define can_submit_expense: participant or organizer or treasurer
     define can_approve_expense: organizer or treasurer
     define can_record_money: treasurer
-    define can_manage_members: organizer
-    define can_manage_roles: owner
     define can_change_visibility: owner
     define can_issue_receipt: treasurer
     define can_import_statement: treasurer
     define can_export_full: expense_viewer and member_detail_viewer
-    define can_close: owner
 
 # A journal entry. Every entry has a ledger. An entry that spends money or
 # brings it in from outside also has spending_of, which lets expense viewers

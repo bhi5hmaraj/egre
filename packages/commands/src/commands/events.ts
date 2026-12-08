@@ -1,4 +1,4 @@
-import { Grantee, Tuples, VisibilityPolicy } from "@egre/authz"
+import { Grantee, spaceOfLedger, Tuples, VisibilityPolicy } from "@egre/authz"
 import { Ledgers, Members } from "@egre/db"
 import { Ids, OrgId, Unauthenticated } from "@egre/domain"
 import { Effect } from "effect"
@@ -28,14 +28,18 @@ export const eventCreate = defineCommand({
       .create({ ledgerId: ledger.id, handle: input.handle, displayName: input.displayName, email: null })
       .pipe(Effect.orDie)
     const member = yield* members.linkUser(created.id, userId).pipe(Effect.orDie)
+    // S3 bridge: the event's space has no row yet and takes the ledger's id.
+    // The space holds the people, and the ledger reads their roles from it.
+    const space = spaceOfLedger(ledger.id)
     yield* outbox.enqueue({
       writes: [
-        ...Tuples.ledgerInOrg(ledger.id, orgId),
-        ...Tuples.role(ledger.id, "owner", Grantee.user(userId)),
+        ...Tuples.spaceInOrg(space, orgId),
+        ...Tuples.ledgerInSpace(ledger.id, space),
+        ...Tuples.spaceRole(space, "owner", Grantee.user(userId)),
         // Participants of an event see its expenses (D16).
         ...Tuples.visibility(ledger.id, VisibilityPolicy.event),
-        ...Tuples.member(ledger.id, member.id),
-        ...Tuples.role(ledger.id, "participant", Grantee.member(member.id)),
+        ...Tuples.member(space, member.id),
+        ...Tuples.spaceRole(space, "participant", Grantee.member(member.id)),
         ...Tuples.claim(member.id, userId),
       ],
     })

@@ -4,7 +4,7 @@
 // roles, so afterwards nobody can ever manage roles, change visibility or
 // close the event.
 import { modules } from "@egre/api"
-import { Authz, Obj } from "@egre/authz"
+import { Authz, Obj, spaceOfLedger } from "@egre/authz"
 import { Dispatcher, roleRevoke } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
 import { assert, layer } from "@effect/vitest"
@@ -20,8 +20,9 @@ layer(commandsTestServers)("regression: an event keeps an owner", (it) => {
           .run(roleRevoke, { ledgerId: ledger.id, userId: asha.userId, role: "owner" }, asha)
           .pipe(Effect.exit)
         const authz = yield* Authz
-        const canManage = yield* authz.check(asha.userId, "can_manage_roles", Obj.ledger(ledger.id))
-        const canClose = yield* authz.check(asha.userId, "can_close", Obj.ledger(ledger.id))
+        const space = Obj.space(spaceOfLedger(ledger.id))
+        const canManage = yield* authz.check(asha.userId, "can_manage_roles", space)
+        const canClose = yield* authz.check(asha.userId, "can_close", space)
         console.log("revoke:", String(revoke), "can_manage_roles:", canManage, "can_close:", canClose)
         assert.isTrue(canManage, "the event has no owner left")
         assert.isTrue(canClose)
@@ -30,7 +31,7 @@ layer(commandsTestServers)("regression: an event keeps an owner", (it) => {
         yield* grant(ledger.id, meera, "owner")
         yield* (yield* Dispatcher).run(roleRevoke, { ledgerId: ledger.id, userId: asha.userId, role: "owner" }, asha)
         assert.isFalse(yield* authz.check(asha.userId, "owner", Obj.ledger(ledger.id)))
-        assert.isTrue(yield* authz.check(meera.userId, "can_manage_roles", Obj.ledger(ledger.id)))
+        assert.isTrue(yield* authz.check(meera.userId, "can_manage_roles", space))
       }))
   })
 })

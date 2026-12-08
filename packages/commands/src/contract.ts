@@ -1,7 +1,7 @@
 // The shape every command has, and what dispatch promises (D36, D37, D39, D51).
 // Wave 2 implements dispatch, the outbox and the first commands against this
 // file. Change it only with the lead (D70).
-import type { FgaObject, FgaType, RelationOf, TupleKey } from "@egre/authz"
+import type { FgaObject, RelationsOf, TupleKey } from "@egre/authz"
 import type { CommandLog, Invites, Ledgers, Members } from "@egre/db"
 
 import {
@@ -64,7 +64,7 @@ export class UserDirectory extends Context.Service<UserDirectory, {
 // Who holds a role, as OpenFGA has it now (D50). For the rules about roles
 // that a permission check cannot express, such as keeping an owner.
 export class RoleReader extends Context.Service<RoleReader, {
-  // The users who own the ledger, as authz/model.fga defines owner: by an
+  // The users who own the ledger's space, as core.fga defines owner: by an
   // owner tuple on it (direct), or as an admin or owner of its org.
   readonly owners: (ledgerId: LedgerId) => Effect.Effect<{
     readonly direct: ReadonlyArray<UserId>
@@ -103,7 +103,7 @@ export type ServicesFor<T extends EffectTag, M extends ModuleCapabilities = NoMo
 // A relation the user must hold on an object, taken from the input.
 export interface Check<I> {
   readonly _tag: "Check"
-  readonly check: (input: I) => { readonly relation: string; readonly object: FgaObject<FgaType> }
+  readonly check: (input: I) => { readonly relation: string; readonly object: FgaObject }
 }
 // Any signed-in user, such as `invite.claim` or `event.create`. The body
 // decides the rest.
@@ -112,9 +112,10 @@ export interface SignedIn {
 }
 export type Permission<I> = Check<I> | SignedIn
 
-export const check = <T extends FgaType, I>(
-  relation: RelationOf<T>,
-  object: (input: I) => FgaObject<T>,
+// The object may be of a core type or of a module's (D76).
+export const check = <O extends FgaObject, I>(
+  relation: NoInfer<RelationsOf<O>>,
+  object: (input: I) => O,
 ): Check<I> => ({ _tag: "Check", check: (input) => ({ relation, object: object(input) }) })
 export const signedIn: SignedIn = { _tag: "SignedIn" }
 
