@@ -1,20 +1,43 @@
 # Egre
 
-Egre (from *egregore*, the shared being a group makes) keeps the money of groups and events. It does what an expense-splitting app does, and it keeps real double-entry books underneath, so that organizers can run an event's funds in the open.
+Egre (from *egregore*, the shared being a group makes) is a platform for group coordination: the shared base that groups run on. A group might be a set of friends, a retreat, a festival or a community. People in it hold roles, do things together and need to trust what the others did.
+
+Egre gives every such group one shared base:
+
+- **Spaces**: a group or an event. A space owns its people, their roles and the invites (D74).
+- **Commands**: every change goes through one `dispatch` function. It checks permissions, records who acted (a person, a job or an agent) and writes the audit trail. Nothing changes any other way.
+- **Permissions**: one OpenFGA model, split by module, answers "who may do what here".
+- **Agents as members**: agents use the same commands through MCP, and the same rules hold them.
+
+On that base sit **modules**. Each module solves one kind of coordination and brings its own commands, tables, permission rules and tests (D75, D76). A space turns on the modules it needs.
+
+## Money is the first module
+
+Money is where groups lose trust first, so it comes first. The accounting module does what an expense-splitting app does, and keeps real double-entry books underneath, so that organizers can run an event's funds in the open.
 
 - **Groups**: friends, flatmates and trips. Add an expense, split it, see who owes whom, settle up.
 - **Events**: retreats, festivals and community gatherings. Organizers hold and spend money, participants pay tickets or give on a sliding scale, and everyone sees where the money went.
 - **Orgs**: a community that runs many events, with shared people, roles and branding.
 
-Every group and event has its own books. Every number in the app comes from entries whose postings sum to zero, so any balance can be traced back to the entries that make it.
+Every ledger belongs to a space. Every number comes from entries whose postings sum to zero, so any balance can be traced back to the entries that make it.
+
+Later modules use the same base, for example schedules and sessions, tasks and shifts, or decisions and votes. They come only when a real group needs them. None is planned yet.
+
+## Stance
+
+- **Open by default.** People in a group can see what was done and who did it. Hiding something is a choice the group makes on purpose.
+- **Trust comes from the record.** History is never edited. Mistakes are fixed by new entries that undo old ones.
+- **The database holds the rules.** The most important rules are also checked by Postgres, so a bug in the app cannot break them.
+- **Agents help, people decide.** Agents can draft anything. They cannot move money or change roles on their own.
+- **Small core, real modules.** The core knows people, roles, spaces and commands. It knows nothing about money. Each module stays in its own lane.
 
 ## Status
 
-Design. No code yet. The first release reconciles one past retreat (D49).
+Slice 1 is built: the accounting module, its commands, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). The split into core and modules is in progress ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)).
 
 ## Stack
 
-One backend serves every client (D19): a TypeScript modular monolith written with Effect 4 (D53 to D60), on Node 24, with PostgreSQL through Effect SQL, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The ledger core is a pure TypeScript package that the server and the clients share. Every write is a command run through one `dispatch` function, which checks permissions, records the actor and writes the audit trail (D36 to D41). People, jobs and agents (through MCP, D44) all use the same commands. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
+One backend serves every client (D19): a TypeScript modular monolith written with Effect 4 (D53 to D60), on Node 24, with PostgreSQL through Effect SQL, OpenFGA for permissions and pg-boss for jobs. It is hosted in its own Railway project. The core lives in `packages/`, and each module lives in `modules/` (accounting is in `modules/accounting`). Every write is a command run through one `dispatch` function, which checks permissions, records the actor and writes the audit trail (D36 to D41). People, jobs and agents (through MCP, D44) all use the same commands. The reasons, the alternatives and their trade-offs are in [docs/decisions.md](docs/decisions.md).
 
 ## Documents
 
@@ -26,6 +49,7 @@ One backend serves every client (D19): a TypeScript modular monolith written wit
 | [docs/authz.md](docs/authz.md) | Roles, permissions and visibility, with OpenFGA |
 | [docs/bank-import.md](docs/bank-import.md) | Importing bank statements and categorizing them with Jev |
 | [docs/testing.md](docs/testing.md) | How Egre is tested: properties, model-based tests, scenarios, faults and database guards |
+| [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md) | The plan for splitting Egre into a core and modules |
 | [docs/decisions.md](docs/decisions.md) | Every important decision: context, alternatives, trade-offs and the choice. Open questions |
 | [authz/model.fga](authz/model.fga) | The OpenFGA model, tested by [authz/model.fga.yaml](authz/model.fga.yaml) |
 
