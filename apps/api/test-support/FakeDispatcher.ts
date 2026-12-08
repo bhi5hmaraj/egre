@@ -8,6 +8,9 @@
 //  - bodies see the actor through CurrentCommand.
 // It also records every call and can be told to fail the next one, so tests
 // can check what reached dispatch and how each failure maps to a status.
+// It is a SpaceReader too, over the same state: a person's spaces are the
+// ones where a member is linked to them, with no roles, and any other space
+// is Forbidden. The space reads run no command, so they are not calls.
 //
 // The state is in memory: spaces, their ledgers, members, entries and invite
 // tokens, enough for a client to create an event with its books, add
@@ -20,6 +23,7 @@ import {
   Dispatcher,
   defineCommand,
   signedIn,
+  SpaceReader,
 } from "@egre/commands"
 import {
   type Actor,
@@ -51,10 +55,13 @@ export class FakeDispatcher extends Context.Service<FakeDispatcher, {
 }>()("egre/api/test-support/FakeDispatcher") {
   // The fake as both the Dispatcher and its control. Each build has its own
   // state.
-  static readonly layer: Layer.Layer<Dispatcher | FakeDispatcher> = Layer.effectContext(
+  static readonly layer: Layer.Layer<Dispatcher | FakeDispatcher | SpaceReader> = Layer.effectContext(
     Effect.sync(() => {
       const fake = makeFake()
-      return Context.make(Dispatcher, fake.dispatcher).pipe(Context.add(FakeDispatcher, fake.control))
+      return Context.make(Dispatcher, fake.dispatcher).pipe(
+        Context.add(FakeDispatcher, fake.control),
+        Context.add(SpaceReader, fake.reader),
+      )
     }),
   )
 }
@@ -330,6 +337,29 @@ const makeFake = () => {
       }),
   })
 
+  // A space as the reader shows it: accounting's view is its ledger.
+  const viewOf = (state: SpaceState) => {
+    const books = [...ledgers.values()].find((ledger) => ledger.space === state)
+    return {
+      space: state.space,
+      roles: [],
+      modules: books === undefined ? {} : { accounting: Schema.encodeSync(Catalog["ledger.open"].success)(books.ledger) },
+    }
+  }
+  const isMemberOf = (actor: Actor) => (state: SpaceState) =>
+    state.members.some((member) => member.userId !== null && member.userId === userIdOf(actor))
+
+  const reader = SpaceReader.of({
+    list: (actor) => Effect.sync(() => [...spaces.values()].filter(isMemberOf(actor)).reverse().map(viewOf)),
+    get: (actor, spaceId) =>
+      Effect.suspend(() => {
+        const state = spaces.get(spaceId)
+        return state !== undefined && isMemberOf(actor)(state)
+          ? Effect.succeed(viewOf(state))
+          : Effect.fail(new Forbidden({ action: "view", object: `space:${spaceId}` }))
+      }),
+  })
+
   const control = FakeDispatcher.of({
     calls: Effect.sync(() => [...calls]),
     failNext: (error) =>
@@ -338,5 +368,5 @@ const makeFake = () => {
       }),
   })
 
-  return { dispatcher, control }
+  return { dispatcher, control, reader }
 }

@@ -1,9 +1,9 @@
 // The HTTP API: routes shaped by resource (D19, D36), each calling exactly one
-// command. Payloads and successes are the catalog's own schemas, split
-// between path and body, so routes and commands cannot drift (D59). This
-// file is the contract that the typed client shares: no server code here.
+// command, except the two space reads, which run none (SpaceReader).
+// Payloads and successes are the catalog's own schemas, split between path
+// and body, so routes and commands cannot drift (D59). This file is the contract that the typed client shares: no server code here.
 import { AccountingCatalog, accountingApi } from "@egre/accounting"
-import { CoreCatalog } from "@egre/commands"
+import { CoreCatalog, OnSpace, SpaceView } from "@egre/commands"
 import { apiId, coreErrors, idempotencyHeader, served } from "@egre/commands/edge"
 import { Schema, Struct } from "effect"
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
@@ -26,7 +26,24 @@ export const ModuleResults = Schema.Struct({
 // module it turned on set up, so one call starts an event with its books.
 export const SpaceCreated = Schema.Struct({ ...input["space.create"].success.fields, modules: ModuleResults })
 
+// A space as its people see it (SpaceReader): the space, the viewer's roles
+// in it, and what each module it has turned on shows, typed as what turning
+// it on returned. The app's modules each have a view (handlers.ts checks).
+export const SpaceDetails = Schema.Struct({ ...SpaceView.fields, modules: ModuleResults })
+
 export class SpacesGroup extends HttpApiGroup.make("spaces").add(
+  // The spaces where the caller holds a role or is a claimed member, newest
+  // first. Reads, not commands: they are not logged (SpaceReader).
+  HttpApiEndpoint.get("list", "/spaces", {
+    success: Schema.Array(SpaceDetails),
+    error: coreErrors,
+  }),
+  // One of those spaces; any other is Forbidden, whether or not it exists.
+  HttpApiEndpoint.get("get", "/spaces/:spaceId", {
+    params: Schema.Struct(OnSpace),
+    success: SpaceDetails,
+    error: coreErrors,
+  }),
   HttpApiEndpoint.post("create", "/spaces", {
     headers: idempotencyHeader,
     payload: input["space.create"].input,

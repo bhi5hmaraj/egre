@@ -231,10 +231,10 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const { space: created, member: asha } = createdBooks
         const spaceId = created.id
         const space = { spaceId }
-        // The books open with the space (D76); ledgers.open and
-        // modules.enable still reach their one command each.
+        // The books open with the space (D76); modules.enable still reaches
+        // its one command. ledger.open has no route of its own.
         assert.strictEqual(createdBooks.modules.accounting?.spaceId, spaceId)
-        const ledger = yield* client.ledgers.open({ headers: {}, payload: space })
+        const ledger = createdBooks.modules.accounting!
         assert.strictEqual(ledger.spaceId, spaceId)
         const enabled = yield* client.modules.enable({
           params: space,
@@ -296,7 +296,6 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const names = (yield* fake.calls).slice(start).map((call) => call.name)
         assert.deepStrictEqual(names, [
           "space.create",
-          "ledger.open",
           "module.enable",
           "member.add",
           "member.list",
@@ -313,10 +312,36 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           "invite.revoke",
         ])
         const inputs = (yield* fake.calls).slice(start).map((call) => call.input)
-        assert.deepStrictEqual(inputs[1], { spaceId })
-        assert.deepStrictEqual(inputs[2], { spaceId, module: "accounting" })
-        assert.deepStrictEqual(inputs[8], { ledgerId, entryId: entry.id, reason: "Booked twice" })
-        assert.deepStrictEqual(inputs[9], { ledgerId, afterSeq: 1 })
+        assert.deepStrictEqual(inputs[0], { ...retreat })
+        assert.deepStrictEqual(inputs[1], { spaceId, module: "accounting" })
+        assert.deepStrictEqual(inputs[7], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[8], { ledgerId, afterSeq: 1 })
+      }))
+  })
+
+  describe("space reads", () => {
+    it.effect("list and get a person's spaces with their books, run no command, and refuse another's space", () =>
+      Effect.gen(function* () {
+        const fake = yield* FakeDispatcher
+        const asha = yield* EdgeTest.client(yield* newUser)
+        const kiran = yield* EdgeTest.client(yield* newUser)
+        const created = yield* asha.spaces.create({ headers: {}, payload: { ...retreat, slug: Slug.make("reads-2026") } })
+        const spaceId = created.space.id
+        const start = (yield* fake.calls).length
+
+        const listed = yield* asha.spaces.list()
+        assert.deepStrictEqual(listed.map((view) => view.space.id), [spaceId])
+        assert.strictEqual(listed[0]!.modules.accounting?.id, created.modules.accounting?.id)
+        const one = yield* asha.spaces.get({ params: { spaceId } })
+        assert.deepStrictEqual(one, listed[0])
+        assert.deepStrictEqual(yield* kiran.spaces.list(), [])
+        const refused = yield* Effect.flip(kiran.spaces.get({ params: { spaceId } }))
+        assert.instanceOf(refused, Forbidden)
+        // Reads, not commands: nothing reached dispatch.
+        assert.strictEqual((yield* fake.calls).length, start)
+
+        assert.strictEqual((yield* rawGet("/v1/spaces")).status, 401)
+        assert.strictEqual((yield* rawGet(`/v1/spaces/not-a-uuid`, yield* newUser)).status, 422)
       }))
   })
 
@@ -324,6 +349,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
     // Every command has one route, shaped by resource: people under their
     // space, money under its ledger.
     const expected = [
+      "get /v1/spaces",
+      "get /v1/spaces/{spaceId}",
       "post /v1/spaces",
       "post /v1/spaces/{spaceId}/modules",
       "post /v1/spaces/{spaceId}/members",
@@ -334,7 +361,6 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       "post /v1/spaces/{spaceId}/invites",
       "post /v1/invites/claims",
       "delete /v1/spaces/{spaceId}/invites/{inviteId}",
-      "post /v1/ledgers",
       "post /v1/ledgers/{ledgerId}/entries",
       "post /v1/ledgers/{ledgerId}/entries/{entryId}/reversal",
       "get /v1/ledgers/{ledgerId}/entries",
@@ -356,6 +382,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           Object.keys(methods).map((method) => `${method} ${path}`),
         )
         assert.sameMembers(operations, expected)
+        // ledger.open runs only nested, so it has no route.
+        assert.notInclude(operations, "post /v1/ledgers")
         for (const [path, methods] of Object.entries(document.paths)) {
           for (const operation of Object.values(methods)) {
             assert.includeMembers(Object.keys(operation.responses), ["401", "403", "404", "409", "410", "422"], path)

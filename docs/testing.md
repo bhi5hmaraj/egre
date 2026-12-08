@@ -95,7 +95,7 @@ The generator also chooses the actor of each command: a person in some role, an 
 
 ## 3. Scenarios
 
-Scenarios are stories written as given / when / then. They use the typed `HttpApiClient` and Effect's MCP client against a running app. A story starts by creating a space (`spaces.create`) and opening its books (`ledgers.open`); people, roles and invites go through the space's routes, and money through the ledger's. They are few, and a person should be able to read each one in a minute.
+Scenarios are stories written as given / when / then. They use the typed `HttpApiClient` and Effect's MCP client against a running app. A story starts by creating a space (`spaces.create`), which opens its books in the same call; people, roles and invites go through the space's routes, and money through the ledger's. They are few, and a person should be able to read each one in a minute.
 
 | Scenario | It shows that |
 |---|---|
