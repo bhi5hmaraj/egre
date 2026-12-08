@@ -8,7 +8,7 @@ Egre runs as one container: the API process, which also serves the web app at `/
 |---|---|---|
 | **egre** | This repository's `Dockerfile` | Migrates the database, then serves the API under `/v1`, sign-in under `/api/auth`, MCP at `/mcp`, the health check at `/healthz` and the web app at `/` |
 | **Postgres** | Railway's Postgres | Egre's tables, Better Auth's tables (schema `auth`), and OpenFGA's datastore in a second database |
-| **OpenFGA** | `openfga/openfga:v1.23.0` | Permissions (D7). Keeps its data in Postgres |
+| **openfga** | [deploy/openfga/Dockerfile](../deploy/openfga/Dockerfile): the `openfga/openfga:v1.23.0` binary on Alpine | Permissions (D7). On start it creates the database `openfga` in the same Postgres if missing, runs `openfga migrate`, then `openfga run` |
 
 ## Postgres
 
@@ -19,28 +19,26 @@ Railway's Postgres gives one superuser, `postgres`. Egre uses it as the **owner*
 - The owner must be allowed to create roles. Railway's `postgres` user is a superuser, so it is. With an owner that may not, egre logs a warning, and someone runs `ALTER ROLE egre_app PASSWORD '...'` once.
 - Better Auth creates its own tables in the schema `auth`, as the owner, at startup.
 
-OpenFGA needs a database of its own. Either add a second Railway Postgres for it (what the `egre` project does: no step by hand), or create a second database in the same server once, from Railway's Postgres console:
-
-```sql
-CREATE DATABASE openfga;
-```
+OpenFGA keeps its data in a second database, `openfga`, in the same Postgres server. The openfga service creates it on its first start, so there is one Postgres and no step by hand.
 
 ## OpenFGA
 
-Run `openfga/openfga:v1.23.0` with a Postgres datastore.
+The service builds [deploy/openfga/](../deploy/openfga/) from this repository (root directory `deploy/openfga`, watch path `deploy/openfga/**`), the way Gritty runs it.
 
 | Variable | Value |
 |---|---|
+| `POSTGRES_ADMIN_URL` | `${{Postgres.DATABASE_URL}}`: start.sh creates the `openfga` database with it |
 | `OPENFGA_DATASTORE_ENGINE` | `postgres` |
-| `OPENFGA_DATASTORE_URI` | `postgres://postgres:<password>@<postgres private host>:5432/openfga` |
-| `OPENFGA_HTTP_ADDR` | `[::]:8080`, so it answers on Railway's private network |
+| `OPENFGA_DATASTORE_URI` | `postgres://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.PGHOST}}:${{Postgres.PGPORT}}/openfga` |
+| `OPENFGA_HTTP_ADDR` | `[::]:8080`: Railway's private network is IPv6 |
+| `OPENFGA_GRPC_ADDR` | `[::]:8081` |
 | `OPENFGA_AUTHN_METHOD` | `preshared` |
-| `OPENFGA_AUTHN_PRESHARED_KEYS` | A long random key. egre sends it as `FGA_API_TOKEN` |
+| `OPENFGA_AUTHN_PRESHARED_KEYS` | A long random key. egre reads it by reference: `FGA_API_TOKEN=${{openfga.OPENFGA_AUTHN_PRESHARED_KEYS}}` |
 | `OPENFGA_PLAYGROUND_ENABLED` | `false` |
+| `OPENFGA_LOG_FORMAT` | `json` |
+| `OPENFGA_LOG_LEVEL` | `warn` |
 
-- **Pre-deploy command:** `openfga migrate`. It reads the same datastore variables and creates or upgrades OpenFGA's tables. It is safe to run on every deploy.
-- **Start command:** `openfga run`.
-- Do not give OpenFGA a public domain. egre reaches it on the private network.
+Do not give OpenFGA a public domain. egre reaches it on the private network.
 
 **The store.** egre uses the store named `egre`, and creates it at startup when there is none, so a fresh OpenFGA needs no step by hand. `FGA_STORE_ID` pins another store. egre writes the permission model (`fga.mod`) to the store at startup when the store's latest model differs, unless `FGA_MODEL_ID` pins one.
 
