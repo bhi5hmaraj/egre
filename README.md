@@ -33,7 +33,7 @@ Later modules use the same base, for example schedules and sessions, tasks and s
 
 ## Status
 
-Slice 1 is built: the core, the accounting module, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). Egre is split into a core and modules ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)): people are under `/v1/spaces/{spaceId}/...` and money under `/v1/ledgers/{ledgerId}/...`.
+Slice 1 is built: the core, the accounting module, the HTTP API and MCP, with tests against real Postgres and OpenFGA. The first release reconciles one past retreat (D49). Egre is split into a core and modules ([docs/plans/core-and-modules.md](docs/plans/core-and-modules.md)): people are under `/v1/spaces/{spaceId}/...` and money under `/v1/ledgers/{ledgerId}/...`. A small web app in `apps/web` (Vite and React) covers the main journeys: sign up, your events, members, recording and reversing expenses, balances, history and invites. The API serves it at `/`.
 
 ## Stack
 
@@ -50,6 +50,7 @@ One backend serves every client (D19): a TypeScript modular monolith written wit
 | [docs/bank-import.md](docs/bank-import.md) | Importing bank statements and categorizing them with Jev |
 | [docs/testing.md](docs/testing.md) | How Egre is tested: properties, model-based tests, scenarios, faults and database guards |
 | [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md) | The plan for splitting Egre into a core and modules |
+| [docs/deploy.md](docs/deploy.md) | Running Egre locally and on Railway: services, environment variables, the Docker image |
 | [docs/tech-debt.md](docs/tech-debt.md) | Shortcuts, known gaps and clean-ups Egre owes, and what removes each |
 | [docs/decisions.md](docs/decisions.md) | Every important decision: context, alternatives, trade-offs and the choice. Open questions |
 | [fga.mod](fga.mod) | The OpenFGA model: the core in [packages/authz/core.fga](packages/authz/core.fga), and each module's own file, such as [modules/accounting/accounting.fga](modules/accounting/accounting.fga). Tested by [fga.tests.yaml](fga.tests.yaml) |

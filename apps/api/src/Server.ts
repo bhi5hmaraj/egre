@@ -1,10 +1,11 @@
 // Every route the API serves, as one layer. It needs a Dispatcher and the
 // AuthConfig from outside: main gives it the real ones, tests a fake
 // Dispatcher and a test database.
-import { Effect, Layer, Option, Result } from "effect"
-import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { Config, Effect, Layer, Option, Result } from "effect"
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse, HttpStaticServer } from "effect/http"
 import { HttpApiBuilder, HttpApiMiddleware } from "effect/http-api"
 import { NetAddress } from "effect/net"
+import { fileURLToPath } from "node:url"
 import { InvalidInput } from "@egre/domain"
 import { InputErrors } from "@egre/commands/edge"
 import { Api } from "./Api.ts"
@@ -77,6 +78,20 @@ const healthRoutes = Layer.mergeAll(
   HttpRouter.add("GET", "/healthz", HttpServerResponse.text("ok")),
 )
 
-export const appLayer = Layer.mergeAll(apiRoutes, authRoutes, mcpLayer, healthRoutes).pipe(
+// The web app (apps/web), built to apps/web/dist, at / on the same origin as
+// the API, so the session cookie needs no CORS. A path that is not a file
+// gets index.html when a browser asks for a page, so the app's own routes
+// survive a reload. WEB_DIST moves it; without a build, / is a 404.
+const webRoot = Config.String("WEB_DIST").pipe(
+  Config.withDefault(fileURLToPath(new URL("../../web/dist", import.meta.url))),
+)
+const webRoutes = Layer.unwrap(
+  Effect.gen(function* () {
+    const root = yield* webRoot
+    return HttpStaticServer.layer({ root, spa: true })
+  }),
+).pipe(Layer.orDie)
+
+export const appLayer = Layer.mergeAll(apiRoutes, authRoutes, mcpLayer, healthRoutes, webRoutes).pipe(
   Layer.provide(Auth.layer),
 )

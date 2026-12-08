@@ -36,6 +36,9 @@ Real problems, known and accepted for now.
 | TD19 | **Model-based shrinking is slow:** each attempt starts a fresh database and OpenFGA store | Reuse one store per run with a fresh id prefix, or reset tables instead of databases |
 | TD20 | **meld is emulated** with git worktrees and background workers | Install the real plugin before a session starts |
 
+| TD35 | **The web app's API types are written by hand** (`apps/web/ui/api.ts`), not derived from `apps/api/src/Api.ts` | A route that changes shape breaks the app at run time, not at compile time; `pnpm test:e2e` catches the main journeys | Derive the JSON types from the catalog schemas (`Schema.Codec["Encoded"]`) in a browser-safe package, or use `HttpApiClient` if its bundle size is acceptable |
+| TD36 | **`pnpm test:e2e` is not in CI.** It needs the web build and a Chromium that Playwright finds on the machine (`NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`); Playwright is not a dependency of the repo | A change can break the web journeys without CI noticing | Add `playwright` as a dev dependency with its browser install step in CI, and run `pnpm test:e2e` there |
+
 ## 3. Needs a person
 
 | # | What |

@@ -1,0 +1,140 @@
+// Small pieces every page uses: a tiny router over the History API, a hook
+// that loads data, and the way errors are shown.
+import { type ReactNode, useCallback, useEffect, useState } from "react"
+import { ApiError } from "./api.ts"
+
+// ---------------------------------------------------------------------------
+// Routing: /, /spaces/:id and /claim/:token. The API serves index.html for
+// any other path, so a reload keeps the page.
+
+export type Route =
+  | { readonly page: "spaces" }
+  | { readonly page: "space"; readonly spaceId: string }
+  | { readonly page: "claim"; readonly token: string }
+
+export const routeOf = (path: string): Route => {
+  const space = /^\/spaces\/([^/]+)\/?$/.exec(path)
+  if (space !== null) return { page: "space", spaceId: decodeURIComponent(space[1]!) }
+  const claim = /^\/claim\/([^/]+)\/?$/.exec(path)
+  if (claim !== null) return { page: "claim", token: decodeURIComponent(claim[1]!) }
+  return { page: "spaces" }
+}
+
+export const navigate = (path: string): void => {
+  window.history.pushState(null, "", path)
+  window.dispatchEvent(new PopStateEvent("popstate"))
+}
+
+export const useRoute = (): Route => {
+  const [route, setRoute] = useState(() => routeOf(window.location.pathname))
+  useEffect(() => {
+    const update = () => setRoute(routeOf(window.location.pathname))
+    window.addEventListener("popstate", update)
+    return () => window.removeEventListener("popstate", update)
+  }, [])
+  return route
+}
+
+export const Link = (props: { readonly to: string; readonly children: ReactNode; readonly className?: string }) => (
+  <a
+    href={props.to}
+    className={props.className}
+    onClick={(event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+      event.preventDefault()
+      navigate(props.to)
+    }}
+  >
+    {props.children}
+  </a>
+)
+
+// ---------------------------------------------------------------------------
+// Loading data
+
+export type Loaded<A> =
+  | { readonly state: "loading" }
+  | { readonly state: "failed"; readonly error: string; readonly status: number }
+  | { readonly state: "ready"; readonly value: A }
+
+export const messageOf = (error: unknown): string =>
+  error instanceof ApiError ? error.message : "Something went wrong. Check your connection and try again."
+
+// Loads once, and again when `reload` is called or a dependency changes.
+export const useLoad = <A,>(load: () => Promise<A>, deps: ReadonlyArray<unknown>) => {
+  const [loaded, setLoaded] = useState<Loaded<A>>({ state: "loading" })
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    let live = true
+    load().then(
+      (value) => live && setLoaded({ state: "ready", value }),
+      (error: unknown) =>
+        live &&
+        setLoaded({
+          state: "failed",
+          error: messageOf(error),
+          status: error instanceof ApiError ? error.status : 0,
+        }),
+    )
+    return () => {
+      live = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [...deps, tick])
+  const reload = useCallback(() => setTick((t) => t + 1), [])
+  return [loaded, reload] as const
+}
+
+// Runs a form's action, keeping its error and whether it is busy.
+export const useAction = () => {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const run = useCallback(async (action: () => Promise<void>) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await action()
+    } catch (e) {
+      setError(messageOf(e))
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+  return { busy, error, setError, run }
+}
+
+export const ErrorText = (props: { readonly error: string | undefined }) =>
+  props.error === undefined ? null : (
+    <p className="error" role="alert">
+      {props.error}
+    </p>
+  )
+
+// A section whose data loads on its own: a spinner, an error, or the data.
+export const Section = <A,>(props: {
+  readonly title: string
+  readonly loaded: Loaded<A>
+  readonly actions?: ReactNode
+  readonly children: (value: A) => ReactNode
+}) => (
+  <section className="card" aria-label={props.title}>
+    <header className="card-head">
+      <h2>{props.title}</h2>
+      {props.actions}
+    </header>
+    {props.loaded.state === "loading" && <p className="muted">Loading…</p>}
+    {props.loaded.state === "failed" && (
+      <p className="muted">
+        {props.loaded.status === 403 ? "Only the organizers can see this for now." : props.loaded.error}
+      </p>
+    )}
+    {props.loaded.state === "ready" && props.children(props.loaded.value)}
+  </section>
+)
+
+// Today as YYYY-MM-DD, in the person's own time zone.
+export const today = (): string => {
+  const now = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
+}
