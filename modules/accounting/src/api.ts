@@ -61,15 +61,9 @@ export class EntriesGroup extends HttpApiGroup.make("entries").add(
   }),
 ) {}
 
+// ledger.open has no route: it is accounting's `enable` command, which runs
+// only nested in space.create or module.enable (D76).
 export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
-  // Opens the books of a space; the space is in the body (D74). A space that
-  // turned accounting on has them already (D76), so this is a Conflict there.
-  HttpApiEndpoint.post("open", "/ledgers", {
-    headers: idempotencyHeader,
-    payload: input["ledger.open"].input,
-    success: input["ledger.open"].success,
-    error: errors,
-  }),
   HttpApiEndpoint.get("balances", "/ledgers/:ledgerId/balances", {
     params: input["balances.get"].input,
     success: input["balances.get"].success,
@@ -101,7 +95,6 @@ const entries = HttpApiBuilder.group(api, "entries", (handlers) =>
 
 const ledgers = HttpApiBuilder.group(api, "ledgers", (handlers) =>
   handlers
-    .handle("open", ({ payload, headers }) => runCommand("ledger.open", payload, headers["idempotency-key"]))
     .handle("balances", ({ params }) => runCommand("balances.get", params))
     .handle("journal", ({ params }) => runCommand("ledger.export", params)),
 )

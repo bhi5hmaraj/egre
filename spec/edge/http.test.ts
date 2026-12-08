@@ -231,10 +231,10 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const { space: created, member: asha } = createdBooks
         const spaceId = created.id
         const space = { spaceId }
-        // The books open with the space (D76); ledgers.open and
-        // modules.enable still reach their one command each.
+        // The books open with the space (D76); modules.enable still reaches
+        // its one command. ledger.open has no route of its own.
         assert.strictEqual(createdBooks.modules.accounting?.spaceId, spaceId)
-        const ledger = yield* client.ledgers.open({ headers: {}, payload: space })
+        const ledger = createdBooks.modules.accounting!
         assert.strictEqual(ledger.spaceId, spaceId)
         const enabled = yield* client.modules.enable({
           params: space,
@@ -296,7 +296,6 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const names = (yield* fake.calls).slice(start).map((call) => call.name)
         assert.deepStrictEqual(names, [
           "space.create",
-          "ledger.open",
           "module.enable",
           "member.add",
           "member.list",
@@ -313,10 +312,10 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           "invite.revoke",
         ])
         const inputs = (yield* fake.calls).slice(start).map((call) => call.input)
-        assert.deepStrictEqual(inputs[1], { spaceId })
-        assert.deepStrictEqual(inputs[2], { spaceId, module: "accounting" })
-        assert.deepStrictEqual(inputs[8], { ledgerId, entryId: entry.id, reason: "Booked twice" })
-        assert.deepStrictEqual(inputs[9], { ledgerId, afterSeq: 1 })
+        assert.deepStrictEqual(inputs[0], { ...retreat })
+        assert.deepStrictEqual(inputs[1], { spaceId, module: "accounting" })
+        assert.deepStrictEqual(inputs[7], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[8], { ledgerId, afterSeq: 1 })
       }))
   })
 
@@ -334,7 +333,6 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       "post /v1/spaces/{spaceId}/invites",
       "post /v1/invites/claims",
       "delete /v1/spaces/{spaceId}/invites/{inviteId}",
-      "post /v1/ledgers",
       "post /v1/ledgers/{ledgerId}/entries",
       "post /v1/ledgers/{ledgerId}/entries/{entryId}/reversal",
       "get /v1/ledgers/{ledgerId}/entries",
@@ -356,6 +354,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           Object.keys(methods).map((method) => `${method} ${path}`),
         )
         assert.sameMembers(operations, expected)
+        // ledger.open runs only nested, so it has no route.
+        assert.notInclude(operations, "post /v1/ledgers")
         for (const [path, methods] of Object.entries(document.paths)) {
           for (const operation of Object.values(methods)) {
             assert.includeMembers(Object.keys(operation.responses), ["401", "403", "404", "409", "410", "422"], path)

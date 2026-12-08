@@ -107,8 +107,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // OpenAPI.
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
         const operations = Object.values(openapi.paths as Record<string, object>).flatMap((m) => Object.keys(m))
-        // The core's 10 routes, module.enable's among them, and accounting's 6.
-        assert.strictEqual(operations.length, 16)
+        // The core's 10 routes, module.enable's among them, and accounting's 5.
+        assert.strictEqual(operations.length, 15)
 
         // Sign up, then reconcile through the API with the session cookie.
         const signUp = yield* call(`${base}/api/auth/sign-up/email`, {
