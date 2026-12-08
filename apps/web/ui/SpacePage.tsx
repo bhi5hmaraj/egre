@@ -11,6 +11,7 @@ import {
   slugify,
 } from "./api.ts"
 import { ExpenseForm } from "./ExpenseForm.tsx"
+import { ImportPanel } from "./ImportPanel.tsx"
 import { formatRupees } from "./money.ts"
 import { ErrorText, Link, Section, useAction, useLoad } from "./shared.tsx"
 
@@ -398,6 +399,8 @@ const Books = (props: {
           Add an expense
         </button>
       )}
+
+      <ImportPanel ledgerId={ledgerId} members={memberList} onAccepted={reloadMoney} />
 
       <Section title="Expenses" loaded={entries}>
         {(value) => (

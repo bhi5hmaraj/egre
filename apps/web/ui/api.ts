@@ -183,12 +183,12 @@ export const plainWords = (status: number, body: unknown): string => {
   return `Something went wrong (${status}). Try again.`
 }
 
-const newKey = (): string =>
+export const newKey = (): string =>
   typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
-const request = async <A>(method: string, path: string, body?: unknown): Promise<A> => {
+export const request = async <A>(method: string, path: string, body?: unknown): Promise<A> => {
   const headers: Record<string, string> = { accept: "application/json" }
   if (body !== undefined) headers["content-type"] = "application/json"
   // A retried write returns the first result (D32).

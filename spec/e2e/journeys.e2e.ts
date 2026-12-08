@@ -6,14 +6,16 @@
 // Asha signs up, creates an event, adds three members, records a ₹3,000
 // dinner split equally among herself, Ravi and Meera, sees that Ravi and
 // Meera each owe ₹1,000, reverses it with a reason, and sees everyone
-// settled. On the way: a validation error from the API in plain words, the
+// settled. Then she imports a bank statement, edits a draft, accepts two
+// and sees the balances move. On the way: a validation error from the API in plain words, the
 // history, the journal download, and Ravi joining through an invite link.
 //
 // Screenshots go to EGRE_SCREENSHOT_DIR (default: <tmp>/egre-screens), at a
 // phone's width and twice its pixel density.
+import { statementPdf } from "@egre/accounting/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
-import { mkdirSync, readFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -130,6 +132,43 @@ const walk = async (origin: string) => {
       assert.match(await balanceOf(asha, name), /settled up/, name)
     }
     await asha.screenshot({ path: join(shots, "5-reversed.png"), fullPage: true })
+
+    // 5b. Import a bank statement (D9, D39). The e2e server reads it with the
+    // test extractor (EGRE_TEST_EXTRACTOR=1): three rows, the third unsure,
+    // and one it skips. Asha makes Ravi the payer of the dinner and accepts
+    // it, accepts the homestay as checked, and discards the bus.
+    const statement = join(shots, "hdfc-january.pdf")
+    writeFileSync(statement, statementPdf())
+    const panel = asha.locator("section[aria-label=Import]")
+    await panel.getByLabel("PDF file").setInputFiles(statement)
+    await panel.getByRole("button", { name: "Upload PDF" }).click()
+    await see(asha, "3 rows, 1 skipped; 3 to review")
+    const draft = (description: string) => panel.locator(`li.draft[aria-label="Draft ${description}"]`)
+    assert.strictEqual(await panel.locator("li.draft").count(), 3)
+    assert.strictEqual(await panel.locator("li.draft.unsure").count(), 1)
+    assert.strictEqual(await draft("Bus tickets").locator(".tag.warn").innerText(), "Check this")
+    // Nothing is recorded yet.
+    await see(asha, "Everyone is settled up.")
+    await asha.screenshot({ path: join(shots, "6-import-drafts.png"), fullPage: true })
+
+    await draft("Dinner at Rasoi").getByLabel("Payer").selectOption({ label: "Ravi Kumar" })
+    await draft("Dinner at Rasoi").getByRole("button", { name: "Accept" }).click()
+    await see(asha, "2 to review")
+    await draft("Homestay advance").getByRole("checkbox", { name: "Check Homestay advance" }).check()
+    await panel.getByRole("button", { name: "Accept all checked" }).click()
+    await see(asha, "1 to review")
+    await draft("Bus tickets").getByRole("button", { name: "Discard" }).click()
+    await see(asha, "all reviewed")
+    assert.strictEqual(await panel.locator("li.draft").count(), 0)
+
+    // ₹2,400 paid by Ravi and ₹9,000 by Asha, each split among all four.
+    await see(asha, "is owed ₹6,150.00")
+    assert.match(await balanceOf(asha, "Ravi Kumar"), /owes ₹450\.00/)
+    assert.match(await balanceOf(asha, "Meera"), /owes ₹2,850\.00/)
+    assert.match(await balanceOf(asha, "Dev"), /owes ₹2,850\.00/)
+    assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹6,150\.00/)
+    await see(asha, "Homestay advance")
+    await asha.screenshot({ path: join(shots, "7-imported.png"), fullPage: true })
 
     // 6. History and the journal.
     await asha.locator("section[aria-label=History]").getByRole("button", { name: "Show" }).click()
