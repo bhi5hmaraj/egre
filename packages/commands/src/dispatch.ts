@@ -176,7 +176,7 @@ export const makeDispatcher = Effect.fnUntraced(function* (
 
   const roleReader = RoleReader.of({
     owners: Effect.fn("RoleReader.owners")(function* (ledgerId: LedgerId) {
-      // S3 bridge: the ledger's space has its id (spaceOfLedger).
+      // S3 bridge (docs/tech-debt.md TD1): the ledger's space has its id (spaceOfLedger).
       const object = `space:${spaceOfLedger(ledgerId)}`
       const direct = yield* authz.read({ relation: "owner", object })
       // owner: [user] or admin from org; an org's admin: [user] or owner.

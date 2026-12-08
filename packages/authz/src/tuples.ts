@@ -83,7 +83,7 @@ export interface RoleScope {
   readonly ledger?: LedgerId | undefined
 }
 
-// The bridge until S5 of docs/plans/core-and-modules.md. The database has no
+// The bridge (docs/tech-debt.md TD1) until S5 of docs/plans/core-and-modules.md. The database has no
 // spaces yet: a ledger stands for its event, and the event's space has the
 // ledger's id. event.create links the two, and the core commands, which
 // still take a ledger id, find the space here. S5 deletes both functions,

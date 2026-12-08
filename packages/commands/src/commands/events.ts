@@ -28,7 +28,7 @@ export const eventCreate = defineCommand({
       .create({ ledgerId: ledger.id, handle: input.handle, displayName: input.displayName, email: null })
       .pipe(Effect.orDie)
     const member = yield* members.linkUser(created.id, userId).pipe(Effect.orDie)
-    // S3 bridge: the event's space has no row yet and takes the ledger's id.
+    // S3 bridge (docs/tech-debt.md TD1): the event's space has no row yet and takes the ledger's id.
     // The space holds the people, and the ledger reads their roles from it.
     const space = spaceOfLedger(ledger.id)
     yield* outbox.enqueue({
