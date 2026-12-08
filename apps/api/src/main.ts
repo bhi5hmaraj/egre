@@ -1,8 +1,10 @@
 // The API process: migrate, then serve HTTP, Better Auth and MCP until
 // SIGTERM (D56). Config comes from the environment:
 //   PORT                  port to listen on (default 3000)
-//   DATABASE_URL          Postgres as egre_app, for the commands (D41)
+//   DATABASE_URL          Postgres as egre_app, for the commands (D41); its
+//                         password becomes egre_app's at startup
 //   DATABASE_OWNER_URL    Postgres as the owner, for migrations and Better Auth
+//   WEB_DIST?             the built web app (default apps/web/dist)
 //   FGA_API_URL, FGA_STORE_ID, FGA_MODEL_ID?, FGA_API_TOKEN?   OpenFGA (D7)
 //   BETTER_AUTH_SECRET    signs sessions, at least 32 characters
 //   BETTER_AUTH_URL?      the public URL
@@ -14,7 +16,7 @@ import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { Authz } from "@egre/authz"
 import { SpaceReader } from "@egre/commands"
-import { DbConfig, dbServicesLayer, migrationsLayer, PgLive, pgClientOptions } from "@egre/db"
+import { DbConfig, dbServicesLayer, PgLive, pgClientOptions, runMigrations, setAppRolePassword } from "@egre/db"
 import { Ids } from "@egre/domain"
 import { Config, Effect, Layer, Option } from "effect"
 import { FetchHttpClient, HttpRouter } from "effect/http"
@@ -26,11 +28,14 @@ import { dispatcherLayer } from "./dispatcher.ts"
 import { appLayer } from "./Server.ts"
 
 // Egre's migrations, the core's and then each module's, as the owner role,
-// before anything else starts.
+// before anything else starts. They create the app's role, egre_app, and its
+// grants; then its password is set from DATABASE_URL, so a fresh database
+// works with no step by hand (docs/deploy.md).
 const migrations = Layer.unwrap(
   Effect.gen(function* () {
     const url = yield* Config.Redacted("DATABASE_OWNER_URL")
-    return migrationsLayer(modules).pipe(
+    const appUrl = yield* Config.Redacted("DATABASE_URL")
+    return Layer.effectDiscard(Effect.andThen(runMigrations(modules), setAppRolePassword(appUrl))).pipe(
       Layer.provide(PgClient.layer({ ...pgClientOptions, url, applicationName: "egre-migrate", maxConnections: 1 })),
     )
   }),

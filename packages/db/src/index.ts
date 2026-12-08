@@ -1,3 +1,4 @@
+export * from "./appRole.ts"
 export * from "./CommandLog.ts"
 export * from "./Db.ts"
 export * from "./Invites.ts"
