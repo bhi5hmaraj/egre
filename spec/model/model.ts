@@ -1,0 +1,414 @@
+// The reference model (D63): what each command must return or fail with, and
+// how it changes the state. It uses the ledger core and nothing else. The
+// model-based test runs the same commands through dispatch and compares.
+import type { Catalog, CommandName } from "@egre/commands"
+import { type Actor, EntryId, EntrySeq, type Posting, ReversalInput } from "@egre/domain"
+import {
+  accountBalances,
+  buildEntry,
+  exportJournal,
+  memberBalances,
+  membersOf,
+  reverse,
+  suggestSettlements,
+} from "@egre/ledger"
+import { Result } from "effect"
+import { isWrite, refusal, rolesOf, rules } from "./permissions.ts"
+import {
+  type Entry,
+  entriesIn,
+  type Grant,
+  type Invite,
+  type LogRow,
+  type Member,
+  membersIn,
+  type RowChange,
+  type State,
+  userOf,
+} from "./state.ts"
+
+export type In<N extends CommandName> = (typeof Catalog)[N]["input"]["Type"]
+
+export interface Call<N extends CommandName = CommandName> {
+  readonly name: N
+  readonly input: In<N>
+  readonly actor: Actor
+}
+
+// What the real system assigned that the model cannot know in advance: new
+// ids and invite tokens, taken from the real result.
+export interface Fresh {
+  readonly ledgerId?: string
+  readonly memberId?: string
+  readonly entryId?: string
+  readonly inviteId?: string
+  readonly token?: string
+}
+
+export type Outcome =
+  | { readonly _tag: "ok"; readonly value: unknown }
+  | { readonly _tag: "error"; readonly error: string; readonly reason?: string }
+
+export interface Step {
+  readonly outcome: Outcome
+  // Whether the actor passed the permission rules.
+  readonly allowed: boolean
+  readonly state: State
+  readonly changes: ReadonlyArray<RowChange>
+}
+
+// How long an invite lives (D48).
+const day = 24 * 60 * 60 * 1000
+export const inviteLifetime = { member: 30 * day, admin: 7 * day, open: 30 * day } as const
+
+// ---------------------------------------------------------------------------
+// What callers see
+
+export const memberView = (m: Member) => ({
+  id: m.id,
+  ledgerId: m.ledgerId,
+  handle: m.handle,
+  displayName: m.displayName,
+  email: m.email,
+  userId: m.userId,
+})
+
+const postingView = (p: Posting) => ({ account: p.account, amount: p.amount, memberId: p.memberId })
+
+// An entry without its command id: the test checks that link on its own.
+export const entryView = (e: Entry) => ({
+  id: e.id,
+  ledgerId: e.ledgerId,
+  seq: e.seq,
+  date: e.date,
+  kind: e.kind,
+  payee: e.payee,
+  memo: e.memo,
+  postings: e.postings.map(postingView),
+  reversesId: e.reversesId,
+  reason: e.reason,
+  source: e.source,
+  sourceRef: e.sourceRef,
+  selfApproved: e.selfApproved,
+})
+
+export const logView = (row: LogRow) => ({
+  name: row.name,
+  ledgerId: row.ledgerId,
+  actor: actorJson(row.actor),
+  roles: row.roles,
+  status: row.status,
+  error: row.error,
+  selfApproved: row.selfApproved,
+})
+
+export const actorJson = (actor: Actor) =>
+  actor._tag === "user"
+    ? { _tag: "user", userId: actor.userId }
+    : actor._tag === "agent"
+    ? { _tag: "agent", agentId: actor.agentId, onBehalfOf: actor.onBehalfOf }
+    : { _tag: "system", job: actor.job }
+
+// The balance of each member account and custody account, by member, then
+// account. Zero balances are left out.
+export const memberAccountBalances = (entries: ReadonlyArray<Entry>) => {
+  const totals = new Map<string, { memberId: string; account: string; amount: number }>()
+  for (const p of entries.flatMap((e) => e.postings)) {
+    if (p.memberId === null) continue
+    const key = `${p.memberId} ${p.account}`
+    const row = totals.get(key) ?? { memberId: p.memberId, account: p.account, amount: 0 }
+    totals.set(key, { ...row, amount: row.amount + p.amount })
+  }
+  return [...totals.values()]
+    .filter((b) => b.amount !== 0)
+    .sort((a, b) => cmp(a.memberId, b.memberId) || cmp(a.account, b.account))
+}
+
+export const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+// ---------------------------------------------------------------------------
+// The commands
+
+type Fail = { readonly _tag: "fail"; readonly error: string; readonly reason?: string }
+type Done = {
+  readonly _tag: "done"
+  readonly value: unknown
+  readonly state: State
+  readonly changes?: ReadonlyArray<RowChange>
+  readonly selfApproved?: boolean
+}
+const fail = (error: string, reason?: string): Fail => (reason === undefined ? { _tag: "fail", error } : { _tag: "fail", error, reason })
+const done = (value: unknown, state: State, extra: Pick<Done, "changes" | "selfApproved"> = {}): Done => ({
+  _tag: "done",
+  value,
+  state,
+  ...extra,
+})
+
+interface Context {
+  readonly user: string | null
+  readonly fresh: Fresh
+}
+
+type Body<N extends CommandName> = (s: State, input: In<N>, ctx: Context) => Fail | Done
+
+const ledgerExists = (s: State, id: string) => s.ledgers.some((l) => l.id === id)
+
+// D51: the person posting has their own member among the postings.
+const selfApproved = (s: State, ledgerId: string, user: string | null, postings: ReadonlyArray<Posting>) => {
+  const own = s.members.find((m) => m.ledgerId === ledgerId && m.userId === user && user !== null)
+  return own !== undefined && postings.some((p) => p.memberId === own.id)
+}
+
+const withGrant = (s: State, grant: Grant): State =>
+  s.grants.some((g) => g.ledgerId === grant.ledgerId && g.userId === grant.userId && g.role === grant.role)
+    ? s
+    : { ...s, grants: [...s.grants, grant] }
+
+const replace = <T extends { readonly id: string }>(list: ReadonlyArray<T>, item: T): ReadonlyArray<T> =>
+  list.map((x) => (x.id === item.id ? item : x))
+
+const post = (s: State, ledgerId: string, user: string | null, fresh: Fresh, made: Omit<Entry, "id" | "ledgerId" | "seq" | "selfApproved" | "submitter">) => {
+  const entry: Entry = {
+    ...made,
+    id: EntryId.make(fresh.entryId ?? "00000000-0000-0000-0000-000000000000"),
+    ledgerId,
+    seq: EntrySeq.make(entriesIn(s, ledgerId).length + 1),
+    selfApproved: selfApproved(s, ledgerId, user, made.postings),
+    submitter: user,
+  }
+  return done(entryView(entry), { ...s, entries: [...s.entries, entry] }, { selfApproved: entry.selfApproved })
+}
+
+const bodies: { readonly [N in CommandName]: Body<N> } = {
+  "event.create": (s, input, { user, fresh }) => {
+    const ledger = { id: fresh.ledgerId ?? "", slug: input.slug, name: input.name }
+    const member: Member = {
+      id: fresh.memberId ?? "",
+      ledgerId: ledger.id,
+      handle: input.handle,
+      displayName: input.displayName,
+      email: null,
+      userId: user,
+    }
+    const next = withGrant(
+      { ...s, ledgers: [...s.ledgers, ledger], members: [...s.members, member] },
+      { ledgerId: ledger.id, userId: user ?? "", role: "owner" },
+    )
+    return done(
+      { ledger: { ...ledger, kind: "event", currency: "INR", status: "open" }, member: memberView(member) },
+      next,
+      {
+        changes: [
+          { table: "ledgers", op: "INSERT", rowId: ledger.id },
+          { table: "members", op: "INSERT", rowId: member.id },
+          { table: "members", op: "UPDATE", rowId: member.id },
+        ],
+      },
+    )
+  },
+
+  "member.add": (s, input, { fresh }) => {
+    if (membersIn(s, input.ledgerId).some((m) => m.handle === input.handle)) return fail("Conflict")
+    if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
+    const member: Member = { ...input, id: fresh.memberId ?? "", userId: null }
+    return done(memberView(member), { ...s, members: [...s.members, member] }, {
+      changes: [{ table: "members", op: "INSERT", rowId: member.id }],
+    })
+  },
+
+  "member.list": (s, input) =>
+    done([...membersIn(s, input.ledgerId)].sort((a, b) => cmp(a.handle, b.handle)).map(memberView), s),
+
+  "role.grant": (s, input) => done(null, withGrant(s, { ledgerId: input.ledgerId, userId: input.userId, role: input.role })),
+
+  "role.revoke": (s, input) =>
+    done(null, {
+      ...s,
+      grants: s.grants.filter((g) =>
+        !(g.ledgerId === input.ledgerId && g.userId === input.userId && g.role === input.role)
+      ),
+    }),
+
+  "entry.record": (s, input, { user, fresh }) => {
+    // Every member the form names is a member of this ledger, by that handle.
+    const handleOf = new Map(membersIn(s, input.ledgerId).map((m) => [m.id, m.handle]))
+    if (membersOf(input.form).some((ref) => handleOf.get(ref.id) !== ref.handle)) return fail("InvalidEntry")
+    const built = buildEntry(input.form)
+    if (Result.isFailure(built)) return fail(built.failure._tag)
+    if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
+    return post(s, input.ledgerId, user, fresh, { ...built.success })
+  },
+
+  "entry.reverse": (s, input, { user, fresh }) => {
+    const original = entriesIn(s, input.ledgerId).find((e) => e.id === input.entryId)
+    if (original === undefined) return fail("NotFound")
+    const made = reverse(
+      original,
+      new ReversalInput({ date: original.date, reason: input.reason, source: "manual", sourceRef: null }),
+    )
+    if (Result.isFailure(made)) return fail(made.failure._tag)
+    if (s.entries.some((e) => e.reversesId === original.id)) return fail("Conflict")
+    // A reversal has the parties of the entry it reverses, so the same D51 rule holds.
+    return post(s, input.ledgerId, user, fresh, { ...made.success })
+  },
+
+  "entry.list": (s, input) =>
+    done(
+      entriesIn(s, input.ledgerId)
+        .filter((e) => e.seq > (input.afterSeq ?? 0))
+        .slice(0, input.limit ?? Infinity)
+        .map(entryView),
+      s,
+    ),
+
+  "balances.get": (s, input) => {
+    const entries = entriesIn(s, input.ledgerId)
+    const settlements = suggestSettlements(memberBalances(entries)).transfers
+    return done(
+      {
+        accounts: [...accountBalances(entries)].map(([account, amount]) => ({ account, amount }))
+          .sort((a, b) => cmp(a.account, b.account)),
+        members: memberAccountBalances(entries),
+        settlements: settlements.map((t) => ({ from: t.from, to: t.to, amount: t.amount })),
+      },
+      s,
+    )
+  },
+
+  "ledger.export": (s, input) => {
+    const ledger = s.ledgers.find((l) => l.id === input.ledgerId)
+    if (ledger === undefined) return fail("NotFound")
+    return done({ journal: exportJournal(entriesIn(s, input.ledgerId), { header: [ledger.name] }) }, s)
+  },
+
+  "invite.create": (s, input, { fresh }) => {
+    if (input.kind === "member" && input.memberId === null) return fail("InvalidInput")
+    if (input.kind === "admin" && input.email === null) return fail("InvalidInput")
+    if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
+    if (input.memberId !== null && !membersIn(s, input.ledgerId).some((m) => m.id === input.memberId)) {
+      return fail("NotFound")
+    }
+    const invite: Invite = {
+      id: fresh.inviteId ?? "",
+      ledgerId: input.ledgerId,
+      kind: input.kind,
+      memberId: input.memberId,
+      email: input.email,
+      token: fresh.token ?? "",
+      expiresAt: s.now + inviteLifetime[input.kind],
+      revoked: false,
+      claimedBy: null,
+    }
+    return done({ inviteId: invite.id, token: invite.token }, { ...s, invites: [...s.invites, invite] }, {
+      changes: [{ table: "invites", op: "INSERT", rowId: invite.id }],
+    })
+  },
+
+  "invite.claim": (s, input, { user }) => {
+    const userId = user ?? ""
+    const invite = s.invites.find((i) => i.token === input.token)
+    if (invite === undefined) return fail("InviteUnusable", "unknown")
+    if (invite.revoked) return fail("InviteUnusable", "revoked")
+    if (invite.claimedBy !== null) return fail("InviteUnusable", "claimed")
+    if (invite.expiresAt <= s.now) return fail("InviteUnusable", "expired")
+    const result = { ledgerId: invite.ledgerId, memberId: invite.kind === "member" ? invite.memberId : null }
+    switch (invite.kind) {
+      // Many people use an open link, so it is never marked claimed.
+      case "open":
+        return done(result, withGrant(s, { ledgerId: invite.ledgerId, userId, role: "participant" }))
+      case "admin": {
+        const claimed = { ...s, invites: replace(s.invites, { ...invite, claimedBy: userId }) }
+        return done(result, withGrant(claimed, { ledgerId: invite.ledgerId, userId, role: "admin" }), {
+          changes: [{ table: "invites", op: "UPDATE", rowId: invite.id }],
+        })
+      }
+      case "member": {
+        const member = s.members.find((m) => m.id === invite.memberId)!
+        // One member per user in each ledger (D50), and one user per member.
+        if (member.userId !== null && member.userId !== userId) return fail("Conflict")
+        if (membersIn(s, invite.ledgerId).some((m) => m.userId === userId && m.id !== member.id)) {
+          return fail("Conflict")
+        }
+        const linked = member.userId === null
+        return done(
+          result,
+          {
+            ...s,
+            invites: replace(s.invites, { ...invite, claimedBy: userId }),
+            members: replace(s.members, { ...member, userId }),
+          },
+          {
+            changes: [
+              { table: "invites", op: "UPDATE", rowId: invite.id },
+              ...(linked ? [{ table: "members", op: "UPDATE", rowId: member.id } as const] : []),
+            ],
+          },
+        )
+      }
+    }
+  },
+
+  "invite.revoke": (s, input) => {
+    const invite = s.invites.find((i) => i.id === input.inviteId && i.ledgerId === input.ledgerId)
+    if (invite === undefined) return fail("NotFound")
+    if (invite.claimedBy !== null) return fail("Conflict")
+    // Revoking twice is the same as once.
+    if (invite.revoked) return done(null, s)
+    return done(null, { ...s, invites: replace(s.invites, { ...invite, revoked: true }) }, {
+      changes: [{ table: "invites", op: "UPDATE", rowId: invite.id }],
+    })
+  },
+
+  "command.history": (s, input) =>
+    done(
+      s.log.filter((row) => row.ledgerId === input.ledgerId).reverse().slice(0, input.limit ?? 100).map(logView),
+      s,
+    ),
+}
+
+// ---------------------------------------------------------------------------
+// One step
+
+const ledgerOf = (call: Call): string | null =>
+  rules[call.name].onLedger ? (call.input as { readonly ledgerId: string }).ledgerId : null
+
+// Runs one command in the model: permission first, then the command's own
+// rules. A write command leaves one log row, whether it succeeded or not.
+export const step = (s: State, call: Call, fresh: Fresh): Step => {
+  const user = userOf(call.actor)
+  const ledgerId = ledgerOf(call)
+  const entryId = call.name === "entry.reverse" ? (call.input as In<"entry.reverse">).entryId : undefined
+  const refused = refusal(s, call.name, call.actor, {
+    ...(ledgerId === null ? {} : { ledgerId }),
+    ...(entryId === undefined ? {} : { entryId }),
+  })
+  const body = bodies[call.name] as Body<CommandName>
+  const result: Fail | Done = refused !== undefined ? fail(refused) : body(s, call.input as never, { user, fresh })
+  const after = result._tag === "done" ? result.state : s
+  const row: LogRow | undefined = isWrite(call.name)
+    ? {
+      name: call.name,
+      ledgerId,
+      actor: call.actor,
+      // D50: the roles held when the command ran.
+      roles: user !== null && ledgerId !== null ? rolesOf(s, user, ledgerId) : [],
+      status: result._tag === "done" ? "succeeded" : "failed",
+      error: result._tag === "done" ? null : result.error,
+      selfApproved: result._tag === "done" ? result.selfApproved ?? false : false,
+    }
+    : undefined
+  return {
+    outcome: result._tag === "done"
+      ? { _tag: "ok", value: result.value }
+      : result.reason === undefined
+      ? { _tag: "error", error: result.error }
+      : { _tag: "error", error: result.error, reason: result.reason },
+    allowed: refused === undefined,
+    state: row === undefined ? after : { ...after, log: [...after.log, row] },
+    changes: result._tag === "done" ? result.changes ?? [] : [],
+  }
+}
+
+// Time passes: invites expire.
+export const advance = (s: State, ms: number): State => ({ ...s, now: s.now + ms })
