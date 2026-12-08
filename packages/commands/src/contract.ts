@@ -1,8 +1,8 @@
 // The shape every command has, and what dispatch promises (D36, D37, D39, D51).
 // Wave 2 implements dispatch, the outbox and the first commands against this
 // file. Change it only with the lead (D70).
-import type { FgaObject, FgaType, RelationOf } from "@egre/authz"
-import type { Books, Invites, Ledgers, Members } from "@egre/db"
+import type { FgaObject, FgaType, RelationOf, TupleKey } from "@egre/authz"
+import type { Books, CommandLog, Invites, Ledgers, Members } from "@egre/db"
 
 import {
   type Actor,
@@ -40,13 +40,17 @@ export class BooksReader extends Context.Service<BooksReader, Pick<
   "get" | "list" | "accountBalances" | "memberBalances"
 >>()("egre/commands/BooksReader") {}
 
+// The audit trail, read-only. For `command.history` (D40).
+export class HistoryReader extends Context.Service<HistoryReader, Pick<
+  CommandLog["Service"],
+  "get" | "listForLedger" | "rowChanges" | "rowChangesForLedger"
+>>()("egre/commands/HistoryReader") {}
+
 // Permission tuples to send to OpenFGA after commit (D31). A command enqueues
-// them inside its transaction. The outbox table and sender are wave 2.
-export interface TupleChange {
-  readonly user: string
-  readonly relation: string
-  readonly object: string
-}
+// them inside its transaction; they are built with `Tuples` from
+// @egre/authz. The full TupleKey, so that a condition (an auditor's expiry)
+// survives the trip through the outbox table.
+export type TupleChange = TupleKey
 export class Outbox extends Context.Service<Outbox, {
   readonly enqueue: (changes: {
     readonly writes?: ReadonlyArray<TupleChange>
@@ -57,7 +61,7 @@ export class Outbox extends Context.Service<Outbox, {
 // What each effect tag lets a command use (D37, D55). Reads run in a READ ONLY
 // transaction, so Ledgers and Members cannot write from a read command even
 // though the services have write methods.
-type Base = CurrentCommand | Ids | Ledgers | Members | BooksReader
+type Base = CurrentCommand | Ids | Ledgers | Members | BooksReader | HistoryReader
 export interface Capabilities {
   readonly read: Base
   readonly draft: Base | Outbox
@@ -144,33 +148,42 @@ export type DispatchError = Forbidden | InvalidInput | NotFound | IdempotencyCon
 //  1. Find the command (NotFound) and decode the input (InvalidInput).
 //  2. Refuse `post` and `admin` commands from an agent (Forbidden, D39).
 //  3. Check the permission in OpenFGA for the actor's user (Forbidden). A
-//     system actor skips the check and is logged as itself.
+//     system actor skips the check and is logged as itself. A `SignedIn`
+//     command refuses a system actor (Unauthenticated): it needs a person.
 //  4. With an idempotency key, return the first result of the same input, or
 //     fail with IdempotencyConflict for different input (D32).
 //  5. Open one transaction under a new command id (Db.withCommand). Reads run
 //     READ ONLY and are not logged.
 //  6. Run the body with the services its tags allow.
-//  7. Write the command log row, then commit.
+//  7. Write the command log row, with the roles the user held (D50), then
+//     commit.
 //  8. Send the outbox to OpenFGA and wait for it, so the caller sees its own
 //     permission changes (D31).
-//  A failure rolls back and writes a `failed` command log row in a separate
-//  transaction, so attempts are audited too.
-export class Dispatcher extends Context.Service<Dispatcher, {
+//  A failure of a write command after step 1 rolls back and writes a
+//  `failed` command log row in a separate transaction, so attempts are
+//  audited too.
+//
+// The service tag and its layer live in dispatch.ts, next to the code that
+// builds them: the layer needs every command, and the commands need this file.
+export interface DispatcherShape {
   readonly catalog: ReadonlyMap<string, AnyCommand>
   // Typed entry, for code and tests that hold the command.
   readonly run: <Name extends string, Tags extends EffectTag, I, IE, A, AE, E>(
     command: Command<Name, Tags, I, IE, A, AE, E>,
-    input: I,
+    // The command decides the input type, not the literal passed here.
+    input: NoInfer<I>,
     actor: Actor,
     options?: DispatchOptions,
   ) => Effect.Effect<A, E | DispatchError>
-  // Untyped entry, for HTTP and MCP: the name and raw JSON input.
+  // Untyped entry, for HTTP and MCP: the name and raw JSON input. Succeeds
+  // with the command's result as its Type; encode it with the catalog's
+  // success schema.
   readonly dispatch: (
     name: string,
     input: unknown,
     actor: Actor,
     options?: DispatchOptions,
   ) => Effect.Effect<unknown, unknown>
-}>()("egre/commands/Dispatcher") {}
+}
 
 export { Forbidden }

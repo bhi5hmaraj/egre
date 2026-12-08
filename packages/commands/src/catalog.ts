@@ -27,6 +27,9 @@ import { Schema } from "effect"
 
 const OnLedger = { ledgerId: LedgerId }
 
+// How many rows a list returns at most: a positive whole number.
+const Limit = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(1)))
+
 // A suggested transfer that clears balances (D61).
 export class Settlement extends Schema.Class<Settlement>("Settlement")({
   from: MemberId,
@@ -78,7 +81,7 @@ export const Catalog = {
   },
   "entry.list": {
     effects: ["read"],
-    input: Schema.Struct({ ...OnLedger, afterSeq: Schema.optional(EntrySeq), limit: Schema.optional(Schema.Int) }),
+    input: Schema.Struct({ ...OnLedger, afterSeq: Schema.optional(EntrySeq), limit: Schema.optional(Limit) }),
     success: Schema.Array(Entry),
   },
   "balances.get": {
@@ -115,7 +118,7 @@ export const Catalog = {
   // The audit trail of one ledger: who did what (D40).
   "command.history": {
     effects: ["read"],
-    input: Schema.Struct({ ...OnLedger, limit: Schema.optional(Schema.Int) }),
+    input: Schema.Struct({ ...OnLedger, limit: Schema.optional(Limit) }),
     success: Schema.Array(CommandLogRecord),
   },
 } as const
