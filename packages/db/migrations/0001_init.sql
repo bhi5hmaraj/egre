@@ -147,7 +147,12 @@ CREATE TABLE command_log (
   txid            bigint NOT NULL DEFAULT txid_current(),
   recorded_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT command_log_error_iff_failed CHECK ((status = 'failed') = (error IS NOT NULL)),
-  CONSTRAINT command_log_timings CHECK (finished_at >= started_at)
+  CONSTRAINT command_log_timings CHECK (finished_at >= started_at),
+  -- Invariant 7 (D39): agents draft, people post. A refused attempt may be
+  -- logged as failed; a succeeded agent command never posts or administers.
+  CONSTRAINT command_log_agents_draft CHECK (
+    status <> 'succeeded' OR actor_kind IS DISTINCT FROM 'agent' OR NOT (effects && ARRAY['post', 'admin']::text[])
+  )
 );
 CREATE INDEX command_log_ledger ON command_log (ledger_id, recorded_at);
 -- A key is used by at most one successful command of each actor (D32).

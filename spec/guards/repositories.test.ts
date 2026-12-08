@@ -190,12 +190,12 @@ layer(PgTestServer.layer)("database services", (it) => {
         const id = CommandId.make(rawId())
         const record = new CommandLogRecord({
           id,
-          name: "entry.record",
+          name: "member.add",
           ledgerId: ledger.id,
           actor: new AgentActor({ agentId: "claude", onBehalfOf: UserId.make("user-asha") }),
           roles: ["organizer", "treasurer"],
           input: { amount: 4500, payee: "Boat", nested: { someKey: 1 } },
-          effects: ["post"],
+          effects: ["draft"],
           status: "succeeded",
           result: { seq: 1 },
           error: null,
