@@ -6,7 +6,7 @@ import type { CommandName } from "@egre/api"
 import { Email, EntryId, Handle, InviteId, ModuleId, Slug, UserActor, UserId } from "@egre/domain"
 import fc from "fast-check"
 import { type Call, emailOf, userWithEmail } from "../model/model.ts"
-import { type Draft, type Invite, spaceOf, type State } from "../model/state.ts"
+import { type Draft, type Invite, membersIn, spaceOf, type State } from "../model/state.ts"
 import {
   type ActorPick,
   type Existing,
@@ -248,14 +248,25 @@ export const modelCommands = {
 
   "member.add": make({
     weight: 4,
-    input: fc.record({ space: spacePick, handle: fc.constantFrom(...handles), email: emailPick }),
+    input: fc.record({
+      space: spacePick,
+      handle: fc.constantFrom(...handles),
+      email: emailPick,
+      // Sometimes the email of someone in the space already: such a member
+      // stays waiting, and member.link then meets a Conflict (D81).
+      insider: fc.option(fc.nat(99), { freq: 4 }),
+    }),
     ready: hasSpace,
     resolve: (s, input, actor) =>
-      onSpace("member.add", s, input.space, actor, () => ({
-        handle: Handle.make(input.handle),
-        displayName: input.handle,
-        email: input.email,
-      })),
+      onSpace("member.add", s, input.space, actor, (spaceId) => {
+        const inside = membersIn(s, spaceId).filter((m) => m.userId !== null)
+        const insider = input.insider === null ? undefined : inside[input.insider % Math.max(inside.length, 1)]
+        return {
+          handle: Handle.make(input.handle),
+          displayName: input.handle,
+          email: insider?.userId == null ? input.email : Email.make(emailOf(insider.userId)),
+        }
+      }),
   }),
 
   "member.update": make({
@@ -278,7 +289,14 @@ export const modelCommands = {
       // Half the time, a member with an email who has not joined: the ones
       // a sign-in would link, or whose person is in the space already.
       const waiting = s.members.filter((m) => m.email !== null && m.userId === null)
-      const chosen = input.waiting === null ? undefined : pickKnown(waiting, { _tag: "known", n: input.waiting })
+      // On even picks, prefer those whose person is in the space already
+      // through another member: the Conflict case, rare by chance alone.
+      const blocked = waiting.filter((m) => {
+        const person = userWithEmail(m.email!)
+        return person !== null && membersIn(s, m.spaceId).some((other) => other.userId === person)
+      })
+      const pool = input.waiting !== null && input.waiting % 2 === 0 && blocked.length > 0 ? blocked : waiting
+      const chosen = input.waiting === null ? undefined : pickKnown(pool, { _tag: "known", n: input.waiting })
       const spaceId = chosen?.spaceId ?? resolveSpace(s, input.space)
       const memberId = chosen?.id ?? resolveMember(s, spaceId, input.member).id
       // The "manager" pick is the person who signed in with the member's
