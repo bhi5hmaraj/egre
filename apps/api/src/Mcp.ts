@@ -9,7 +9,7 @@ import { coreErrors, Session } from "@egre/commands/edge"
 import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpServer, Tool, Toolkit } from "effect/ai"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { Auth } from "./Auth.ts"
+import { Auth, bearerToken } from "./Auth.ts"
 import { modules } from "./catalog.ts"
 
 export const mcpPath = "/mcp"
@@ -59,11 +59,6 @@ const toolsLayer = Layer.unwrap(
     return McpServer.toolkit(toolkit).pipe(Layer.provide(toolkit.toLayer(handlers as never)))
   }),
 )
-
-const bearerToken = (authorization: string | undefined): string => {
-  const match = /^Bearer\s+(.+)$/i.exec(authorization ?? "")
-  return match?.[1]?.trim() ?? ""
-}
 
 // Signs the MCP caller in from `Authorization: Bearer <personal token>`.
 // Without a valid token the request gets a 401 before MCP sees it.

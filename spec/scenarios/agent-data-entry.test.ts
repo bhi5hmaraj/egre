@@ -66,7 +66,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
         income: "Donations",
       } as const
 
-      const { tools, added, listed, posted } = yield* Scenario.withMcp(token.key, (mcp) =>
+      const { tools, added, listed, posted } = yield* Scenario.withMcp(token.token, (mcp) =>
         Effect.gen(function* () {
           // When the agent connects, then it is offered only read and draft tools.
           const tools = yield* mcp.listTools()
@@ -106,12 +106,13 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: an agent does th
       assert.deepStrictEqual(refused, new Forbidden({ action: "post", object: "command:entry.record" }))
 
       // And the HTTP API does not take the token at all: it signs in people
-      // with a session, so the token is unauthenticated there.
+      // with a sign-in session, so the token is unauthenticated there, as a
+      // Bearer token or as Clerk's session cookie.
       const { origin } = yield* App
       const http = yield* HttpClient.HttpClient
       for (const send of [
-        HttpClientRequest.setHeader("authorization", `Bearer ${token.key}`),
-        HttpClientRequest.setHeader("cookie", `better-auth.session_token=${token.key}`),
+        HttpClientRequest.setHeader("authorization", `Bearer ${token.token}`),
+        HttpClientRequest.setHeader("cookie", `__session=${token.token}`),
       ]) {
         const response = yield* http.execute(
           HttpClientRequest.post(`${origin}/v1/ledgers/${ledgerId}/entries`).pipe(

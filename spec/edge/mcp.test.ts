@@ -9,16 +9,14 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { FakeDispatcher, fakeDocs } from "../../apps/api/test-support/FakeDispatcher.ts"
 import { EdgeTest } from "../../apps/api/test-support/harness.ts"
 
-const password = "correct horse battery"
-
 // The commands whose effects are only read or draft, from the catalog.
 const agentTools = ["member.add", "member.list", "entry.list", "balances.get", "ledger.insights", "ledger.export", "command.history"]
 
 // An organizer with an event and its books, and a personal token they made.
 const organizerWithToken = (n: number) =>
   Effect.gen(function* () {
-    const { cookie, userId } = yield* EdgeTest.signUp(`organizer${n}@example.com`, password, `Organizer ${n}`)
-    const client = yield* EdgeTest.client(cookie)
+    const { token: session, userId } = yield* EdgeTest.signIn(`organizer${n}@example.com`, `Organizer ${n}`)
+    const client = yield* EdgeTest.client(session)
     const created = yield* client.spaces.create({
       headers: {},
       payload: {
@@ -32,8 +30,8 @@ const organizerWithToken = (n: number) =>
     // The books open in the same call (D76).
     const { space } = created
     const ledger = created.modules.accounting!
-    const token = yield* EdgeTest.createToken(cookie)
-    return { userId, space, ledger, token }
+    const token = yield* EdgeTest.createToken(session)
+    return { userId, session, space, ledger, token }
   })
 
 // Runs `use` with an MCP client that sends this token.
@@ -74,24 +72,16 @@ layer(EdgeTest.layer)("MCP edge", (it) => {
     Effect.gen(function* () {
       assert.strictEqual((yield* postMcp(undefined)).status, 401)
       assert.strictEqual((yield* postMcp("Bearer egre_not-a-real-token")).status, 401)
-      const { cookie } = yield* EdgeTest.signUp("cookie-only@example.com", password, "Cookie")
-      // A session cookie is not a token.
-      const http = yield* HttpClient.HttpClient
-      const withCookie = yield* http.execute(
-        HttpClientRequest.post("/mcp").pipe(
-          HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
-          HttpClientRequest.setHeader("cookie", cookie),
-          HttpClientRequest.bodyJsonUnsafe(initialize),
-        ),
-      )
-      assert.strictEqual(withCookie.status, 401)
+      // A sign-in session token is not a personal token.
+      const { token: session } = yield* EdgeTest.signIn("session-only@example.com", "Session")
+      assert.strictEqual((yield* postMcp(`Bearer ${session}`)).status, 401)
     }))
 
   it.effect("lists one tool per read or draft command, named and described like the command", () =>
     Effect.gen(function* () {
       const { token } = yield* organizerWithToken(1)
-      assert.match(token.key, /^egre_/)
-      const tools = yield* withMcp(token.key, (client) => client.listTools())
+      assert.match(token.token, /^egre_/)
+      const tools = yield* withMcp(token.token, (client) => client.listTools())
       assert.sameMembers(
         tools.map((tool) => tool.name),
         agentTools,
@@ -106,7 +96,7 @@ layer(EdgeTest.layer)("MCP edge", (it) => {
     Effect.gen(function* () {
       const fake = yield* FakeDispatcher
       const { userId, space, token } = yield* organizerWithToken(2)
-      const result = yield* withMcp(token.key, (client) =>
+      const result = yield* withMcp(token.token, (client) =>
         Effect.gen(function* () {
           const tools = yield* client.listTools()
           const memberList = tools.find((tool) => tool.name === "member.list")!
@@ -125,7 +115,7 @@ layer(EdgeTest.layer)("MCP edge", (it) => {
     Effect.gen(function* () {
       const fake = yield* FakeDispatcher
       const { space, token } = yield* organizerWithToken(3)
-      const [added, failed] = yield* withMcp(token.key, (client) =>
+      const [added, failed] = yield* withMcp(token.token, (client) =>
         Effect.gen(function* () {
           const tools = yield* client.listTools()
           const memberAdd = tools.find((tool) => tool.name === "member.add")!
@@ -158,7 +148,7 @@ layer(EdgeTest.layer)("MCP edge", (it) => {
       const { ledger, token } = yield* organizerWithToken(4)
       const before = (yield* fake.calls).length
       // A raw tools/call for entry.record, which the server never registered.
-      const outcome = yield* withMcp(token.key, (client) =>
+      const outcome = yield* withMcp(token.token, (client) =>
         client
           .callTool({
             tool: { name: "entry.record", inputSchema: { type: "object" } } as never,

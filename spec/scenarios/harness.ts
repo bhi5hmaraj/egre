@@ -1,8 +1,9 @@
 // The scenarios' world (docs/testing.md, "3. Scenarios"; D65, D71): the real
 // API process, `node apps/api/src/main.ts`, on its own database cloned from
-// the migrated template and its own OpenFGA store. People sign up with a
-// password through Better Auth and use the typed HttpApiClient with their
-// session cookie; agents use Effect's McpClient with a personal token.
+// the migrated template and its own OpenFGA store, in test mode
+// (EGRE_TEST_AUTH=1, D79). People sign in by email through test mode's route
+// and use the typed HttpApiClient with their session token as a Bearer
+// token; agents use Effect's McpClient with a personal token.
 //
 // The same database and store also back a Dispatcher in this process, for
 // the one step no edge offers: running a command as an agent that MCP does
@@ -88,10 +89,8 @@ const startApp = Effect.gen(function* () {
           DATABASE_OWNER_URL: at(pg.ownerUser, pg.ownerPassword),
           FGA_API_URL: process.env.EGRE_OPENFGA_URL!,
           FGA_STORE_ID: storeId,
-          BETTER_AUTH_SECRET: "scenario-secret-that-is-long-enough-0123456789",
-          BETTER_AUTH_URL: origin,
-          // Many people sign up from one address in a scenario.
-          SIGN_INS_PER_MINUTE: "1000",
+          // Sign in as anyone by email; no Clerk (D79).
+          EGRE_TEST_AUTH: "1",
           // AI import reads canned rows, never Gemini (D9).
           EGRE_TEST_EXTRACTOR: "1",
         },
@@ -124,7 +123,7 @@ const appLayer = Layer.effect(App, startApp).pipe(
 
 // A Dispatcher in this process over the app's database and store. It runs
 // only commands no edge offers to an agent, none of which reads emails, so
-// the test UserDirectory does; the app reads Better Auth's.
+// the test UserDirectory does; the app reads its users table.
 const dispatcherLayer = Dispatcher.layer(modules, { defaultModules }).pipe(
   Layer.provide(userDirectoryTest),
   Layer.provide(Authz.layerNoDeps),
@@ -149,8 +148,6 @@ const layer = dispatcherLayer.pipe(Layer.provideMerge(appLayer), Layer.provideMe
 // People and agents
 // ---------------------------------------------------------------------------
 
-export const password = "correct horse battery"
-
 // An HttpClient for the app: paths are relative to its origin.
 const appHttp = Effect.gen(function* () {
   const { origin } = yield* App
@@ -158,63 +155,65 @@ const appHttp = Effect.gen(function* () {
   return HttpClient.mapRequest(http, HttpClientRequest.prependUrl(origin))
 })
 
-// The session cookie a Better Auth response sets, as a Cookie header value.
-const sessionCookie = (response: HttpClientResponse.HttpClientResponse): string =>
-  Object.values(response.cookies.cookies)
-    .map((cookie) => `${cookie.name}=${cookie.valueEncoded}`)
-    .join("; ")
-
-const postAuth = (path: string, body: unknown, cookie?: string) =>
+const postJson = (path: string, body: unknown, token?: string) =>
   Effect.gen(function* () {
     const http = yield* appHttp
     return yield* http.execute(
-      HttpClientRequest.post(`/api/auth${path}`).pipe(
+      HttpClientRequest.post(path).pipe(
         HttpClientRequest.bodyJsonUnsafe(body),
-        cookie === undefined ? (r) => r : HttpClientRequest.setHeader("cookie", cookie),
+        token === undefined ? (r) => r : HttpClientRequest.bearerToken(token),
       ),
     )
   })
 
-// The typed client, sending this cookie with every request.
-const clientFor = (cookie: string) =>
+// The typed client, sending this session token with every request.
+const clientFor = (token: string) =>
   Effect.gen(function* () {
     const { origin } = yield* App
     return yield* HttpApiClient.make(Api, {
       baseUrl: origin,
-      transformClient: (http) => HttpClient.mapRequest(http, HttpClientRequest.setHeader("cookie", cookie)),
+      transformClient: (http) => HttpClient.mapRequest(http, HttpClientRequest.bearerToken(token)),
     })
   })
 
 export type Client = Effect.Success<ReturnType<typeof clientFor>>
 
-// A person with an account, signed in.
+// A person, signed in.
 export interface Person {
   readonly name: string
   readonly email: string
   readonly userId: UserId
-  readonly cookie: string
+  // The session token, and the header that sends it.
+  readonly token: string
+  readonly authorization: string
   readonly api: Client
 }
 
 const emailOf = (name: string) => `${name.toLowerCase()}@example.com`
 
-// Signs up with email and password; the response signs them in.
+// Signs in by email in test mode. The first sign-in makes the Egre user.
 const signUp = (name: string) =>
   Effect.gen(function* () {
     const email = emailOf(name)
-    const response = yield* postAuth("/sign-up/email", { email, password, name })
-    if (response.status !== 200) return yield* Effect.die(`sign-up of ${name} failed: ${response.status}`)
-    const { user } = (yield* response.json) as { readonly user: { readonly id: string } }
-    const cookie = sessionCookie(response)
-    return { name, email, userId: UserId.make(user.id), cookie, api: yield* clientFor(cookie) } satisfies Person
+    const response = yield* postJson("/api/test/sign-in", { email, name })
+    if (response.status !== 200) return yield* Effect.die(`sign-in of ${name} failed: ${response.status}`)
+    const { token, userId } = (yield* response.json) as { readonly token: string; readonly userId: string }
+    return {
+      name,
+      email,
+      userId: UserId.make(userId),
+      token,
+      authorization: `Bearer ${token}`,
+      api: yield* clientFor(token),
+    } satisfies Person
   }).pipe(Effect.orDie)
 
 // A personal token the person makes for an agent (D52).
 const personalToken = (person: Person) =>
   Effect.gen(function* () {
-    const response = yield* postAuth("/api-key/create", { name: "agent" }, person.cookie)
-    if (response.status !== 200) return yield* Effect.die(`token creation failed: ${response.status}`)
-    return (yield* response.json) as { readonly key: string; readonly id: string }
+    const response = yield* postJson("/api/tokens", { name: "agent" }, person.token)
+    if (response.status !== 201) return yield* Effect.die(`token creation failed: ${response.status}`)
+    return (yield* response.json) as { readonly token: string; readonly id: string }
   }).pipe(Effect.orDie)
 
 // Runs `use` with an MCP client that sends this token.

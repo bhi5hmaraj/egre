@@ -1,20 +1,25 @@
-// The API process: migrate, then serve HTTP, Better Auth and MCP until
-// SIGTERM (D56). Config comes from the environment:
+// The API process: migrate, then serve HTTP, sign-in and MCP until SIGTERM
+// (D56). Config comes from the environment:
 //   PORT                  port to listen on (default 3000)
-//   DATABASE_URL          Postgres as egre_app, for the commands (D41); its
-//                         password becomes egre_app's at startup
-//   DATABASE_OWNER_URL    Postgres as the owner, for migrations and Better Auth
+//   DATABASE_URL          Postgres as egre_app, for the commands and sign-in
+//                         (D41); its password becomes egre_app's at startup
+//   DATABASE_OWNER_URL    Postgres as the owner, for migrations
 //   WEB_DIST?             the built web app (default apps/web/dist)
 //   FGA_API_URL, FGA_STORE_ID, FGA_MODEL_ID?, FGA_API_TOKEN?   OpenFGA (D7)
-//   BETTER_AUTH_SECRET    signs sessions, at least 32 characters
-//   BETTER_AUTH_URL?      the public URL
-//   SIGN_INS_PER_MINUTE?  sign-in attempts per client per minute (default 10, D52)
-//   TRUSTED_PROXY_HOPS?   proxies in front that append to X-Forwarded-For
-//                         (default 0: clients connect directly; 1 on Railway)
+//   CLERK_SECRET_KEY      Clerk's secret key: checks session tokens and reads
+//                         a new user's verified email (D79)
+//   CLERK_PUBLISHABLE_KEY Clerk's publishable key, for the web app
+//   APP_URL               the app's public origin, such as
+//                         https://egre.example.com; Clerk tokens for any
+//                         other origin are refused
+//   CLERK_JWT_KEY?        Clerk's PEM public key, to check tokens offline
+//   EGRE_TEST_AUTH?       1: sign in as anyone by email, for tests only; then
+//                         no Clerk variable is read
 //   OTEL_EXPORTER_OTLP_ENDPOINT?   traces, logs and metrics, when set (D58)
 //   GEMINI_API_KEY?       Gemini, for AI import (D78); without it imports fail
 //   GEMINI_MODEL?         The Gemini model (default gemini-2.5-flash)
 //   EGRE_TEST_EXTRACTOR?  1: canned rows instead of Gemini, for tests only
+// main refuses either test switch with NODE_ENV=production or on Railway.
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { Authz } from "@egre/authz"
@@ -25,10 +30,12 @@ import { Config, Effect, Layer, Option } from "effect"
 import { FetchHttpClient, HttpRouter } from "effect/http"
 import { Otlp } from "effect/observability"
 import { createServer } from "node:http"
-import { AuthConfig } from "./Auth.ts"
+import { SignIn } from "./Auth.ts"
 import { modules } from "./catalog.ts"
+import { ClerkConfig, clerkSignInLayer } from "./Clerk.ts"
 import { dispatcherLayer } from "./dispatcher.ts"
 import { appLayer } from "./Server.ts"
+import { refuseInProduction } from "./testMode.ts"
 
 // Egre's migrations, the core's and then each module's, as the owner role,
 // before anything else starts. They create the app's role, egre_app, and its
@@ -63,19 +70,31 @@ const telemetry = Layer.unwrap(
   }),
 )
 
+// Sign-in with Clerk (D79), or, with EGRE_TEST_AUTH=1, the in-memory
+// sign-in for tests and its route POST /api/test/sign-in.
+const signInLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const test = yield* Config.Boolean("EGRE_TEST_AUTH").pipe(Config.withDefault(false))
+    if (!test) return clerkSignInLayer.pipe(Layer.provide(ClerkConfig.layer))
+    yield* refuseInProduction("EGRE_TEST_AUTH")
+    return SignIn.layerTest
+  }),
+)
+
 const server = NodeHttpServer.layerConfig(createServer, {
   port: Config.Port("PORT").pipe(Config.withDefault(3000)),
   gracefulShutdownTimeout: Config.succeed("10 seconds"),
 })
 
-// The last layer provided is built first. AuthConfig goes last, so a bad
-// secret stops main before it touches the database.
+// The last layer provided is built first. Sign-in goes last, so missing
+// Clerk keys, or test mode in production, stop main before it touches the
+// database.
 export const mainLayer = HttpRouter.serve(appLayer).pipe(
-  Layer.provide(Layer.merge(dispatcherLayer, SpaceReader.layer(modules)).pipe(Layer.provide(infraLayer))),
+  Layer.provide(Layer.merge(dispatcherLayer, SpaceReader.layer(modules)).pipe(Layer.provideMerge(infraLayer))),
   Layer.provide(server),
   Layer.provide(migrations),
   Layer.provide(telemetry),
-  Layer.provide(AuthConfig.layer),
+  Layer.provide(signInLayer),
 )
 
 Layer.launch(mainLayer).pipe(NodeRuntime.runMain)
