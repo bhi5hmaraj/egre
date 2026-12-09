@@ -287,10 +287,10 @@ export const ImportPanel = (props: {
       <header className="card-head">
         <h2>Import</h2>
       </header>
-      <form className="row wrap" onSubmit={upload} aria-label="Upload a PDF">
-        <input ref={fileInput} type="file" accept={acceptedFiles} aria-label="PDF file" className="grow" />
+      <form className="row wrap" onSubmit={upload} aria-label="Upload a file">
+        <input ref={fileInput} type="file" accept={acceptedFiles} aria-label="File to import" className="grow" />
         <button type="submit" disabled={uploading.busy}>
-          Upload PDF
+          Upload
         </button>
       </form>
       <p className="muted small">
