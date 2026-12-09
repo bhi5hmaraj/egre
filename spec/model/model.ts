@@ -604,8 +604,11 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
     const kind = fileKindOf({ ...input, bytes })
     if (kind === undefined) return fail("InvalidInput")
     const sha256 = sha256Of(bytes)
-    // The same file once per ledger.
-    if (s.imports.some((i) => i.ledgerId === input.ledgerId && i.sha256 === sha256)) return fail("Conflict")
+    // The same file once per ledger, unless its import failed: then it may
+    // be uploaded again.
+    if (s.imports.some((i) => i.ledgerId === input.ledgerId && i.sha256 === sha256 && i.status !== "failed")) {
+      return fail("Conflict")
+    }
     const made: Import = {
       id: fresh.importId ?? "",
       ledgerId: input.ledgerId,
