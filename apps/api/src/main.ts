@@ -81,6 +81,16 @@ const signInLayer = Layer.unwrap(
   }),
 )
 
+// Both test switches are checked before anything else starts, so a test
+// switch in production stops main at once, not after migrations.
+const testSwitches = Layer.effectDiscard(
+  Effect.gen(function* () {
+    for (const name of ["EGRE_TEST_AUTH", "EGRE_TEST_EXTRACTOR"]) {
+      if (yield* Config.Boolean(name).pipe(Config.withDefault(false))) yield* refuseInProduction(name)
+    }
+  }),
+)
+
 const server = NodeHttpServer.layerConfig(createServer, {
   port: Config.Port("PORT").pipe(Config.withDefault(3000)),
   gracefulShutdownTimeout: Config.succeed("10 seconds"),
@@ -95,6 +105,7 @@ export const mainLayer = HttpRouter.serve(appLayer).pipe(
   Layer.provide(migrations),
   Layer.provide(telemetry),
   Layer.provide(signInLayer),
+  Layer.provide(testSwitches),
 )
 
 Layer.launch(mainLayer).pipe(NodeRuntime.runMain)
