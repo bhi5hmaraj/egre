@@ -1,4 +1,5 @@
-// AI import (D9, D39): a person uploads a PDF; the extractor, an agent for
+// AI import (D9, D39, D80): a person uploads a PDF or a spreadsheet; the
+// extractor, an agent for
 // that person, turns its rows into drafts. The extraction itself runs in the
 // background (ImportWorker), outside any command.
 import { check, CurrentCommand } from "@egre/commands"
@@ -8,7 +9,7 @@ import { Effect } from "effect"
 import { AccountingObj } from "../authz.ts"
 import { defineAccountingCommand } from "../contract.ts"
 import { Drafts } from "../Drafts.ts"
-import { pdfBytes, sha256Of, Sha256, suggestFields } from "../importing.ts"
+import { contentBytes, fileKindOf, sha256Of, Sha256, suggestFields } from "../importing.ts"
 import { Imports } from "../Imports.ts"
 import { Ledgers } from "../Ledgers.ts"
 import { type In, onLedger, shapeOf } from "./shared.ts"
@@ -17,7 +18,7 @@ const onLedgerObject = (input: { readonly ledgerId: In<"import.list">["ledgerId"
 
 export const importCreate = defineAccountingCommand({
   ...shapeOf("import.create"),
-  doc: "Upload a PDF (a bank statement, a receipt or an invoice) to an event's books. An extractor reads it in the background and drafts one entry per row for a person to review; nothing is posted (D39). The same file twice in one event is a Conflict. Watch its status with import.list.",
+  doc: "Upload a file to an event's books: a bank statement, a receipt or an invoice, as a PDF, an Excel file (.xls or .xlsx) or a CSV file, in base64 with its filename and contentType. An extractor reads it in the background and drafts one entry per row for a person to review; nothing is posted (D39). The same file twice in one event is a Conflict; any other kind of file is InvalidInput. Watch its status with import.list.",
   errors: [Conflict, NotFound, Unauthenticated],
   scopeOf: onLedger,
   // The file is stored in accounting.imports, not in the command log.
@@ -27,10 +28,14 @@ export const importCreate = defineAccountingCommand({
     const current = yield* CurrentCommand
     // The extractor drafts for the person who uploaded (D39); a job is no one.
     if (current.userId === null) return yield* new Unauthenticated()
-    const bytes = pdfBytes(input.content)
+    const bytes = contentBytes(input.content)
+    // The input's schema refuses a file of no known kind.
+    const kind = fileKindOf({ ...input, bytes })
+    if (kind === undefined) return yield* Effect.die(new Error("import.create: a file of no known kind passed its schema"))
     return yield* (yield* Imports).create({
       ledgerId: input.ledgerId,
       filename: input.filename.trim(),
+      kind,
       bytes,
       sha256: Sha256.make(sha256Of(bytes)),
       uploadedBy: current.userId,

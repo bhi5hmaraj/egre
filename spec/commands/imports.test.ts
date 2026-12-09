@@ -15,8 +15,9 @@ import {
   importFinish,
   importList,
   type ImportOutcome,
-  PdfContent,
+  ImportContent,
 } from "@egre/accounting"
+import { statementWorkbook, workbookFile } from "@egre/accounting/testing"
 import { defaultModules, modules } from "@egre/api"
 import { Dispatcher } from "@egre/commands"
 import { commandsTestLayer, commandsTestServers } from "@egre/commands/testing"
@@ -40,7 +41,7 @@ import {
 
 // A tiny PDF: enough for the upload's checks; the test extractor never reads it.
 const pdf = (text: string) =>
-  PdfContent.make(Buffer.from(`%PDF-1.4\n% ${text}\n%%EOF\n`, "latin1").toString("base64"))
+  ImportContent.make(Buffer.from(`%PDF-1.4\n% ${text}\n%%EOF\n`, "latin1").toString("base64"))
 
 const row = (fields: Partial<Record<keyof ExtractedRow, unknown>>) =>
   Schema.decodeUnknownSync(ExtractedRow)({
@@ -156,6 +157,78 @@ layer(commandsTestServers)("AI import commands", (it) => {
         const job = yield* upload(ledger.id, "job's statement", system).pipe(Effect.flip)
         assert.strictEqual(job._tag, "Unauthenticated")
         assert.strictEqual(yield* count("accounting.imports"), 2)
+      }))
+
+    it.effect("import.create takes Excel and CSV files as well as PDFs, and records their kind (D80)", () =>
+      Effect.gen(function* () {
+        const { ledger } = yield* createRetreat()
+        const dispatcher = yield* Dispatcher
+        const create = (filename: string, bytes: Uint8Array, contentType?: string) =>
+          dispatcher.run(
+            importCreate,
+            {
+              ledgerId: ledger.id,
+              filename,
+              ...(contentType === undefined ? {} : { contentType }),
+              content: ImportContent.make(Buffer.from(bytes).toString("base64")),
+            },
+            asha,
+          )
+        const xlsx = yield* create(
+          "hdfc.xlsx",
+          statementWorkbook(),
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        assert.strictEqual(xlsx.kind, "xlsx")
+        assert.strictEqual(xlsx.status, "pending")
+        // Browsers often send an .xls file as application/octet-stream: the
+        // name and the bytes are enough.
+        const xls = yield* create("hdfc.xls", statementWorkbook("", "biff8"), "application/octet-stream")
+        assert.strictEqual(xls.kind, "xls")
+        // Some banks' ".xls" is HTML.
+        const html = yield* create("icici.xls", statementWorkbook("", "html"))
+        assert.strictEqual(html.kind, "xls")
+        const csv = yield* create("sbi.csv", statementWorkbook("", "csv"), "text/csv")
+        assert.strictEqual(csv.kind, "csv")
+        // With no name to go by, the media type says spreadsheet.
+        const typed = yield* create("statement", workbookFile({ Jan: [["a", 1]] }), "application/vnd.ms-excel")
+        assert.strictEqual(typed.kind, "xlsx")
+        const pdfMade = yield* create("statement.pdf", Buffer.from(pdf("a pdf"), "base64"), "application/pdf")
+        assert.strictEqual(pdfMade.kind, "pdf")
+        // The same spreadsheet twice is a Conflict, as for a PDF.
+        const again = yield* create("again.xlsx", statementWorkbook()).pipe(Effect.flip)
+        assert.strictEqual(again._tag, "Conflict")
+        assert.strictEqual(yield* count("accounting.imports"), 6)
+      }))
+
+    it.effect("import.create refuses a Word file, random bytes and plain text as InvalidInput", () =>
+      Effect.gen(function* () {
+        const { ledger } = yield* createRetreat()
+        const dispatcher = yield* Dispatcher
+        const create = (filename: string, bytes: Uint8Array, contentType?: string) =>
+          dispatcher.run(
+            importCreate,
+            {
+              ledgerId: ledger.id,
+              filename,
+              ...(contentType === undefined ? {} : { contentType }),
+              content: ImportContent.make(Buffer.from(bytes).toString("base64")),
+            },
+            asha,
+          ).pipe(Effect.flip)
+        // A .docx is a zip, as an .xlsx is: its name and type say Word.
+        const docx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("word/document.xml")])
+        const random = Uint8Array.from({ length: 512 }, (_, i) => (i * 7919 + 13) % 256)
+        const refused = [
+          yield* create("letter.docx", docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+          yield* create("letter.docx", statementWorkbook()),
+          yield* create("statement.xlsx", random),
+          yield* create("statement.xls", random, "application/vnd.ms-excel"),
+          yield* create("notes.txt", Buffer.from("Date,Amount\n2026-01-10,100\n"), "text/plain"),
+        ]
+        for (const error of refused) assert.strictEqual(error._tag, "InvalidInput")
+        // Invalid input is not logged, and nothing is stored.
+        assert.strictEqual(yield* count("accounting.imports"), 0)
       }))
 
     it.effect("import.finish drafts one entry per row, with a suggested payer and split", () =>

@@ -4,7 +4,17 @@ import { Limit, OnSpace } from "@egre/commands"
 import { DraftId, EntryId, LedgerId, MemberId } from "@egre/domain"
 import { Schema } from "effect"
 import { EntryForm } from "./forms.ts"
-import { Draft, DraftFields, FileName, Import, ImportOutcome, PdfContent } from "./importing.ts"
+import {
+  contentBytes,
+  Draft,
+  DraftFields,
+  fileKindOf,
+  FileName,
+  Import,
+  ImportContent,
+  ImportOutcome,
+  MediaType,
+} from "./importing.ts"
 import { AccountBalance, Entry, Insights, Ledger, MemberBalance } from "./records.ts"
 import { BankImportId, EntrySeq, Paise } from "./values.ts"
 
@@ -64,16 +74,20 @@ export const AccountingCatalog = {
     input: Schema.Struct(OnLedger),
     success: Schema.Struct({ journal: Schema.String }),
   },
-  // AI import (D9, D39). Stores a PDF for the extractor, which reads it in
-  // the background and drafts its rows with import.finish.
+  // AI import (D9, D39, D80). Stores a PDF or a spreadsheet for the
+  // extractor, which reads it in the background and drafts its rows with
+  // import.finish. The file must be of a kind AI import reads (fileKindOf).
   "import.create": {
     effects: ["draft"],
     input: Schema.Struct({
       ...OnLedger,
       filename: FileName,
-      contentType: Schema.Literal("application/pdf"),
-      content: PdfContent,
-    }),
+      contentType: Schema.optional(MediaType),
+      content: ImportContent,
+    }).check(Schema.makeFilter(
+      (input) => fileKindOf({ ...input, bytes: contentBytes(input.content) }) !== undefined,
+      { expected: "a PDF, an Excel file (.xls or .xlsx) or a CSV file" },
+    )),
     success: Import,
   },
   "import.list": {

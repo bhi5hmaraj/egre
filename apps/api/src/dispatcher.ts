@@ -9,7 +9,8 @@ import { defaultModules, modules } from "./catalog.ts"
 import { refuseInProduction } from "./testMode.ts"
 import { userDirectoryLayer } from "./UserDirectory.ts"
 
-// Gemini reads uploaded PDFs, with GEMINI_API_KEY (D78). EGRE_TEST_EXTRACTOR=1
+// Gemini reads uploaded PDFs and spreadsheets, with GEMINI_API_KEY (D78,
+// D80). EGRE_TEST_EXTRACTOR=1
 // swaps in canned rows for the e2e tests; production refuses to start with it.
 export const extractorLayer = Layer.unwrap(
   Effect.gen(function* () {

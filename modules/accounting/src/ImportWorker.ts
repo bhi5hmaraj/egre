@@ -4,17 +4,20 @@
 // its outcome, so an import whose process stopped mid-way is read again
 // by the next one.
 //
-// Each import is read by the Extractor, its rows are decoded (the rows that
-// do not decode are dropped and counted), and import.finish records them as
-// drafts, run as an agent for the person who uploaded (D39). If that person
-// may no longer import, a system job records the import as failed instead.
+// A spreadsheet is first turned into CSV text (Spreadsheet.ts, D80); one
+// that cannot be, or is too big, fails with the reason. Each import is then
+// read by the Extractor, its rows are decoded (the rows that do not decode
+// are dropped and counted), and import.finish records them as drafts, run
+// as an agent for the person who uploaded (D39). If that person may no
+// longer import, a system job records the import as failed instead.
 import { Dispatcher } from "@egre/commands"
 import { AgentActor, SystemActor } from "@egre/domain"
 import { Cause, Context, Effect, Layer, Schedule } from "effect"
 import { importFinish } from "./commands/imports.ts"
-import { Extractor } from "./Extractor.ts"
+import { ExtractionFailed, Extractor, type ExtractorFile } from "./Extractor.ts"
 import { decodeRows, type ImportOutcome } from "./importing.ts"
 import { Imports, type PendingImport } from "./Imports.ts"
+import { spreadsheetText } from "./Spreadsheet.ts"
 
 export const extractorAgentId = "egre-import"
 
@@ -31,8 +34,20 @@ export class ImportWorker extends Context.Service<ImportWorker, {
       const extractor = yield* Extractor
       const dispatcher = yield* Dispatcher
 
+      // The file as the extractor reads it: a PDF as it is, a spreadsheet
+      // as text.
+      const fileOf = Effect.fnUntraced(function* (pending: PendingImport) {
+        if (pending.kind === "pdf") {
+          return { kind: "pdf", filename: pending.filename, bytes: pending.bytes } satisfies ExtractorFile
+        }
+        const text = yield* Effect.sync(() => spreadsheetText(pending.bytes))
+        if (typeof text !== "string") return yield* new ExtractionFailed({ message: text.message })
+        return { kind: "spreadsheet", filename: pending.filename, text } satisfies ExtractorFile
+      })
+
       const read = (pending: PendingImport): Effect.Effect<ImportOutcome> =>
-        extractor.extract({ filename: pending.filename, bytes: pending.bytes }).pipe(
+        fileOf(pending).pipe(
+          Effect.flatMap((file) => extractor.extract(file)),
           Effect.map((raw): ImportOutcome => ({ _tag: "Extracted", ...decodeRows(raw) })),
           Effect.catchTag("ExtractionFailed", (error) => Effect.succeed<ImportOutcome>({ _tag: "Failed", error: error.message })),
           Effect.catchCause((cause) =>

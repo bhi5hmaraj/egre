@@ -1,5 +1,6 @@
-// Import (D9, D39): upload a bank statement, receipt or invoice as a PDF;
-// the app reads its rows in the background and drafts one entry per row.
+// Import (D9, D39, D80): upload a bank statement, receipt or invoice as a
+// PDF, an Excel file or a CSV file; the app reads its rows in the
+// background and drafts one entry per row.
 // The organizer checks each draft, changes what is wrong, and accepts or
 // discards it. Nothing is recorded until they accept. Rows the reader was
 // unsure of are highlighted. Only organizers and treasurers see this panel.
@@ -8,6 +9,19 @@ import type { Member } from "./api.ts"
 import { type Draft, type DraftFields, type Import, importApi } from "./importApi.ts"
 import { formatRupees, parseRupees, rupeesInput } from "./money.ts"
 import { ErrorText, messageOf, useAction, useLoad } from "./shared.tsx"
+
+// The files AI import reads (D80): by extension, and by media type for
+// pickers that filter by type.
+const acceptedFiles = [
+  ".pdf",
+  ".xls",
+  ".xlsx",
+  ".csv",
+  "application/pdf",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/csv",
+].join(",")
 
 const categories = ["Food", "Accommodation", "Travel", "Activities", "Supplies", "Other"] as const
 
@@ -217,7 +231,7 @@ export const ImportPanel = (props: {
     event.preventDefault()
     const file = fileInput.current?.files?.[0]
     if (file === undefined) {
-      uploading.setError("Choose a PDF file first.")
+      uploading.setError("Choose a file first.")
       return
     }
     void uploading.run(async () => {
@@ -273,14 +287,15 @@ export const ImportPanel = (props: {
       <header className="card-head">
         <h2>Import</h2>
       </header>
-      <form className="row wrap" onSubmit={upload} aria-label="Upload a PDF">
-        <input ref={fileInput} type="file" accept="application/pdf" aria-label="PDF file" className="grow" />
+      <form className="row wrap" onSubmit={upload} aria-label="Upload a file">
+        <input ref={fileInput} type="file" accept={acceptedFiles} aria-label="File to import" className="grow" />
         <button type="submit" disabled={uploading.busy}>
-          Upload PDF
+          Upload
         </button>
       </form>
       <p className="muted small">
-        A bank statement, receipt or invoice. Each row becomes a draft below; nothing is recorded until you accept it.
+        A bank statement (PDF, Excel or CSV), receipt or invoice. Each row becomes a draft below; nothing is recorded
+        until you accept it.
       </p>
       <ErrorText error={uploading.error} />
 

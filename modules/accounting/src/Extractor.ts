@@ -1,4 +1,5 @@
-// The extractor (D9, D78): reads the money rows of an uploaded PDF. The real
+// The extractor (D9, D78, D80): reads the money rows of an uploaded file: a
+// PDF, or a spreadsheet the import worker has turned into CSV text. The real
 // one asks Gemini; the test one returns canned rows. It returns the rows as
 // Gemini wrote them: the import worker decodes them with ExtractedRow and
 // counts the ones that do not decode.
@@ -10,10 +11,11 @@ export class ExtractionFailed extends Schema.TaggedError<ExtractionFailed>()("Ex
   message: Schema.NonEmptyString,
 }) {}
 
-export interface ExtractorFile {
-  readonly filename: string
-  readonly bytes: Uint8Array
-}
+// What the extractor reads: a PDF's bytes, or a spreadsheet's sheets as CSV
+// text (Spreadsheet.ts).
+export type ExtractorFile =
+  | { readonly kind: "pdf"; readonly filename: string; readonly bytes: Uint8Array }
+  | { readonly kind: "spreadsheet"; readonly filename: string; readonly text: string }
 
 export const notSetUp = "AI import is not set up"
 // The model, unless GEMINI_MODEL names another.
@@ -60,8 +62,8 @@ const answerSchema = {
 
 const failed = (message: string) => new ExtractionFailed({ message })
 
-// Gemini's REST API (generateContent). The PDF goes inline, and the answer is
-// JSON against answerSchema.
+// Gemini's REST API (generateContent). A PDF goes inline, a spreadsheet as
+// text, and the answer is JSON against answerSchema.
 const endpoint = (model: string) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
 
@@ -139,24 +141,30 @@ const callOnce = async (url: string, key: string, body: string, signal: AbortSig
   }
 }
 
+// The file, as parts of Gemini's request.
+const fileParts = (file: ExtractorFile) =>
+  file.kind === "pdf"
+    ? [{ inlineData: { mimeType: "application/pdf", data: Buffer.from(file.bytes).toString("base64") } }]
+    : [{
+      text: `This file is a spreadsheet (${file.filename}), exported as CSV text: a "# Sheet: <name>" line ` +
+        `starts each sheet, then its rows, with the columns as the file gives them. ` +
+        `Dates in YYYY-MM-DD form are exact.\n\n${file.text}`,
+    }]
+
 // The generateContent request for one file.
-const request = (file: ExtractorFile): string =>
-  JSON.stringify({
-    systemInstruction: { parts: [{ text: system }] },
-    contents: [{
-      role: "user",
-      parts: [
-        { inlineData: { mimeType: "application/pdf", data: Buffer.from(file.bytes).toString("base64") } },
-        { text: "List the money rows of this file." },
-      ],
-    }],
-    generationConfig: {
-      temperature: 0,
-      maxOutputTokens: 32_000,
-      responseMimeType: "application/json",
-      responseJsonSchema: answerSchema,
-    },
-  })
+export const geminiRequest = (file: ExtractorFile) => ({
+  systemInstruction: { parts: [{ text: system }] },
+  contents: [{
+    role: "user",
+    parts: [...fileParts(file), { text: "List the money rows of this file." }],
+  }],
+  generationConfig: {
+    temperature: 0,
+    maxOutputTokens: 32_000,
+    responseMimeType: "application/json",
+    responseJsonSchema: answerSchema,
+  },
+})
 
 // Up to three tries, 2 and then 4 seconds apart.
 const callGemini = async (url: string, key: string, body: string, signal: AbortSignal): Promise<Outcome> => {
@@ -187,7 +195,7 @@ export class Extractor extends Context.Service<Extractor, {
 
       const extract = Effect.fn("Extractor.extract")(function* (file: ExtractorFile) {
         const outcome = yield* Effect.tryPromise({
-          try: (signal) => callGemini(endpoint(model), Redacted.value(key.value), request(file), signal),
+          try: (signal) => callGemini(endpoint(model), Redacted.value(key.value), JSON.stringify(geminiRequest(file)), signal),
           catch: () => failed("Egre could not reach Gemini. Try again later."),
         })
         if (!outcome.ok) return yield* outcome.failure
@@ -203,14 +211,14 @@ export class Extractor extends Context.Service<Extractor, {
     }),
   )
 
-  // Canned rows, for tests and the e2e server: three good rows (one of them
-  // unsure) and one that does not decode. A file with "egre-test-fail" in
-  // it fails.
+  // Canned rows, for tests and the e2e server, whatever the kind of file:
+  // three good rows (one of them unsure) and one that does not decode. A
+  // file with "egre-test-fail" in it fails.
   static readonly layerTest = Layer.succeed(
     Extractor,
     Extractor.of({
       extract: (file) =>
-        Buffer.from(file.bytes).toString("latin1").includes("egre-test-fail")
+        (file.kind === "pdf" ? Buffer.from(file.bytes).toString("latin1") : file.text).includes("egre-test-fail")
           ? Effect.fail(failed("The test extractor could not read this file."))
           : Effect.succeed(testRows),
     }),
