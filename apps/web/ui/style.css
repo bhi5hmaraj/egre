@@ -137,6 +137,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .inline-form { margin-top: 8px; }
 
 .member { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; }
+.member-actions { gap: 10px; }
 .add-member { border-top: 1px solid var(--line); padding-top: 4px; margin-top: 8px; }
 .invite { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; }
 .invite input { flex: 1 1 200px; font-size: 0.85rem; }

@@ -9,7 +9,9 @@
 // Meera each owe ₹1,000, reverses it with a reason, and sees everyone
 // settled. Then she imports a bank statement, edits a draft, accepts two
 // and sees the balances move, and imports an Excel statement (D80). On the way: a validation error from the API in plain words, the
-// history, the journal download, and Ravi joining through an invite link.
+// history, the journal download, Ravi joining through an invite link, and
+// Meera, whom Asha added with her email, finding the event in her list when
+// she signs in (D81).
 // Then she records three expenses in two categories and reads them in
 // Insights; and a second event, seeded like the Coorg retreat through the
 // API, shows the charts with real numbers. Last, Asha makes a token for an
@@ -62,11 +64,12 @@ const signIn = async (page: Page, name: string, email: string, then: string) => 
 const sessionOf = (page: Page): Promise<string> =>
   page.evaluate(() => (globalThis as unknown as { localStorage: { getItem: (key: string) => string } }).localStorage.getItem("egre.testSessionToken"))
 
-const addMember = async (page: Page, displayName: string, handle?: string) => {
+const addMember = async (page: Page, displayName: string, handle?: string, email?: string) => {
   await openTab(page, "People")
   const form = page.getByRole("form", { name: "Add member" })
   await form.getByLabel("Name").fill(displayName)
   if (handle !== undefined) await form.getByLabel("Handle").fill(handle)
+  if (email !== undefined) await form.getByLabel("Email (optional)").fill(email)
   await form.getByRole("button", { name: "Add member" }).click()
 }
 
@@ -195,10 +198,15 @@ const walk = async (origin: string) => {
     await see(asha, "@dev")
     await addMember(asha, "Ravi Kumar", "ravi")
     await see(asha, "@ravi")
-    await addMember(asha, "Meera", "meera")
+    // Meera is added with her email: she has no account yet, and joins when
+    // she signs in with it (D81).
+    await addMember(asha, "Meera", "meera", "meera@example.com")
     await see(asha, "@meera")
     const members = await asha.locator("section[aria-label=Members] li.member").count()
     assert.strictEqual(members, 4)
+    const meerasRow = asha.locator("li.member", { hasText: "Meera" })
+    assert.include(await meerasRow.innerText(), "meera@example.com")
+    assert.include(await meerasRow.innerText(), "joins on sign-in")
 
     // The events list, with the new event in it.
     await asha.getByRole("link", { name: "My events" }).click()
@@ -324,6 +332,8 @@ const walk = async (origin: string) => {
     await draft("Bus tickets").getByRole("button", { name: "Discard" }).click()
     await see(asha, "all reviewed")
     assert.strictEqual(await panel.locator("li.draft").count(), 0)
+    // The tab's count reloads on its own, after the panel's list: wait for it.
+    await asha.locator("nav.tabs .badge").waitFor({ state: "detached", timeout: 15_000 })
     assert.strictEqual(await asha.locator("nav.tabs .badge").count(), 0)
     await see(asha, "Homestay advance")
 
@@ -376,6 +386,21 @@ const walk = async (origin: string) => {
     await insights(ravi).getByText("Only the organizers can see this for now.").waitFor()
     await ravi.getByRole("link", { name: "My events" }).click()
     await see(ravi, "Coorg retreat")
+
+    // 8b. Meera signs in with the email Asha added her with. No invite link:
+    // the event is in her list, and she is Meera in it (D81).
+    const meera = await (await browser.newContext(phone)).newPage()
+    meera.on("pageerror", (error: Error) => browserErrors.push(error.message))
+    await meera.goto(origin)
+    await signIn(meera, "Meera", "meera@example.com", "My events")
+    await see(meera, "Coorg retreat")
+    await meera.locator(".list-link", { hasText: "Coorg retreat" }).click()
+    await meera.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
+    await asha.reload()
+    await openTab(asha, "People")
+    await asha.locator("li.member", { hasText: "Meera" }).getByText("joined").waitFor()
+    await openTab(asha, "History")
+    await see(asha, "Meera joined by signing in with their email")
 
     // 9. A Coorg-like event, seeded through the API, for charts with real
     // numbers: at a phone's width and at a desktop's.
