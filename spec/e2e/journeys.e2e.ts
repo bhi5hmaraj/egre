@@ -41,6 +41,10 @@ const desktop = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 }
 // Waits until the text is on the page.
 const see = (page: Page, text: string | RegExp) => page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 15_000 })
 
+// Opens one of the event page's tabs.
+const openTab = (page: Page, name: string) =>
+  page.getByRole("navigation", { name: "Event sections" }).getByRole("link", { name: new RegExp(`^${name}`) }).click()
+
 const balanceOf = (page: Page, name: string): Promise<string> =>
   page.locator(".balance-row", { hasText: name }).first().innerText()
 
@@ -59,6 +63,7 @@ const sessionOf = (page: Page): Promise<string> =>
   page.evaluate(() => (globalThis as unknown as { localStorage: { getItem: (key: string) => string } }).localStorage.getItem("egre.testSessionToken"))
 
 const addMember = async (page: Page, displayName: string, handle?: string) => {
+  await openTab(page, "People")
   const form = page.getByRole("form", { name: "Add member" })
   await form.getByLabel("Name").fill(displayName)
   if (handle !== undefined) await form.getByLabel("Handle").fill(handle)
@@ -75,6 +80,8 @@ const addExpense = async (page: Page, what: string, rupees: string, paidBy: stri
   await form.getByLabel("Paid by").selectOption({ label: paidBy })
   await form.getByLabel("Category").selectOption(category)
   await form.getByRole("button", { name: "Save expense" }).click()
+  await form.waitFor({ state: "detached" })
+  await openTab(page, "Expenses")
   await page.locator("li.entry", { hasText: what }).first().waitFor()
 }
 
@@ -175,6 +182,7 @@ const walk = async (origin: string) => {
     await asha.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
     await see(asha, "Everyone is settled up.")
     // A new event: the tiles at zero, and no charts yet.
+    await openTab(asha, "Insights")
     await see(asha, "Nothing recorded yet.")
     assert.strictEqual(await tile(asha, "Spent"), "₹0")
     await insights(asha).screenshot({ path: join(shots, "insights-empty.png") })
@@ -198,7 +206,8 @@ const walk = async (origin: string) => {
     assert.include(await asha.locator(".list-link").first().innerText(), "you own it")
     await asha.screenshot({ path: join(shots, "1-events-list.png"), fullPage: true })
     await asha.locator(".list-link", { hasText: "Coorg retreat" }).click()
-    await see(asha, "@meera")
+    // The event opens on its Balances tab.
+    await see(asha, "Everyone is settled up.")
     await asha.screenshot({ path: join(shots, "2-event-page.png"), fullPage: true })
 
     // 4. Record ₹3,000 paid by Asha, split equally among Asha, Ravi and
@@ -224,23 +233,25 @@ const walk = async (origin: string) => {
     assert.match(await balanceOf(asha, "Meera"), /owes ₹1,000\.00/)
     assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹2,000\.00/)
     assert.match(await balanceOf(asha, "Dev"), /settled up/)
-    await see(asha, "Dinner at Rasoi")
     await asha.screenshot({ path: join(shots, "4-balances.png"), fullPage: true })
+    await openTab(asha, "Expenses")
+    await see(asha, "Dinner at Rasoi")
 
     // Reverse it, with a reason: everyone is back at zero.
     await asha.locator("li.entry", { hasText: "Dinner at Rasoi" }).getByRole("button", { name: "Reverse" }).click()
     const reverse = asha.getByRole("form", { name: "Reverse entry" })
     await reverse.getByLabel("Why reverse it?").fill("Entered by mistake")
     await reverse.getByRole("button", { name: "Reverse" }).click()
-    await see(asha, "Everyone is settled up.")
     await see(asha, /reverses #1: Entered by mistake/)
+    await openTab(asha, "Balances")
+    await see(asha, "Everyone is settled up.")
     for (const name of ["Asha Rao", "Ravi Kumar", "Meera", "Dev"]) {
       assert.match(await balanceOf(asha, name), /settled up/, name)
     }
     await asha.screenshot({ path: join(shots, "5-reversed.png"), fullPage: true })
 
     // 6. History and the journal.
-    await asha.locator("section[aria-label=History]").getByRole("button", { name: "Show" }).click()
+    await openTab(asha, "History")
     await see(asha, "Asha Rao recorded Dinner at Rasoi, ₹3,000.00")
     await see(asha, "Asha Rao reversed an entry: Entered by mistake")
     const [download] = await Promise.all([
@@ -256,6 +267,7 @@ const walk = async (origin: string) => {
     await addExpense(asha, "Groceries", "1200", "Asha Rao", "Food")
     await addExpense(asha, "Lunch", "600", "Ravi Kumar", "Food")
     await addExpense(asha, "Taxi", "900", "Meera", "Travel")
+    await openTab(asha, "Insights")
     await insights(asha).scrollIntoViewIfNeeded()
     await insights(asha).locator("svg[data-chart=categories]").waitFor()
     await asha.waitForFunction(`document.querySelector('.viz-tile[aria-label="Spent"] .viz-tile-value')?.textContent === "₹2,700"`)
@@ -286,6 +298,7 @@ const walk = async (origin: string) => {
     // it, accepts the homestay as checked, and discards the bus.
     const statement = join(shots, "hdfc-january.pdf")
     writeFileSync(statement, statementPdf())
+    await asha.getByRole("button", { name: "Import a PDF" }).click()
     const panel = asha.locator("section[aria-label=Import]")
     await panel.getByLabel("PDF file").setInputFiles(statement)
     await panel.getByRole("button", { name: "Upload PDF" }).click()
@@ -294,9 +307,13 @@ const walk = async (origin: string) => {
     assert.strictEqual(await panel.locator("li.draft").count(), 3)
     assert.strictEqual(await panel.locator("li.draft.unsure").count(), 1)
     assert.strictEqual(await draft("Bus tickets").locator(".tag.warn").innerText(), "Check this")
-    // Nothing is recorded yet: Asha is still owed ₹525 from step 7.
-    assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹525\.00/)
+    // The Expenses tab counts the drafts to review.
+    assert.strictEqual(await asha.locator("nav.tabs .badge").innerText(), "3")
     await asha.screenshot({ path: join(shots, "6-import-drafts.png"), fullPage: true })
+    // Nothing is recorded yet: Asha is still owed ₹525 from step 7.
+    await openTab(asha, "Balances")
+    assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹525\.00/)
+    await openTab(asha, "Expenses")
 
     await draft("Dinner at Rasoi").getByLabel("Payer").selectOption({ label: "Ravi Kumar" })
     await draft("Dinner at Rasoi").getByRole("button", { name: "Accept" }).click()
@@ -307,18 +324,21 @@ const walk = async (origin: string) => {
     await draft("Bus tickets").getByRole("button", { name: "Discard" }).click()
     await see(asha, "all reviewed")
     assert.strictEqual(await panel.locator("li.draft").count(), 0)
+    assert.strictEqual(await asha.locator("nav.tabs .badge").count(), 0)
+    await see(asha, "Homestay advance")
 
     // On top of step 7's three expenses, ₹2,400 paid by Ravi and ₹9,000 by
     // Asha, each split among all four: ₹14,100 in all, a share of ₹3,525.
+    await openTab(asha, "Balances")
     await see(asha, "is owed ₹6,675.00")
     assert.match(await balanceOf(asha, "Ravi Kumar"), /owes ₹525\.00/)
     assert.match(await balanceOf(asha, "Meera"), /owes ₹2,625\.00/)
     assert.match(await balanceOf(asha, "Dev"), /owes ₹3,525\.00/)
     assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹6,675\.00/)
-    await see(asha, "Homestay advance")
     await asha.screenshot({ path: join(shots, "7-imported.png"), fullPage: true })
 
     // 8. Ravi joins through an invite link and sees the event in his list.
+    await openTab(asha, "People")
     const ravisRow = asha.locator("li.member", { hasText: "Ravi Kumar" })
     await ravisRow.getByRole("button", { name: "Invite" }).click()
     const link = await ravisRow.getByRole("textbox").inputValue()
@@ -329,7 +349,9 @@ const walk = async (origin: string) => {
     await ravi.getByRole("button", { name: "Join" }).click()
     await ravi.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
     // As a participant of an event he sees no member detail (D6), so no
-    // insights either, for now (TD14).
+    // insights either, for now (TD14). Nor can he import.
+    assert.strictEqual(await ravi.getByRole("button", { name: "Import a PDF" }).count(), 0)
+    await openTab(ravi, "Insights")
     await insights(ravi).getByText("Only the organizers can see this for now.").waitFor()
     await ravi.getByRole("link", { name: "My events" }).click()
     await see(ravi, "Coorg retreat")
@@ -337,7 +359,8 @@ const walk = async (origin: string) => {
     // 9. A Coorg-like event, seeded through the API, for charts with real
     // numbers: at a phone's width and at a desktop's.
     const coorg = await seedRetreat(asha, origin)
-    await asha.goto(`${origin}/spaces/${coorg}`)
+    // A tab's own URL opens it.
+    await asha.goto(`${origin}/spaces/${coorg}/insights`)
     await insights(asha).locator("svg[data-chart=members]").waitFor()
     assert.strictEqual(await tile(asha, "Collected"), "₹1,32,000")
     assert.strictEqual(await tile(asha, "Spent"), "₹1,23,800")
@@ -354,7 +377,7 @@ const walk = async (origin: string) => {
     // The same session in a wide window: the token is in the browser's storage.
     const wide = await (await browser.newContext({ ...desktop, storageState: await asha.context().storageState() })).newPage()
     wide.on("pageerror", (error: Error) => browserErrors.push(error.message))
-    await wide.goto(`${origin}/spaces/${coorg}`)
+    await wide.goto(`${origin}/spaces/${coorg}/insights`)
     await insights(wide).locator("svg[data-chart=members]").waitFor()
     await insights(wide).screenshot({ path: join(shots, "insights-desktop.png") })
 

@@ -177,6 +177,8 @@ export const ImportPanel = (props: {
   readonly members: ReadonlyArray<Member>
   // After a draft is accepted: the balances and entries changed.
   readonly onAccepted: () => void
+  // Whenever the drafts are loaded again: the page counts those to review.
+  readonly onDraftsChanged?: () => void
 }) => {
   const { ledgerId } = props
   const [imports, reloadImports] = useLoad(() => importApi.imports(ledgerId), [ledgerId])
@@ -198,6 +200,11 @@ export const ImportPanel = (props: {
     }, 2000)
     return () => clearInterval(timer)
   }, [reading, reloadImports, reloadDrafts])
+
+  const { onDraftsChanged } = props
+  useEffect(() => {
+    if (drafts.state === "ready") onDraftsChanged?.()
+  }, [drafts, onDraftsChanged])
 
   // Organizers and treasurers only: hide the panel from everyone else.
   if (imports.state === "failed" && imports.status === 403) return null

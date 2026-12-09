@@ -1,5 +1,5 @@
-// One event or group: balances first, then expenses, people and history
-// (docs/spec.md, Experience). Every amount is paise until it is shown.
+// One event or group, in tabs: balances first, then expenses (and imports),
+// insights, people and history (docs/spec.md, Experience). Every amount is paise until it is shown.
 import { type FormEvent, useState } from "react"
 import {
   api,
@@ -13,8 +13,9 @@ import {
 import { ExpenseForm } from "./ExpenseForm.tsx"
 import { Insights } from "./Insights.tsx"
 import { ImportPanel } from "./ImportPanel.tsx"
+import { importApi } from "./importApi.ts"
 import { formatRupees } from "./money.ts"
-import { ErrorText, Link, Section, useAction, useLoad } from "./shared.tsx"
+import { ErrorText, Link, navigate, Section, type Tab, Tabs, useAction, useLoad } from "./shared.tsx"
 
 type Names = (memberId: string | null) => string
 
@@ -308,6 +309,16 @@ const describe = (row: HistoryRow): string => {
       return `recorded ${String(form.payee ?? "an entry")}${typeof form.amount === "number" ? `, ${formatRupees(form.amount)}` : ""}`
     case "entry.reverse":
       return `reversed an entry: ${String(input.reason ?? "")}`
+    case "import.create":
+      return typeof input.filename === "string" ? `uploaded ${input.filename}` : "uploaded a PDF"
+    case "import.finish":
+      return "finished reading a PDF"
+    case "draft.edit":
+      return "changed a draft"
+    case "draft.accept":
+      return "accepted a draft"
+    case "draft.discard":
+      return "discarded a draft"
     default:
       return row.name
   }
@@ -352,21 +363,39 @@ const downloadJournal = async (ledgerId: string, slug: string) => {
   URL.revokeObjectURL(url)
 }
 
+// The event page's tabs. Balances is the default, at /spaces/:id.
+const tabsOf = (spaceId: string, toReview: number): ReadonlyArray<Tab> => {
+  const base = `/spaces/${encodeURIComponent(spaceId)}`
+  return [
+    { id: "balances", label: "Balances", to: base },
+    { id: "expenses", label: "Expenses", to: `${base}/expenses`, ...(toReview > 0 ? { badge: String(toReview) } : {}) },
+    { id: "insights", label: "Insights", to: `${base}/insights` },
+    { id: "people", label: "People", to: `${base}/people` },
+    { id: "history", label: "History", to: `${base}/history` },
+  ]
+}
+
 const Books = (props: {
   readonly spaceId: string
   readonly ledgerId: string
   readonly slug: string
+  readonly tab: string
   readonly user: SessionUser
 }) => {
-  const { spaceId, ledgerId } = props
+  const { spaceId, ledgerId, tab } = props
   const [members, reloadMembers] = useLoad(() => api.members(spaceId), [spaceId])
   const [balances, reloadBalances] = useLoad(() => api.balances(ledgerId), [ledgerId])
   const [entries, reloadEntries] = useLoad(() => api.entries(ledgerId), [ledgerId])
-  const [showHistory, setShowHistory] = useState(false)
   const [history, reloadHistory] = useLoad(
-    () => (showHistory ? api.history(spaceId) : Promise.resolve([])),
-    [spaceId, showHistory],
+    () => (tab === "history" ? api.history(spaceId) : Promise.resolve([])),
+    [spaceId, tab],
   )
+  // Drafts from imports: the count shows on the Expenses tab. Only
+  // organizers and treasurers may import (403 for everyone else).
+  const [drafts, reloadDrafts] = useLoad(() => importApi.drafts(ledgerId), [ledgerId])
+  const canImport = drafts.state === "ready"
+  const toReview = canImport ? drafts.value.filter((d) => d.status === "pending").length : 0
+  const [importing, setImporting] = useState(false)
   const [adding, setAdding] = useState(false)
   const download = useAction()
 
@@ -380,12 +409,29 @@ const Books = (props: {
 
   return (
     <>
-      <Insights ledgerId={ledgerId} members={memberList} version={entries} />
-      <Section title="Balances" loaded={balances}>
-        {(value) => <BalancesView balances={value} members={memberList} />}
-      </Section>
+      <div className="actions">
+        <button
+          type="button"
+          className="primary"
+          onClick={() => setAdding(true)}
+          disabled={adding || memberList.length === 0}
+        >
+          Add an expense
+        </button>
+        {canImport && (
+          <button
+            type="button"
+            onClick={() => {
+              setImporting(true)
+              navigate(tabsOf(spaceId, 0)[1]!.to)
+            }}
+          >
+            Import a PDF
+          </button>
+        )}
+      </div>
 
-      {adding ? (
+      {adding && (
         <ExpenseForm
           ledgerId={ledgerId}
           members={memberList}
@@ -396,76 +442,93 @@ const Books = (props: {
           }}
           onCancel={() => setAdding(false)}
         />
-      ) : (
-        <button type="button" className="primary wide" onClick={() => setAdding(true)} disabled={memberList.length === 0}>
-          Add an expense
-        </button>
       )}
 
-      <ImportPanel ledgerId={ledgerId} members={memberList} onAccepted={reloadMoney} />
+      <Tabs label="Event sections" tabs={tabsOf(spaceId, toReview)} current={tab} />
 
-      <Section title="Expenses" loaded={entries}>
-        {(value) => (
-          <EntriesView
-            entries={value}
-            name={name}
-            onReverse={async (entry, reason) => {
-              await api.reverse(ledgerId, entry.id, reason)
-              reloadMoney()
-            }}
-          />
-        )}
-      </Section>
+      {tab === "balances" && (
+        <Section title="Balances" loaded={balances}>
+          {(value) => <BalancesView balances={value} members={memberList} />}
+        </Section>
+      )}
 
-      <Section title="Members" loaded={members}>
-        {(value) => (
-          <MembersView
-            spaceId={spaceId}
-            members={value}
-            user={props.user}
-            onAdded={() => {
-              reloadMembers()
-              reloadBalances()
-              reloadHistory()
-            }}
-          />
-        )}
-      </Section>
+      {tab === "expenses" && (
+        <>
+          {canImport && (importing || toReview > 0) && (
+            <ImportPanel
+              ledgerId={ledgerId}
+              members={memberList}
+              onAccepted={reloadMoney}
+              onDraftsChanged={reloadDrafts}
+            />
+          )}
+          <Section title="Expenses" loaded={entries}>
+            {(value) => (
+              <EntriesView
+                entries={value}
+                name={name}
+                onReverse={async (entry, reason) => {
+                  await api.reverse(ledgerId, entry.id, reason)
+                  reloadMoney()
+                }}
+              />
+            )}
+          </Section>
+        </>
+      )}
 
-      <section className="card" aria-label="History">
-        <header className="card-head">
-          <h2>History</h2>
-          <button type="button" className="link" onClick={() => setShowHistory(!showHistory)}>
-            {showHistory ? "Hide" : "Show"}
-          </button>
-        </header>
-        {showHistory &&
-          (history.state === "ready" ? (
+      {tab === "insights" && <Insights ledgerId={ledgerId} members={memberList} version={entries} />}
+
+      {tab === "people" && (
+        <Section title="Members" loaded={members}>
+          {(value) => (
+            <MembersView
+              spaceId={spaceId}
+              members={value}
+              user={props.user}
+              onAdded={() => {
+                reloadMembers()
+                reloadBalances()
+                reloadHistory()
+              }}
+            />
+          )}
+        </Section>
+      )}
+
+      {tab === "history" && (
+        <section className="card" aria-label="History">
+          <header className="card-head">
+            <h2>History</h2>
+            <a
+              href={`/v1/ledgers/${ledgerId}/journal`}
+              className="small"
+              onClick={(e) => {
+                e.preventDefault()
+                void download.run(() => downloadJournal(ledgerId, props.slug))
+              }}
+            >
+              Download journal
+            </a>
+          </header>
+          <ErrorText error={download.error} />
+          {history.state === "ready" ? (
             <HistoryView rows={history.value} members={memberList} />
           ) : history.state === "failed" ? (
             <p className="muted">{history.status === 403 ? "Only the organizers can see this for now." : history.error}</p>
           ) : (
             <p className="muted">Loading…</p>
-          ))}
-        <p>
-          <a
-            href={`/v1/ledgers/${ledgerId}/journal`}
-            onClick={(e) => {
-              e.preventDefault()
-              void download.run(() => downloadJournal(ledgerId, props.slug))
-            }}
-          >
-            Download journal
-          </a>{" "}
-          <span className="muted small">(for ledger or hledger)</span>
-        </p>
-        <ErrorText error={download.error} />
-      </section>
+          )}
+          <p className="muted small">The journal opens in ledger or hledger.</p>
+        </section>
+      )}
     </>
   )
 }
 
-export const SpacePage = (props: { readonly spaceId: string; readonly user: SessionUser }) => {
+const tabIds = new Set(["balances", "expenses", "insights", "people", "history"])
+
+export const SpacePage = (props: { readonly spaceId: string; readonly tab: string | undefined; readonly user: SessionUser }) => {
   const [details] = useLoad(() => api.space(props.spaceId), [props.spaceId])
   if (details.state === "loading") return <p className="muted">Loading…</p>
   if (details.state === "failed") {
@@ -478,6 +541,7 @@ export const SpacePage = (props: { readonly spaceId: string; readonly user: Sess
   }
   const { space, modules } = details.value
   const ledger = modules.accounting
+  const tab = props.tab !== undefined && tabIds.has(props.tab) ? props.tab : "balances"
   return (
     <>
       <p className="crumbs">
@@ -489,7 +553,7 @@ export const SpacePage = (props: { readonly spaceId: string; readonly user: Sess
       {ledger === undefined ? (
         <p className="muted">This space keeps no books.</p>
       ) : (
-        <Books spaceId={space.id} ledgerId={ledger.id} slug={space.slug} user={props.user} />
+        <Books spaceId={space.id} ledgerId={ledger.id} slug={space.slug} tab={tab} user={props.user} />
       )}
     </>
   )
