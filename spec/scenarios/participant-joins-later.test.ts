@@ -128,7 +128,7 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: a participant jo
         })
       }
 
-      // When Ravi signs up with a password, before he claims anything,
+      // When Ravi signs in for the first time, before he claims anything,
       const ravi = yield* Scenario.signUp("Ravi")
       // then he is a stranger to the books.
       const before = yield* statuses(adminRoutes(ravi.api, retreat))

@@ -1,5 +1,5 @@
 // The web app: plain React, built to dist/, which the API serves at / (same
-// origin, so the session cookie just works). In dev, Vite serves the app and
+// origin, so no CORS). In dev, Vite serves the app and
 // passes the API's paths through to it.
 import { defineConfig } from "vite"
 
@@ -11,7 +11,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/v1": api,
-      "/api/auth": api,
+      "/api": api,
       "/healthz": api,
     },
   },

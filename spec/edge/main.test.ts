@@ -60,7 +60,7 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
 })(
   "main",
   (it) => {
-    it.effect("serves sign-in, the API, OpenAPI and MCP from the real process, and stops on SIGTERM", () =>
+    it.effect("serves test sign-in, the API, OpenAPI and MCP from the real process, and stops on SIGTERM", () =>
       Effect.gen(function* () {
         const pg = yield* PgTestServer
         const db = yield* TestDatabase
@@ -77,8 +77,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
           DATABASE_OWNER_URL: at(pg.ownerUser, pg.ownerPassword),
           FGA_API_URL: process.env.EGRE_OPENFGA_URL!,
           FGA_STORE_ID: storeId,
-          BETTER_AUTH_SECRET: "main-test-secret-that-is-long-enough-0123456789",
-          BETTER_AUTH_URL: base,
+          // Sign in as anyone by email; no Clerk (D79).
+          EGRE_TEST_AUTH: "1",
         })
         const log = () => output.join("")
 
@@ -97,14 +97,8 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // Railway's health check.
         assert.strictEqual((yield* call(`${base}/healthz`)).status, 200)
 
-        // Better Auth made its tables in its own schema.
-        const tables = yield* db.asOwner((sql) =>
-          sql<{ table_name: string }>`SELECT table_name FROM information_schema.tables WHERE table_schema = 'auth'`,
-        )
-        assert.includeMembers(
-          tables.map((t) => t.table_name),
-          ["user", "session", "account", "apikey", "rateLimit"],
-        )
+        // The web app learns how people sign in.
+        assert.deepStrictEqual(yield* json(yield* call(`${base}/api/config`)), { signIn: { kind: "test" } })
 
         // OpenAPI.
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
@@ -113,22 +107,23 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // among them, accounting's 6 for money and its 6 for AI import.
         assert.strictEqual(operations.length, 24)
 
-        // Sign up, then reconcile through the API with the session cookie.
-        const signUp = yield* call(`${base}/api/auth/sign-up/email`, {
+        // Sign in, then reconcile through the API with the session token.
+        const signIn = yield* call(`${base}/api/test/sign-in`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: "asha@example.com", password: "correct horse battery", name: "Asha" }),
+          body: JSON.stringify({ email: "asha@example.com", name: "Asha" }),
         })
-        assert.strictEqual(signUp.status, 200, log())
-        const cookie = signUp.headers
-          .getSetCookie()
-          .map((c) => c.split(";")[0])
-          .join("; ")
+        assert.strictEqual(signIn.status, 200, log())
+        const session = (yield* json(signIn)) as { token: string; userId: string }
+        const authorization = `Bearer ${session.token}`
+        // The first sign-in made an Egre user with that email.
+        const users = yield* db.asOwner((sql) => sql<{ id: string; email: string }>`SELECT id, email FROM users`)
+        assert.deepStrictEqual(users.map((u) => [u.id, u.email]), [[session.userId, "asha@example.com"]])
 
         assert.strictEqual((yield* call(`${base}/v1/spaces`, { method: "POST" })).status, 401)
         const created = yield* call(`${base}/v1/spaces`, {
           method: "POST",
-          headers: { "content-type": "application/json", cookie, "idempotency-key": "first-event" },
+          headers: { "content-type": "application/json", authorization, "idempotency-key": "first-event" },
           body: JSON.stringify({ kind: "event", slug: "retreat-2026", name: "Retreat 2026", handle: "asha", displayName: "Asha" }),
         })
         assert.strictEqual(created.status, 200, log())
@@ -136,7 +131,7 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // The event's books opened in the same call (D76).
         assert.strictEqual(modules.accounting.spaceId, space.id)
         assert.match(modules.accounting.id, /^[0-9a-f-]{36}$/)
-        const members = yield* json(yield* call(`${base}/v1/spaces/${space.id}/members`, { headers: { cookie } }))
+        const members = yield* json(yield* call(`${base}/v1/spaces/${space.id}/members`, { headers: { authorization } }))
         assert.deepStrictEqual(
           members.map((m: { handle: string }) => m.handle),
           ["asha"],
@@ -144,9 +139,9 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
 
         // A personal token, then MCP as an agent.
         const token = yield* json(
-          yield* call(`${base}/api/auth/api-key/create`, {
+          yield* call(`${base}/api/tokens`, {
             method: "POST",
-            headers: { "content-type": "application/json", cookie },
+            headers: { "content-type": "application/json", authorization },
             body: JSON.stringify({ name: "claude" }),
           }),
         )
@@ -157,7 +152,7 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
               version: "1",
               protocol: McpProtocol.v2025_11_25,
               url: `${base}/mcp`,
-              headers: { authorization: `Bearer ${token.key}` },
+              headers: { authorization: `Bearer ${token.token}` },
             }).pipe(Layer.provide(FetchHttpClient.layer)),
           ),
         )

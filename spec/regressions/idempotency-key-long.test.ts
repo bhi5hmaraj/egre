@@ -36,7 +36,7 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: long Idempoten
       const response = yield* Effect.promise(() =>
         fetch(`${app.origin}/v1/spaces/${space.id}/members`, {
           method: "POST",
-          headers: { "content-type": "application/json", cookie: asha.cookie, "idempotency-key": longKey(9000) },
+          headers: { "content-type": "application/json", authorization: asha.authorization, "idempotency-key": longKey(9000) },
           body: JSON.stringify({ handle: Handle.make("kiran"), displayName: "Kiran", email: null }),
         }),
       )

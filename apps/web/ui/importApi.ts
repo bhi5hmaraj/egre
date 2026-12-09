@@ -1,6 +1,6 @@
 // The AI import routes (D9) as the web app calls them. Types are the JSON
 // shapes of modules/accounting/src/importing.ts, written by hand (TD35).
-import { ApiError, newKey, plainWords, request } from "./api.ts"
+import { ApiError, authHeaders, newKey, plainWords, request } from "./api.ts"
 
 export interface Import {
   readonly id: string
@@ -43,7 +43,7 @@ const upload = async (ledgerId: string, file: File): Promise<Import> => {
   form.append("file", file, file.name)
   const response = await fetch(`/v1/ledgers/${ledgerId}/imports`, {
     method: "POST",
-    headers: { accept: "application/json", "idempotency-key": newKey() },
+    headers: { accept: "application/json", "idempotency-key": newKey(), ...(await authHeaders()) },
     credentials: "same-origin",
     body: form,
   })

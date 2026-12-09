@@ -1,8 +1,8 @@
 // A deploy starts on an empty database (docs/deploy.md; D71): the real API
 // process, `node apps/api/src/main.ts`, pointed at a database with no
 // tables, migrates it as the owner, sets egre_app's login from DATABASE_URL,
-// and then serves the app as egre_app. Proven by signing up, creating an
-// event with its books and listing it, over real HTTP.
+// and then serves the app as egre_app. Proven by signing in (test mode),
+// creating an event with its books and listing it, over real HTTP.
 import { assert, layer } from "@effect/vitest"
 import { OpenFga } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
@@ -67,8 +67,7 @@ layer(Layer.merge(PgTestServer.layer, OpenFgaTest.container), { excludeTestServi
               DATABASE_OWNER_URL: at(pg.ownerUser, pg.ownerPassword),
               FGA_API_URL: process.env.EGRE_OPENFGA_URL!,
               FGA_STORE_ID: storeId,
-              BETTER_AUTH_SECRET: "fresh-test-secret-that-is-long-enough-0123456789",
-              BETTER_AUTH_URL: base,
+              EGRE_TEST_AUTH: "1",
             },
             stdio: ["ignore", "pipe", "pipe"],
           })
@@ -97,21 +96,21 @@ layer(Layer.merge(PgTestServer.layer, OpenFgaTest.container), { excludeTestServi
                  has_table_privilege('egre_app', 'public.spaces', 'SELECT') AS app`).pipe(Effect.orDie)
       assert.deepStrictEqual(made[0], { spaces: true, ledgers: true, app: true }, log())
 
-      // Sign up, create an event with its books, and see it in the list.
-      const signUp = yield* call(`${base}/api/auth/sign-up/email`, {
+      // Sign in, create an event with its books, and see it in the list.
+      const signIn = yield* call(`${base}/api/test/sign-in`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "asha@example.com", password: "correct horse battery", name: "Asha" }),
+        body: JSON.stringify({ email: "asha@example.com", name: "Asha" }),
       })
-      assert.strictEqual(signUp.status, 200, log())
-      const cookie = signUp.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ")
+      assert.strictEqual(signIn.status, 200, log())
+      const authorization = `Bearer ${((yield* json(signIn)) as { token: string }).token}`
       const created = yield* call(`${base}/v1/spaces`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", authorization },
         body: JSON.stringify({ kind: "event", slug: "first", name: "First event", handle: "asha", displayName: "Asha" }),
       })
       assert.strictEqual(created.status, 200, log())
-      const listed = yield* json(yield* call(`${base}/v1/spaces`, { headers: { cookie } }))
+      const listed = yield* json(yield* call(`${base}/v1/spaces`, { headers: { authorization } }))
       assert.deepStrictEqual(listed.map((s: { space: { name: string } }) => s.space.name), ["First event"])
       assert.match(listed[0].modules.accounting.id, /^[0-9a-f-]{36}$/)
     }))

@@ -20,7 +20,7 @@ const uploadForm = (person: Person, ledgerId: string, bytes: Uint8Array, type = 
       form.append("file", new Blob([Buffer.from(bytes)], { type }), "hdfc-january.pdf")
       const response = await fetch(`${origin}/v1/ledgers/${ledgerId}/imports`, {
         method: "POST",
-        headers: { cookie: person.cookie },
+        headers: { authorization: person.authorization },
         body: form,
       })
       return { status: response.status, body: (await response.json()) as Record<string, unknown> }

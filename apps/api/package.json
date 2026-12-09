@@ -10,7 +10,7 @@
     "start": "node src/main.ts"
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.30",
+    "@clerk/backend": "3.37.0",
     "@effect/platform-node": "4.2.1",
     "@effect/sql-pg": "4.2.1",
     "@egre/accounting": "workspace:*",
@@ -18,11 +18,6 @@
     "@egre/commands": "workspace:*",
     "@egre/db": "workspace:*",
     "@egre/domain": "workspace:*",
-    "better-auth": "1.7.30",
-    "effect": "4.2.1",
-    "pg": "8.23.1"
-  },
-  "devDependencies": {
-    "@types/pg": "8.23.1"
+    "effect": "4.2.1"
   }
 }

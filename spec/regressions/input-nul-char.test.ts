@@ -6,13 +6,13 @@ import { Handle, Slug } from "@egre/domain"
 import { Effect } from "effect"
 import { App, Scenario } from "../scenarios/harness.ts"
 
-const post = (path: string, cookie: string, body: unknown) =>
+const post = (path: string, authorization: string, body: unknown) =>
   Effect.gen(function* () {
     const { origin } = yield* App
     const response = yield* Effect.promise(() =>
       fetch(`${origin}${path}`, {
         method: "POST",
-        headers: { "content-type": "application/json", cookie },
+        headers: { "content-type": "application/json", authorization },
         body: JSON.stringify(body),
       }),
     )
@@ -34,19 +34,19 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: NUL in input",
         },
       })
       const answers = {
-        "space.create name": yield* post("/v1/spaces", asha.cookie, {
+        "space.create name": yield* post("/v1/spaces", asha.authorization, {
           kind: "event",
           slug: "nul-event",
           name: "Coorg\u0000retreat",
           handle: "asha",
           displayName: "Asha",
         }),
-        "member.add displayName": yield* post(`/v1/spaces/${space.id}/members`, asha.cookie, {
+        "member.add displayName": yield* post(`/v1/spaces/${space.id}/members`, asha.authorization, {
           handle: "dev",
           displayName: "D\u0000ev",
           email: null,
         }),
-        "role.grant userId": yield* post(`/v1/spaces/${space.id}/roles`, asha.cookie, { userId: "\u0000", role: "admin" }),
+        "role.grant userId": yield* post(`/v1/spaces/${space.id}/roles`, asha.authorization, { userId: "\u0000", role: "admin" }),
       }
       const statuses = Object.fromEntries(Object.entries(answers).map(([what, answer]) => [what, answer.slice(0, 3)]))
       assert.deepStrictEqual(statuses, {

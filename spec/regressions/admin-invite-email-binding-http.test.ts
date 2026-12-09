@@ -37,8 +37,8 @@ layer(Scenario.layer, { excludeTestServices: true })("regression: admin invite e
       const body = yield* response.text
       assert.oneOf(response.status, [403, 410], `claim answered ${response.status} ${body}`)
 
-      // Meera, who signed up as meera@example.com, can still claim it: the
-      // app reads her address from Better Auth.
+      // Meera, who signed in as meera@example.com, can still claim it: the
+      // app reads her address from its users table.
       const meera = yield* Scenario.signUp("Meera")
       const claimed = yield* meera.api.invites.claim({ headers: {}, payload: { token: invite.token } })
       assert.strictEqual(claimed.spaceId, space.id)

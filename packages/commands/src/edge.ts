@@ -37,7 +37,7 @@ export const apiId = "egre"
 export const apiPrefix = "/v1"
 
 // Who is calling, as the edge proved it (D38, D55). The HTTP middleware
-// provides a UserActor from the Better Auth session cookie. The MCP middleware
+// provides a UserActor from the sign-in session token (D79). The MCP middleware
 // provides an AgentActor from a personal token (D52). Handlers pass the actor
 // to dispatch and never look at cookies or tokens themselves.
 export class Session extends Context.Service<Session, {
@@ -65,17 +65,14 @@ export const coreErrors = [
 ] as const
 export type CoreError = (typeof coreErrors)[number]["Type"]
 
-// The cookie Better Auth sets on sign-in. Over HTTPS it gets the __Secure-
-// prefix; the middleware reads every request header either way.
-export const sessionCookieName = "better-auth.session_token"
-
-// Signs the caller in from the Better Auth session (D52) and provides
-// Session. The app gives its server side.
+// Signs the caller in from the session token of the sign-in provider, sent
+// as `Authorization: Bearer <token>` (D79), and provides Session. The app
+// gives its server side.
 export class Authentication extends HttpApiMiddleware.Service<Authentication, {
   provides: Session
 }>()("egre/api/Authentication", {
   error: UnauthenticatedError,
-  security: { session: HttpApiSecurity.apiKey({ in: "cookie", key: sessionCookieName }) },
+  security: { session: HttpApiSecurity.bearer },
 }) {}
 
 // A request whose path, query, headers or body fail the command's schema is

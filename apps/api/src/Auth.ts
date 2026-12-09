@@ -1,176 +1,106 @@
-// Sign-in with Better Auth (D30, D52): email and password only, and personal
-// tokens for agents through the apiKey plugin, stored only as hashes. Better
-// Auth keeps its tables in its own Postgres schema, through its own pg Pool,
-// and creates them with its migration API when the layer starts.
+// Who is calling (D79). A person signs in with Clerk in the browser and
+// sends its session token as `Authorization: Bearer <token>`. An agent sends
+// a personal token (`egre_...`). Auth turns either into an Actor, so the rest
+// of the edge never sees a token.
 //
-// This file is the only place that knows Better Auth. The rest of the edge
-// sees an Actor.
-import { apiKey } from "@better-auth/api-key"
-import { AgentActor, Unauthenticated, UserActor, UserId } from "@egre/domain"
-import { betterAuth } from "better-auth"
-import { getMigrations } from "better-auth/db/migration"
-import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
-import pg from "pg"
+// SignIn is the sign-in provider behind an interface: Clerk in production
+// (Clerk.ts, the only file that knows Clerk), and an in-memory stand-in for
+// tests (SignIn.layerTest), which main refuses in production.
+import { type AgentActor, Email, Unauthenticated, UserActor } from "@egre/domain"
+import { Context, Effect, Layer, Option, Schema } from "effect"
+import { randomBytes } from "node:crypto"
+import { PersonalTokens } from "./PersonalTokens.ts"
+import { type Profile, Users } from "./Users.ts"
 
-// Better Auth signs sessions with the secret. A short one can be guessed, so
-// main refuses to start without at least this many characters.
-export const minSecretLength = 32
+// What the web app needs to show sign-in, served at GET /api/config.
+export type SignInClient =
+  | { readonly kind: "clerk"; readonly publishableKey: string }
+  | { readonly kind: "test" }
 
-// The secret, checked at the config boundary. The message never shows the
-// value.
-const Secret = Schema.Redacted(
-  Schema.String.check(
-    Schema.isMinLength(minSecretLength, {
-      message: `BETTER_AUTH_SECRET must have at least ${minSecretLength} characters`,
-    }),
-  ),
-)
-
-const ProxyHops = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-
-export class AuthConfig extends Context.Service<AuthConfig, {
-  readonly secret: Redacted.Redacted
-  // Better Auth's database. Its migrations create a schema and tables, so
-  // this is the owner role, not egre_app.
-  readonly databaseUrl: Redacted.Redacted
-  // The public URL of the API, such as https://api.egre.app. When absent,
-  // Better Auth takes it from each request.
-  readonly baseUrl: Option.Option<string>
-  // D52: sign-up and sign-in attempts allowed per client address per minute.
-  readonly signInsPerMinute: number
-  // How many proxies we run in front of the API, each appending to
-  // X-Forwarded-For. 0 means clients connect directly, and the header is
-  // ignored. Behind Railway's edge proxy it is 1. The edge uses it to find
-  // the client address (Server.ts).
-  readonly trustedProxyHops: number
-}>()("egre/api/AuthConfig") {
-  static readonly layer = Layer.effect(
-    AuthConfig,
-    Effect.gen(function* () {
-      return AuthConfig.of({
-        secret: yield* Config.schema(Secret, "BETTER_AUTH_SECRET"),
-        databaseUrl: yield* Config.Redacted("DATABASE_OWNER_URL"),
-        baseUrl: yield* Config.option(Config.String("BETTER_AUTH_URL")),
-        signInsPerMinute: yield* Config.Int("SIGN_INS_PER_MINUTE").pipe(Config.withDefault(10)),
-        trustedProxyHops: yield* Config.schema(ProxyHops, "TRUSTED_PROXY_HOPS").pipe(Config.withDefault(0)),
+export class SignIn extends Context.Service<SignIn, {
+  readonly client: SignInClient
+  // The subject, the provider's own user id, of a valid session token.
+  readonly verify: (token: string) => Effect.Effect<string, Unauthenticated>
+  // The person behind a subject: their verified primary email and a name.
+  // Unauthenticated when the provider has no verified email for them.
+  readonly profile: (subject: string) => Effect.Effect<Profile, Unauthenticated>
+}>()("egre/api/SignIn") {
+  // Sign-in for tests: TestSignIns hands out session tokens for any email,
+  // kept in memory. No Clerk, no network.
+  static readonly layerTest: Layer.Layer<SignIn | TestSignIns> = Layer.effectContext(
+    Effect.sync(() => {
+      const sessions = new Map<string, string>()
+      const profiles = new Map<string, Profile>()
+      const signIn = SignIn.of({
+        client: { kind: "test" },
+        verify: (token) =>
+          Option.match(Option.fromUndefinedOr(sessions.get(token)), {
+            onNone: () => Effect.fail(new Unauthenticated()),
+            onSome: Effect.succeed,
+          }),
+        profile: (subject) =>
+          Option.match(Option.fromUndefinedOr(profiles.get(subject)), {
+            onNone: () => Effect.fail(new Unauthenticated()),
+            onSome: Effect.succeed,
+          }),
       })
+      const testSignIns = TestSignIns.of({
+        issue: (profile) =>
+          Effect.sync(() => {
+            const subject = `test_${profile.email.toLowerCase()}`
+            const token = `test_session_${randomBytes(24).toString("base64url")}`
+            profiles.set(subject, profile)
+            sessions.set(token, subject)
+            return token
+          }),
+      })
+      return Context.make(SignIn, signIn).pipe(Context.add(TestSignIns, testSignIns))
     }),
   )
 }
 
-// The Postgres schema that holds Better Auth's tables.
-export const authSchema = "auth"
-// Where Better Auth's own routes are mounted: sign-up, sign-in, sign-out,
-// session, and the personal-token endpoints under /api-key.
-export const authBasePath = "/api/auth"
-// D52: passwords have at least 10 characters.
-export const minPasswordLength = 10
-// Personal tokens start with this, so a leaked one is easy to recognize.
-export const tokenPrefix = "egre_"
+// Test mode only: a session token for anyone, by email. Its route,
+// POST /api/test/sign-in, exists only when this service does.
+export class TestSignIns extends Context.Service<TestSignIns, {
+  readonly issue: (profile: Profile) => Effect.Effect<string>
+}>()("egre/api/TestSignIns") {}
 
-// D52: the address of the client, as the edge found it (Server.ts). Better
-// Auth keys the sign-in limit on it.
-export const ClientAddress = Schema.String.pipe(Schema.brand("ClientAddress"))
-export type ClientAddress = typeof ClientAddress.Type
-
-// Better Auth reads the client address from this header and no other.
-// `Auth.handler` sets it on every request, over any copy the client sent.
-const clientAddressHeader = "x-egre-client-address"
-
-const makeOptions = (config: AuthConfig["Service"], pool: pg.Pool) => ({
-  database: pool,
-  secret: Redacted.value(config.secret),
-  basePath: authBasePath,
-  ...Option.match(config.baseUrl, { onNone: () => ({}), onSome: (baseURL) => ({ baseURL }) }),
-  emailAndPassword: { enabled: true, minPasswordLength },
-  advanced: { ipAddress: { ipAddressHeaders: [clientAddressHeader] } },
-  // D52: sign-in attempts are rate-limited, in production and in tests. The
-  // counts live in Postgres, so every server instance shares them.
-  rateLimit: {
-    enabled: true,
-    storage: "database" as const,
-    window: 60,
-    max: 100,
-    customRules: {
-      "/sign-in/email": { window: 60, max: config.signInsPerMinute },
-      "/sign-up/email": { window: 60, max: config.signInsPerMinute },
-    },
-  },
-  telemetry: { enabled: false },
-  plugins: [
-    apiKey({
-      defaultPrefix: tokenPrefix,
-      // A token is for an agent doing real work; the plugin's default of 10
-      // calls a day would stop it. Sign-in is what is rate-limited.
-      rateLimit: { enabled: false },
-    }),
-  ],
+// The body of POST /api/test/sign-in.
+export const TestSignInRequest = Schema.Struct({
+  email: Email,
+  name: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
 })
 
-const migrate = (options: ReturnType<typeof makeOptions>, pool: pg.Pool) =>
-  Effect.tryPromise(() =>
-    pool
-      .query(`CREATE SCHEMA IF NOT EXISTS ${authSchema}`)
-      .then(() => getMigrations(options))
-      .then((plan) => plan.runMigrations()),
-  ).pipe(Effect.orDie, Effect.withSpan("Auth.migrate"))
-
-const decodeUserId = Schema.decodeUnknownEffect(UserId)
+// The token of an `Authorization: Bearer <token>` header, or "".
+export const bearerToken = (authorization: string | undefined): string => {
+  const match = /^Bearer\s+(.+)$/i.exec(authorization ?? "")
+  return match?.[1]?.trim() ?? ""
+}
 
 export class Auth extends Context.Service<Auth, {
-  // Better Auth's own routes, as a Fetch handler. The edge must say who the
-  // client is: there is no way in without an address.
-  readonly handler: (request: Request, client: ClientAddress) => Promise<Response>
-  // The user of a session cookie in these request headers.
-  readonly userOf: (headers: Headers) => Effect.Effect<UserActor, Unauthenticated>
+  // The person of a sign-in session token, linked to an Egre user the first
+  // time (Users.link).
+  readonly userOf: (token: string) => Effect.Effect<UserActor, Unauthenticated>
   // The agent of a personal token, acting for the user who made it (D38).
   readonly agentOf: (token: string) => Effect.Effect<AgentActor, Unauthenticated>
 }>()("egre/api/Auth") {
-  // Opens the pool, runs Better Auth's migrations, and closes the pool when
-  // the layer is released.
   static readonly layer = Layer.effect(
     Auth,
     Effect.gen(function* () {
-      const config = yield* AuthConfig
-      const pool = yield* Effect.acquireRelease(
-        Effect.sync(
-          () =>
-            new pg.Pool({
-              connectionString: Redacted.value(config.databaseUrl),
-              options: `-c search_path=${authSchema}`,
-              application_name: "egre-auth",
-            }),
-        ),
-        (pool) => Effect.promise(() => pool.end()),
-      )
-      const options = makeOptions(config, pool)
-      yield* migrate(options, pool)
-      const auth = betterAuth(options)
+      const signIn = yield* SignIn
+      const users = yield* Users
+      const tokens = yield* PersonalTokens
 
-      const userOf = Effect.fn("Auth.userOf")(function* (headers: Headers) {
-        const session = yield* Effect.tryPromise(() => auth.api.getSession({ headers })).pipe(Effect.orDie)
-        if (session === null) return yield* new Unauthenticated()
-        const userId = yield* decodeUserId(session.user.id).pipe(Effect.orDie)
-        return new UserActor({ userId })
-      })
-
-      const agentOf = Effect.fn("Auth.agentOf")(function* (token: string) {
+      const userOf = Effect.fn("Auth.userOf")(function* (token: string) {
         if (token === "") return yield* new Unauthenticated()
-        const result = yield* Effect.tryPromise(() => auth.api.verifyApiKey({ body: { key: token } })).pipe(
-          Effect.orDie,
-        )
-        if (!result.valid || result.key === null) return yield* new Unauthenticated()
-        const onBehalfOf = yield* decodeUserId(result.key.referenceId).pipe(Effect.orDie)
-        return new AgentActor({ agentId: result.key.id, onBehalfOf })
+        const subject = yield* signIn.verify(token)
+        const linked = yield* users.linkedTo(subject)
+        if (Option.isSome(linked)) return new UserActor({ userId: linked.value })
+        const profile = yield* signIn.profile(subject)
+        return new UserActor({ userId: yield* users.link(subject, profile) })
       })
 
-      const handler = (request: Request, client: ClientAddress) => {
-        const headers = new Headers(request.headers)
-        headers.set(clientAddressHeader, client)
-        return auth.handler(new Request(request, { headers }))
-      }
-
-      return Auth.of({ handler, userOf, agentOf })
+      return Auth.of({ userOf, agentOf: tokens.agentOf })
     }),
   )
 }
