@@ -53,7 +53,7 @@ const SignedIn = (props: { readonly account: ReactNode; readonly onSignedOut: ()
       </header>
       <main>
         {route.page === "spaces" && <SpacesPage user={user} />}
-        {route.page === "space" && <SpacePage spaceId={route.spaceId} user={user} />}
+        {route.page === "space" && <SpacePage spaceId={route.spaceId} tab={route.tab} user={user} />}
         {route.page === "claim" && <Claim token={route.token} />}
         {route.page === "tokens" && <Tokens />}
       </main>

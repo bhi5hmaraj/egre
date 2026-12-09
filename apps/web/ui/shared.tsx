@@ -4,18 +4,18 @@ import { type ReactNode, useCallback, useEffect, useState } from "react"
 import { ApiError } from "./api.ts"
 
 // ---------------------------------------------------------------------------
-// Routing: /, /spaces/:id and /claim/:token. The API serves index.html for
+// Routing: /, /spaces/:id[/:tab] and /claim/:token. The API serves index.html for
 // any other path, so a reload keeps the page.
 
 export type Route =
   | { readonly page: "spaces" }
-  | { readonly page: "space"; readonly spaceId: string }
+  | { readonly page: "space"; readonly spaceId: string; readonly tab: string | undefined }
   | { readonly page: "claim"; readonly token: string }
   | { readonly page: "tokens" }
 
 export const routeOf = (path: string): Route => {
-  const space = /^\/spaces\/([^/]+)\/?$/.exec(path)
-  if (space !== null) return { page: "space", spaceId: decodeURIComponent(space[1]!) }
+  const space = /^\/spaces\/([^/]+)(?:\/([a-z]+))?\/?$/.exec(path)
+  if (space !== null) return { page: "space", spaceId: decodeURIComponent(space[1]!), tab: space[2] }
   const claim = /^\/claim\/([^/]+)\/?$/.exec(path)
   if (claim !== null) return { page: "claim", token: decodeURIComponent(claim[1]!) }
   if (/^\/tokens\/?$/.test(path)) return { page: "tokens" }
@@ -37,10 +37,16 @@ export const useRoute = (): Route => {
   return route
 }
 
-export const Link = (props: { readonly to: string; readonly children: ReactNode; readonly className?: string }) => (
+export const Link = (props: {
+  readonly to: string
+  readonly children: ReactNode
+  readonly className?: string
+  readonly current?: boolean
+}) => (
   <a
     href={props.to}
     className={props.className}
+    aria-current={props.current === true ? "page" : undefined}
     onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
       event.preventDefault()
@@ -111,6 +117,21 @@ export const ErrorText = (props: { readonly error: string | undefined }) =>
       {props.error}
     </p>
   )
+
+// A row of tabs. Each is a link with its own URL, so a reload or a shared
+// link opens the same tab.
+export type Tab = { readonly id: string; readonly label: string; readonly to: string; readonly badge?: string }
+
+export const Tabs = (props: { readonly label: string; readonly tabs: ReadonlyArray<Tab>; readonly current: string }) => (
+  <nav className="tabs" aria-label={props.label}>
+    {props.tabs.map((tab) => (
+      <Link key={tab.id} to={tab.to} className={tab.id === props.current ? "tab on" : "tab"} current={tab.id === props.current}>
+        {tab.label}
+        {tab.badge !== undefined && <span className="badge">{tab.badge}</span>}
+      </Link>
+    ))}
+  </nav>
+)
 
 // A section whose data loads on its own: a spinner, an error, or the data.
 export const Section = <A,>(props: {
