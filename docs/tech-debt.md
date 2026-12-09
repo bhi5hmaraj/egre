@@ -37,7 +37,6 @@ Real problems, known and accepted for now.
 
 | # | What | Fix |
 |---|---|---|
-| TD17 | **CI has never run.** The download address for the fga CLI in `.github/workflows/ci.yml` was guessed | Run it once on GitHub and fix what breaks |
 | TD18 | **The lint rules from D60 are not added** | Add them to the build and fix what they find |
 | TD19 | **Model-based shrinking is slow:** each attempt starts a fresh database and OpenFGA store | Reuse one store per run with a fresh id prefix, or reset tables instead of databases |
 | TD20 | **meld is emulated** with git worktrees and background workers | Install the real plugin before a session starts |
