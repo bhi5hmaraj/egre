@@ -11,20 +11,31 @@
 import { Authz } from "@egre/authz"
 import { OpenFgaTest } from "@egre/authz/testing"
 import { PgTestServer, TestDatabase } from "@egre/db/testing"
-import { Email, type UserId } from "@egre/domain"
+import { Email, UserId } from "@egre/domain"
 import { Effect, Layer, Option, Schema } from "effect"
 import { UserDirectory } from "../contract.ts"
 import { Dispatcher } from "../dispatch.ts"
 import type { EgreModule } from "../module.ts"
 
 // Every test user signed up as <userId>@example.com: asha@example.com for
-// the UserId "asha". An id that makes no valid address has no email.
+// the UserId "asha". An id that makes no valid address has no email. Every
+// such address is verified (D81).
 export const testEmailOf = (userId: UserId): Option.Option<Email> =>
   Schema.decodeUnknownOption(Email)(`${userId}@example.com`)
 
+// The other way: <id>@example.com, in any case, is the user "<id>". An
+// address at any other domain belongs to no one.
+export const testUserWithEmail = (email: Email): Option.Option<UserId> => {
+  const match = /^([^@]+)@example\.com$/.exec(email.toLowerCase())
+  return match === null ? Option.none() : Schema.decodeUnknownOption(UserId)(match[1])
+}
+
 export const userDirectoryTest = Layer.succeed(
   UserDirectory,
-  UserDirectory.of({ emailOf: (userId) => Effect.succeed(testEmailOf(userId)) }),
+  UserDirectory.of({
+    emailOf: (userId) => Effect.succeed(testEmailOf(userId)),
+    userWithEmail: (email) => Effect.succeed(testUserWithEmail(email)),
+  }),
 )
 
 // The run's Postgres server and OpenFGA client. Build once per test file.

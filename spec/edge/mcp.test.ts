@@ -10,7 +10,7 @@ import { FakeDispatcher, fakeDocs } from "../../apps/api/test-support/FakeDispat
 import { EdgeTest } from "../../apps/api/test-support/harness.ts"
 
 // The commands whose effects are only read or draft, from the catalog.
-const agentTools = ["member.add", "member.list", "entry.list", "balances.get", "ledger.insights", "ledger.export", "command.history"]
+const agentTools = ["member.add", "member.update", "member.list", "entry.list", "balances.get", "ledger.insights", "ledger.export", "command.history"]
 
 // An organizer with an event and its books, and a personal token they made.
 const organizerWithToken = (n: number) =>

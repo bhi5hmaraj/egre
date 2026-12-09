@@ -61,7 +61,9 @@ Each Egre command has a model command: a generator for its input, a precondition
 | `space.create` | None | `InvalidInput` (a module the app does not have) |
 | `module.enable` | The actor owns the space | `Forbidden`, `InvalidInput`, `NotFound`, `Conflict` (the module is on already) |
 | `ledger.open` | The actor owns the space | `Forbidden` (accounting is off), `Conflict` (the space already has books) |
-| `member.add` | The space exists | `Forbidden` |
+| `member.add` | The space exists | `Forbidden`, `Conflict` (the handle or the email is taken) |
+| `member.update` | The member is in the space | `Forbidden`, `NotFound`, `Conflict` (the member has joined, or the email is taken) |
+| `member.link` | A person signed in | `Unauthenticated`, `Forbidden` (not their verified email), `NotFound`, `Conflict` (theirs is another member) |
 | `member.merge` | Both members exist in the same space | `Forbidden`, `NotFound` |
 | `role.grant`, `role.revoke` | The actor is the owner | `Forbidden` |
 | `invite.create`, `invite.revoke` | The member exists | `Forbidden`, `NotFound` |

@@ -1,6 +1,7 @@
 // The routes around sign-in that run no command (D79):
 //   GET    /api/config           what the web app needs to show sign-in
-//   GET    /api/me               the signed-in person
+//   GET    /api/me               the signed-in person, linked to the members
+//                                 added with their email since (D81)
 //   GET    /api/tokens           their personal tokens (D52)
 //   POST   /api/tokens           make one; the token is in this answer only
 //   DELETE /api/tokens/:tokenId  revoke one
@@ -10,6 +11,7 @@ import { InvalidInput, NotFound, Unauthenticated, type UserId } from "@egre/doma
 import { Effect, Layer, Option, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, bearerToken, SignIn, TestSignInRequest, TestSignIns } from "./Auth.ts"
+import { MemberLinks } from "./MemberLinks.ts"
 import { PersonalTokenId, PersonalTokens, TokenName } from "./PersonalTokens.ts"
 import { Users } from "./Users.ts"
 
@@ -38,6 +40,7 @@ export const accountRoutes = Layer.unwrap(
     const signIn = yield* SignIn
     const users = yield* Users
     const tokens = yield* PersonalTokens
+    const links = yield* MemberLinks
     const testSignIns = yield* Effect.serviceOption(TestSignIns)
 
     // Runs `use` for the signed-in person; 401 without one, 422 on bad input,
@@ -57,12 +60,15 @@ export const accountRoutes = Layer.unwrap(
         }),
       )
 
+    // The web app asks on every visit, so a member added by email since the
+    // last one is linked now (D81).
     const me = asPerson((userId) =>
-      Effect.map(users.find(userId), (user) =>
-        Option.match(user, {
-          onNone: unauthenticated,
-          onSome: (user) => json({ id: user.id, email: user.email, name: user.name }),
-        }))
+      Effect.gen(function* () {
+        const user = yield* users.find(userId)
+        if (Option.isNone(user)) return unauthenticated()
+        yield* links.linkFor(user.value.id, user.value.email)
+        return json({ id: user.value.id, email: user.value.email, name: user.value.name })
+      })
     )
 
     const listTokens = asPerson((userId) => Effect.map(tokens.list(userId), (list) => json(list.map(tokenJson))))

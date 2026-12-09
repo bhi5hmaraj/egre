@@ -4,20 +4,31 @@
 // made keep their ids, so the person with that verified email takes over
 // their memberships. The commands read a user's email from here (D48).
 import { assert, layer } from "@effect/vitest"
-import { UserDirectory } from "@egre/commands"
-import { runMigrations } from "@egre/db"
+import { Authz } from "@egre/authz"
+import { Dispatcher, memberAdd, spaceCreate, UserDirectory } from "@egre/commands"
+import { commandsTestServers } from "@egre/commands/testing"
+import { dbServicesLayer, Members, runMigrations } from "@egre/db"
 import { PgTestServer, TestDatabase, withOwnerClient } from "@egre/db/testing"
-import { Email, Ids, UserId } from "@egre/domain"
+import { Email, Handle, Ids, Slug, UserActor, UserId } from "@egre/domain"
 import { Effect, Layer, Option } from "effect"
 import { SqlClient } from "effect/sql"
 import { randomUUID } from "node:crypto"
-import { modules } from "../../apps/api/src/catalog.ts"
+import { defaultModules, modules } from "../../apps/api/src/catalog.ts"
 import { Auth, SignIn, TestSignIns } from "../../apps/api/src/Auth.ts"
+import { MemberLinks } from "../../apps/api/src/MemberLinks.ts"
 import { PersonalTokens } from "../../apps/api/src/PersonalTokens.ts"
 import { userDirectoryLayer } from "../../apps/api/src/UserDirectory.ts"
 import { Users } from "../../apps/api/src/Users.ts"
 
+// The real Dispatcher, over the app's own UserDirectory: a first sign-in
+// links the members added with the person's email (MemberLinks, D81).
+const dispatcher = Dispatcher.layer(modules, { defaultModules }).pipe(
+  Layer.provideMerge(Layer.mergeAll(dbServicesLayer, Authz.layerTest, userDirectoryLayer)),
+)
+
 const services = Layer.mergeAll(Auth.layer, userDirectoryLayer).pipe(
+  Layer.provideMerge(MemberLinks.layer),
+  Layer.provideMerge(dispatcher),
   Layer.provideMerge(Layer.merge(Users.layer, PersonalTokens.layer)),
   Layer.provideMerge(SignIn.layerTest),
   Layer.provide(Ids.layer),
@@ -38,7 +49,7 @@ const count = (table: string) =>
     return rows[0]!.n
   })
 
-layer(PgTestServer.layer)("users", (it) => {
+layer(commandsTestServers)("users", (it) => {
   it.layer(services, { buildPerTest: true })((it) => {
     it.effect("the first sign-in makes a user; the same verified email is the same user, in any case", () =>
       Effect.gen(function* () {
@@ -94,6 +105,44 @@ layer(PgTestServer.layer)("users", (it) => {
         const directory = yield* UserDirectory
         assert.deepStrictEqual(yield* directory.emailOf(asha), Option.some(Email.make("asha@example.com")))
         assert.deepStrictEqual(yield* directory.emailOf(UserId.make("nobody")), Option.none())
+      }))
+
+    // D81: only an address the sign-in provider verified ever links a member.
+    // A user Better Auth made never verified theirs (D79), so the members an
+    // organizer adds with it stay unclaimed until that person signs in with
+    // Clerk, which verifies the address; then they are linked.
+    it.effect("an email no one verified links no member; the first verified sign-in with it does", () =>
+      Effect.gen(function* () {
+        const db = yield* TestDatabase
+        yield* db.asOwner((sql) =>
+          sql`INSERT INTO users (id, email, name) VALUES ('ba_kiran_7Hq', 'kiran@example.com', 'Kiran')`
+        )
+        const users = yield* Users
+        assert.deepStrictEqual(yield* users.verified(Email.make("kiran@example.com")), Option.none())
+
+        const asha = new UserActor({ userId: yield* signIn("asha@example.com", "Asha") })
+        assert.deepStrictEqual(yield* users.verified(Email.make("ASHA@example.com")), Option.some(asha.userId))
+        const dispatcher = yield* Dispatcher
+        const { space } = yield* dispatcher.run(spaceCreate, {
+          kind: "event",
+          slug: Slug.make("coorg"),
+          name: "Coorg retreat",
+          handle: Handle.make("asha"),
+          displayName: "Asha",
+        }, asha)
+        const kiran = yield* dispatcher.run(memberAdd, {
+          spaceId: space.id,
+          handle: Handle.make("kiran"),
+          displayName: "Kiran",
+          email: Email.make("Kiran@Example.com"),
+        }, asha)
+        assert.isNull(kiran.userId)
+
+        // Kiran signs in with Clerk: the same Egre user, now verified, and
+        // linked to the member.
+        assert.strictEqual(yield* signIn("kiran@example.com", "Kiran K"), UserId.make("ba_kiran_7Hq"))
+        const members = yield* Members
+        assert.strictEqual((yield* members.get(kiran.id)).userId, UserId.make("ba_kiran_7Hq"))
       }))
 
     it.effect("users and links only grow: the app cannot change or delete them", () =>

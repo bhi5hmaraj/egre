@@ -19,6 +19,8 @@ import { App, rupees, Scenario } from "./harness.ts"
 // The commands whose every effect is read or draft (D37, D39).
 const readOrDraft = [
   "member.add",
+  // D81: an agent may set the email of a member who has not joined.
+  "member.update",
   "member.list",
   "entry.list",
   "balances.get",

@@ -10,6 +10,12 @@ export interface NewMember {
   readonly email: Email | null
 }
 
+// An unclaimed member that a user may be linked to (D81).
+export interface Linkable {
+  readonly id: MemberId
+  readonly spaceId: SpaceId
+}
+
 export interface MemberChanges {
   readonly displayName?: string
   readonly email?: Email | null
@@ -17,7 +23,8 @@ export interface MemberChanges {
 
 // People in a space, before and after they sign up (D47, D74).
 export class Members extends Context.Service<Members, {
-  // NotFound: no such space. Conflict: the handle is taken in this space.
+  // NotFound: no such space. Conflict: the handle, or the email in any case
+  // of letters, is taken in this space (D81).
   readonly create: (input: NewMember) => Effect.Effect<Member, Conflict | NotFound>
   readonly get: (id: MemberId) => Effect.Effect<Member, NotFound>
   readonly list: (spaceId: SpaceId) => Effect.Effect<ReadonlyArray<Member>>
@@ -25,11 +32,16 @@ export class Members extends Context.Service<Members, {
   readonly findByUser: (spaceId: SpaceId, userId: UserId) => Effect.Effect<Member, NotFound>
   // The spaces where the user is a claimed member (D47), each once.
   readonly spacesOf: (userId: UserId) => Effect.Effect<ReadonlyArray<SpaceId>>
-  readonly update: (id: MemberId, changes: MemberChanges) => Effect.Effect<Member, NotFound>
+  // Conflict: the email, in any case of letters, is another member's in
+  // this space (D81).
+  readonly update: (id: MemberId, changes: MemberChanges) => Effect.Effect<Member, NotFound | Conflict>
   // Links the member to a user (D47). Linking again to the same user does
   // nothing. Conflict: the member belongs to another user, or the user
   // already has a member in this space (D50).
   readonly linkUser: (id: MemberId, userId: UserId) => Effect.Effect<Member, NotFound | Conflict>
+  // The unclaimed members with this email, in any case of letters, in the
+  // spaces where the user has no member yet (D50, D81). One indexed query.
+  readonly linkable: (email: Email, userId: UserId) => Effect.Effect<ReadonlyArray<Linkable>>
 }>()("egre/db/Members") {
   static readonly layer = Layer.effect(
     Members,
@@ -41,6 +53,8 @@ export class Members extends Context.Service<Members, {
       const decodeAll = Schema.decodeUnknownEffect(Schema.Array(Member))
       const notFound = (id: string) => new NotFound({ resource: "member", id })
 
+      const emailTaken = () => new Conflict({ message: "Another member of this space has that email" })
+
       const create = Effect.fn("Members.create")(function* (input: NewMember) {
         const id = MemberId.make(yield* ids.next)
         const rows = yield* sql`
@@ -49,6 +63,7 @@ export class Members extends Context.Service<Members, {
           Effect.catchIf(isUniqueViolation("members_handle_unique"), () =>
             Effect.fail(new Conflict({ message: `The handle "${input.handle}" is taken in this space` })),
           ),
+          Effect.catchIf(isUniqueViolation("members_email_unique"), () => Effect.fail(emailTaken())),
           Effect.catchIf(isForeignKeyViolation("members_space_id_fkey"), () =>
             Effect.fail(new NotFound({ resource: "space", id: input.spaceId })),
           ),
@@ -86,8 +101,9 @@ export class Members extends Context.Service<Members, {
         if (changes.displayName !== undefined) set.displayName = changes.displayName
         if (changes.email !== undefined) set.email = changes.email
         if (Object.keys(set).length === 0) return yield* get(id)
-        const rows = yield* Effect.orDie(
-          sql`UPDATE members SET ${sql.update(set)} WHERE id = ${id} RETURNING ${columns}`,
+        const rows = yield* sql`UPDATE members SET ${sql.update(set)} WHERE id = ${id} RETURNING ${columns}`.pipe(
+          Effect.catchIf(isUniqueViolation("members_email_unique"), () => Effect.fail(emailTaken())),
+          Effect.catchTag("SqlError", Effect.die),
         )
         return yield* firstRow(Member, rows, () => notFound(id))
       })
@@ -115,7 +131,20 @@ export class Members extends Context.Service<Members, {
         return yield* decodeSpaceIds(rows.map((row) => row.spaceId))
       }, Effect.orDie)
 
-      return Members.of({ create, get, list, findByHandle, findByUser, spacesOf, update, linkUser })
+      const decodeLinkable = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: MemberId, spaceId: SpaceId })))
+
+      // members_unclaimed_email finds the candidates; members_user_unique
+      // answers the NOT EXISTS for each.
+      const linkable = Effect.fn("Members.linkable")(function* (email: Email, userId: UserId) {
+        const rows = yield* sql`
+          SELECT m.id, m.space_id FROM members m
+          WHERE lower(m.email) = lower(${email}) AND m.user_id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM members o WHERE o.space_id = m.space_id AND o.user_id = ${userId})
+          ORDER BY m.space_id, m.id`
+        return yield* decodeLinkable(rows)
+      }, Effect.orDie)
+
+      return Members.of({ create, get, list, findByHandle, findByUser, spacesOf, update, linkUser, linkable })
     }),
   )
 }

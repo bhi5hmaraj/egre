@@ -31,6 +31,10 @@ export class Users extends Context.Service<Users, {
   // user.
   readonly link: (subject: string, profile: Profile) => Effect.Effect<UserId>
   readonly find: (userId: UserId) => Effect.Effect<Option.Option<User>>
+  // The user with this email, in any case, if they have signed in with the
+  // sign-in provider, which verified it (D81). A user Better Auth made who
+  // has not signed in since has an email no one verified (D79): none.
+  readonly verified: (email: Email) => Effect.Effect<Option.Option<UserId>>
 }>()("egre/api/Users") {
   static readonly layer = Layer.effect(
     Users,
@@ -74,7 +78,15 @@ export class Users extends Context.Service<Users, {
         return Option.fromUndefinedOr((yield* decodeUsers(rows))[0])
       }, Effect.orDie)
 
-      return Users.of({ linkedTo, link, find })
+      const verified = Effect.fn("Users.verified")(function* (email: Email) {
+        const rows = yield* sql`
+          SELECT u.id AS user_id FROM users u
+          WHERE lower(u.email) = lower(${email})
+            AND EXISTS (SELECT 1 FROM clerk_users c WHERE c.user_id = u.id)`
+        return Option.map(Option.fromUndefinedOr((yield* decodeLinks(rows))[0]), (row) => row.userId)
+      }, Effect.orDie)
+
+      return Users.of({ linkedTo, link, find, verified })
     }),
   )
 }

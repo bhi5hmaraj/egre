@@ -16,6 +16,8 @@ A group or an event is a **space** (D74). The space owns its people, their roles
 
 In the API, people are under `/v1/spaces/{spaceId}/...` and money is under `/v1/ledgers/{ledgerId}/...`.
 
+**People.** A space's members exist before they have an account (D47). An organizer adds each one by name, and by email if they know it. A member with an email becomes the person who signs in with that verified address, at once or at their first sign-in, and the event is in their list (D81). A member without one joins through an invite link (D48).
+
 ## Features
 
 ### Everything an expense-splitting app does

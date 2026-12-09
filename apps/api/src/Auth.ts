@@ -9,6 +9,7 @@
 import { type AgentActor, Email, Unauthenticated, UserActor } from "@egre/domain"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { randomBytes } from "node:crypto"
+import { MemberLinks } from "./MemberLinks.ts"
 import { PersonalTokens } from "./PersonalTokens.ts"
 import { type Profile, Users } from "./Users.ts"
 
@@ -79,7 +80,8 @@ export const bearerToken = (authorization: string | undefined): string => {
 
 export class Auth extends Context.Service<Auth, {
   // The person of a sign-in session token, linked to an Egre user the first
-  // time (Users.link).
+  // time (Users.link), and then to the members with their verified email
+  // (MemberLinks, D81).
   readonly userOf: (token: string) => Effect.Effect<UserActor, Unauthenticated>
   // The agent of a personal token, acting for the user who made it (D38).
   readonly agentOf: (token: string) => Effect.Effect<AgentActor, Unauthenticated>
@@ -90,6 +92,7 @@ export class Auth extends Context.Service<Auth, {
       const signIn = yield* SignIn
       const users = yield* Users
       const tokens = yield* PersonalTokens
+      const links = yield* MemberLinks
 
       const userOf = Effect.fn("Auth.userOf")(function* (token: string) {
         if (token === "") return yield* new Unauthenticated()
@@ -97,7 +100,10 @@ export class Auth extends Context.Service<Auth, {
         const linked = yield* users.linkedTo(subject)
         if (Option.isSome(linked)) return new UserActor({ userId: linked.value })
         const profile = yield* signIn.profile(subject)
-        return new UserActor({ userId: yield* users.link(subject, profile) })
+        const userId = yield* users.link(subject, profile)
+        // D81: the members an organizer added with this verified email.
+        yield* links.linkFor(userId, profile.email)
+        return new UserActor({ userId })
       })
 
       return Auth.of({ userOf, agentOf: tokens.agentOf })

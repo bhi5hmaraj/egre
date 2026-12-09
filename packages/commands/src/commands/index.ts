@@ -6,7 +6,7 @@ import type { AnyCommand } from "../contract.ts"
 import { spaceCreate } from "./spaces.ts"
 import { commandHistory } from "./history.ts"
 import { inviteClaim, inviteCreate, inviteRevoke } from "./invites.ts"
-import { memberAdd, memberList } from "./members.ts"
+import { memberAdd, memberLink, memberList, memberUpdate } from "./members.ts"
 import { moduleEnable } from "./modules.ts"
 import { roleGrant, roleRevoke } from "./roles.ts"
 
@@ -14,6 +14,8 @@ export const coreRegistry = {
   "space.create": spaceCreate,
   "module.enable": moduleEnable,
   "member.add": memberAdd,
+  "member.update": memberUpdate,
+  "member.link": memberLink,
   "member.list": memberList,
   "role.grant": roleGrant,
   "role.revoke": roleRevoke,
@@ -29,7 +31,9 @@ export {
   inviteCreate,
   inviteRevoke,
   memberAdd,
+  memberLink,
   memberList,
+  memberUpdate,
   moduleEnable,
   roleGrant,
   roleRevoke,
