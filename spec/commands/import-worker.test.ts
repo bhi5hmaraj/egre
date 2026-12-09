@@ -112,7 +112,7 @@ layer(commandsTestServers)("AI import worker", (it) => {
         assert.strictEqual(yield* count("accounting.drafts"), 0)
       }))
 
-    it.effect("without ANTHROPIC_API_KEY, imports fail with 'AI import is not set up'", () =>
+    it.effect("without GEMINI_API_KEY, imports fail with 'AI import is not set up'", () =>
       Effect.gen(function* () {
         const { ledger } = yield* createRetreat()
         yield* upload(ledger.id)

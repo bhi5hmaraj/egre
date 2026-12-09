@@ -62,8 +62,9 @@ Live: the Railway project `egre` (services `Postgres`, `openfga`, `egre`; branch
 | `TRUSTED_PROXY_HOPS` | yes | `1`: Railway's edge proxy appends the client's address to `X-Forwarded-For`. With `0`, every client shares the proxy's sign-in limit (D52) |
 | `SIGN_INS_PER_MINUTE` | no | Sign-in and sign-up attempts per client per minute (default 10) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | Sends traces, logs and metrics there (D58) |
-| `ANTHROPIC_API_KEY` | for AI import | A Claude API key from the Claude Console. egre reads uploaded PDFs with `claude-sonnet-5-5` ([bank-import.md](bank-import.md)). Without it, egre starts and every import fails with "AI import is not set up" |
-| `EGRE_TEST_EXTRACTOR` | never | `1` swaps Claude for canned rows, for tests. egre refuses to start with it when `NODE_ENV=production` |
+| `GEMINI_API_KEY` | for AI import | A Gemini API key from Google AI Studio. egre reads uploaded PDFs with Gemini (D78, [bank-import.md](bank-import.md)). Without it, egre starts and every import fails with "AI import is not set up" |
+| `GEMINI_MODEL` | no | The Gemini model for AI import. Default `gemini-2.5-flash` |
+| `EGRE_TEST_EXTRACTOR` | never | `1` swaps Gemini for canned rows, for tests. egre refuses to start with it when `NODE_ENV=production` |
 | `PORT` | no | Railway sets it. Default 3000 |
 | `WEB_DIST` | no | Where the built web app is. The image has it at the default, `apps/web/dist` |
 

@@ -1,5 +1,5 @@
 // A small, valid one-page PDF with lines of text, for AI import tests: the
-// test extractor ignores what it says, and Claude can read it.
+// test extractor ignores what it says, and Gemini can read it.
 const escape = (text: string) => text.replace(/[\\()]/g, (c) => `\\${c}`)
 
 export const textPdf = (lines: ReadonlyArray<string>): Uint8Array => {

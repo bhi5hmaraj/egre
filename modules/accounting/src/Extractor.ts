@@ -1,8 +1,7 @@
-// The extractor (D9): reads the money rows of an uploaded PDF. The real one
-// asks Claude; the test one returns canned rows. It returns the rows as
-// Claude wrote them: the import worker decodes them with ExtractedRow and
+// The extractor (D9, D78): reads the money rows of an uploaded PDF. The real
+// one asks Gemini; the test one returns canned rows. It returns the rows as
+// Gemini wrote them: the import worker decodes them with ExtractedRow and
 // counts the ones that do not decode.
-import Anthropic from "@anthropic-ai/sdk"
 import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
 import { importCategories } from "./importing.ts"
 
@@ -17,9 +16,10 @@ export interface ExtractorFile {
 }
 
 export const notSetUp = "AI import is not set up"
-export const extractorModel = "claude-sonnet-5-5"
+// The model, unless GEMINI_MODEL names another.
+export const defaultExtractorModel = "gemini-2.5-flash"
 
-// The prompt and the shape of Claude's answer.
+// The prompt and the shape of the answer.
 const system = `You read one bank statement, receipt or invoice uploaded by the organizer of a group event in India, and list its money rows for them to review.
 
 Each row is one movement of money:
@@ -60,75 +60,143 @@ const answerSchema = {
 
 const failed = (message: string) => new ExtractionFailed({ message })
 
-// What a person reads when the call itself fails.
-const callFailed = (error: unknown): ExtractionFailed => {
-  if (error instanceof Anthropic.AuthenticationError || error instanceof Anthropic.PermissionDeniedError) {
-    return failed("AI import could not sign in to Claude. Check ANTHROPIC_API_KEY.")
+// Gemini's REST API (generateContent). The PDF goes inline, and the answer is
+// JSON against answerSchema.
+const endpoint = (model: string) =>
+  `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+
+// What a person reads when the call fails with this HTTP status.
+export const statusFailure = (status: number, detail: string): ExtractionFailed => {
+  if (status === 400 && /API key/i.test(detail)) return failed("AI import could not sign in to Gemini. Check GEMINI_API_KEY.")
+  if (status === 401 || status === 403) return failed("AI import could not sign in to Gemini. Check GEMINI_API_KEY.")
+  if (status === 404) return failed("The Gemini model is not available. Check GEMINI_MODEL.")
+  if (status === 429) return failed("Gemini is busy. Upload the file again in a few minutes.")
+  if (status >= 500) return failed("Gemini could not read the file just now. Try again later.")
+  return failed(`Gemini could not read the file (${status}): ${detail}`.slice(0, 500))
+}
+
+// The rows in Gemini's answer, or why there are none.
+export const rowsOfAnswer = (body: unknown): ReadonlyArray<unknown> | ExtractionFailed => {
+  const answer = body as {
+    readonly promptFeedback?: { readonly blockReason?: string }
+    readonly candidates?: ReadonlyArray<{
+      readonly finishReason?: string
+      readonly content?: { readonly parts?: ReadonlyArray<{ readonly text?: string }> }
+    }>
+  } | null
+  if (answer?.promptFeedback?.blockReason !== undefined) return failed("Gemini would not read this file.")
+  const candidate = answer?.candidates?.[0]
+  if (candidate === undefined) return failed("Gemini's answer could not be read.")
+  if (candidate.finishReason === "MAX_TOKENS") {
+    return failed("The file has too many rows to read at once. Split it into smaller files.")
   }
-  if (error instanceof Anthropic.RateLimitError) return failed("Claude is busy. Upload the file again in a few minutes.")
-  if (error instanceof Anthropic.APIConnectionTimeoutError) return failed("Claude took too long to read the file.")
-  if (error instanceof Anthropic.APIConnectionError) return failed("Egre could not reach Claude. Try again later.")
-  if (error instanceof Anthropic.APIError) {
-    return failed(`Claude could not read the file (${error.status ?? "no status"}): ${error.message}`.slice(0, 500))
+  if (candidate.finishReason !== undefined && candidate.finishReason !== "STOP") {
+    return failed("Gemini would not read this file.")
   }
-  return failed("Claude could not read the file.")
+  const text = (candidate.content?.parts ?? []).map((part) => part.text ?? "").join("")
+  try {
+    const rows = (JSON.parse(text) as { readonly rows?: unknown } | null)?.rows
+    return Array.isArray(rows) ? rows : failed("Gemini's answer could not be read.")
+  } catch {
+    return failed("Gemini's answer could not be read.")
+  }
+}
+
+type Outcome =
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly retry: boolean; readonly failure: ExtractionFailed }
+
+// One call to Gemini. Busy (429) or broken (5xx, no connection) is worth
+// another try; anything else is final.
+const callOnce = async (url: string, key: string, body: string, signal: AbortSignal): Promise<Outcome> => {
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10 * 60_000)]),
+    })
+  } catch (error) {
+    const timedOut = error instanceof Error && error.name === "TimeoutError"
+    return {
+      ok: false,
+      retry: !timedOut,
+      failure: failed(timedOut ? "Gemini took too long to read the file." : "Egre could not reach Gemini. Try again later."),
+    }
+  }
+  let text: string
+  try {
+    text = await response.text()
+  } catch {
+    return { ok: false, retry: true, failure: failed("Egre could not reach Gemini. Try again later.") }
+  }
+  if (response.ok) return { ok: true, text }
+  return {
+    ok: false,
+    retry: response.status === 429 || response.status >= 500,
+    failure: statusFailure(response.status, text.slice(0, 300)),
+  }
+}
+
+// The generateContent request for one file.
+const request = (file: ExtractorFile): string =>
+  JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{
+      role: "user",
+      parts: [
+        { inlineData: { mimeType: "application/pdf", data: Buffer.from(file.bytes).toString("base64") } },
+        { text: "List the money rows of this file." },
+      ],
+    }],
+    generationConfig: {
+      temperature: 0,
+      maxOutputTokens: 32_000,
+      responseMimeType: "application/json",
+      responseJsonSchema: answerSchema,
+    },
+  })
+
+// Up to three tries, 2 and then 4 seconds apart.
+const callGemini = async (url: string, key: string, body: string, signal: AbortSignal): Promise<Outcome> => {
+  let outcome = await callOnce(url, key, body, signal)
+  for (const wait of [2_000, 4_000]) {
+    if (outcome.ok || !outcome.retry || signal.aborted) return outcome
+    await new Promise((resolve) => setTimeout(resolve, wait))
+    outcome = await callOnce(url, key, body, signal)
+  }
+  return outcome
 }
 
 export class Extractor extends Context.Service<Extractor, {
   readonly extract: (file: ExtractorFile) => Effect.Effect<ReadonlyArray<unknown>, ExtractionFailed>
 }>()("egre/accounting/Extractor") {
-  // Claude, with the key from ANTHROPIC_API_KEY. Without one the app still
-  // starts, and every import fails with "AI import is not set up".
+  // Gemini, with the key from GEMINI_API_KEY and the model from GEMINI_MODEL.
+  // Without a key the app still starts, and every import fails with "AI
+  // import is not set up".
   static readonly layer = Layer.effect(
     Extractor,
     Effect.gen(function* () {
-      const key = yield* Config.option(Config.Redacted("ANTHROPIC_API_KEY"))
+      const key = yield* Config.option(Config.Redacted("GEMINI_API_KEY"))
+      const model = yield* Config.String("GEMINI_MODEL").pipe(Config.withDefault(defaultExtractorModel))
       if (Option.isNone(key)) {
-        yield* Effect.logWarning("ANTHROPIC_API_KEY is not set: AI import is off")
+        yield* Effect.logWarning("GEMINI_API_KEY is not set: AI import is off")
         return Extractor.of({ extract: () => Effect.fail(failed(notSetUp)) })
       }
-      // The SDK retries connection errors, 429s and 5xxs twice by itself.
-      const client = new Anthropic({ apiKey: Redacted.value(key.value), timeout: 10 * 60_000, maxRetries: 2 })
 
       const extract = Effect.fn("Extractor.extract")(function* (file: ExtractorFile) {
-        const message = yield* Effect.tryPromise({
-          try: (signal) =>
-            client.beta.messages.stream(
-              {
-                model: extractorModel,
-                max_tokens: 32_000,
-                // On a policy decline, the API retries on the model's fallback.
-                betas: ["server-side-fallback-2026-07-01"],
-                fallbacks: "default",
-                system,
-                output_config: { format: { type: "json_schema", schema: answerSchema } },
-                messages: [{
-                  role: "user",
-                  content: [
-                    {
-                      type: "document",
-                      source: { type: "base64", media_type: "application/pdf", data: Buffer.from(file.bytes).toString("base64") },
-                    },
-                    { type: "text", text: "List the money rows of this file." },
-                  ],
-                }],
-              },
-              { signal },
-            ).finalMessage(),
-          catch: callFailed,
+        const outcome = yield* Effect.tryPromise({
+          try: (signal) => callGemini(endpoint(model), Redacted.value(key.value), request(file), signal),
+          catch: () => failed("Egre could not reach Gemini. Try again later."),
         })
-        if (message.stop_reason === "refusal") return yield* failed("Claude would not read this file.")
-        if (message.stop_reason === "max_tokens") {
-          return yield* failed("The file has too many rows to read at once. Split it into smaller files.")
-        }
-        const text = message.content.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("")
-        const answer = yield* Effect.try({
-          try: () => JSON.parse(text) as unknown,
-          catch: () => failed("Claude's answer could not be read."),
+        if (!outcome.ok) return yield* outcome.failure
+        const body = yield* Effect.try({
+          try: () => JSON.parse(outcome.text) as unknown,
+          catch: () => failed("Gemini's answer could not be read."),
         })
-        const rows = (answer as { readonly rows?: unknown } | null)?.rows
-        if (!Array.isArray(rows)) return yield* failed("Claude's answer could not be read.")
-        return rows as ReadonlyArray<unknown>
+        const rows = rowsOfAnswer(body)
+        return rows instanceof ExtractionFailed ? yield* rows : rows
       })
 
       return Extractor.of({ extract })

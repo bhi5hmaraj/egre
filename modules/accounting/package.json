@@ -8,7 +8,6 @@
     "./testing": "./src/testing/index.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.18.0",
     "@egre/authz": "workspace:*",
     "@egre/commands": "workspace:*",
     "@egre/db": "workspace:*",

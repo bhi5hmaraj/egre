@@ -7,7 +7,7 @@ A treasurer uploads a bank statement. Egre reads its rows, matches them to entri
 A first version: AI import of one PDF at a time. Nothing posts without a person (D39).
 
 1. **Upload.** An organizer or treasurer uploads a PDF (a bank statement, a receipt or an invoice) from the Import panel on the event page: `POST /v1/ledgers/{ledgerId}/imports`, as a multipart form (field `file`) or as JSON with the file in base64. At most 10 MB, `application/pdf` only. It runs `import.create`, which stores the file in `accounting.imports` with its SHA-256; the same file twice in one event is a `Conflict`. The file is not kept in the command log.
-2. **Extraction, in the background.** `ImportWorker` (in the API process) polls `accounting.imports` for pending imports every 2 seconds, after the upload has committed. The `Extractor` service reads the file: its real layer sends it to Claude (`claude-sonnet-5-5`, official SDK, the PDF as a document block, a JSON schema for the answer, server-side fallback on) with `ANTHROPIC_API_KEY`. Without the key the app starts, and each import fails with "AI import is not set up". Each row is a date, a description, an amount in paise, a direction (in or out), a counterparty, a category and a confidence from 0 to 1. Rows that do not decode are dropped and counted.
+2. **Extraction, in the background.** `ImportWorker` (in the API process) polls `accounting.imports` for pending imports every 2 seconds, after the upload has committed. The `Extractor` service reads the file: its real layer sends it to Gemini (D78) with `GEMINI_API_KEY`: `generateContent` over plain HTTPS, the PDF inline, and a JSON schema for the answer (`responseJsonSchema`). The model is `GEMINI_MODEL`, by default `gemini-2.5-flash`. A busy (429) or failing (5xx) Gemini is tried three times in all. Without the key the app starts, and each import fails with "AI import is not set up". Each row is a date, a description, an amount in paise, a direction (in or out), a counterparty, a category and a confidence from 0 to 1. Rows that do not decode are dropped and counted.
 3. **Drafts.** `import.finish`, run as an agent for the uploader (`egre-import`), writes one draft per row in `accounting.drafts`, linked to the import, and marks the import `ready`; or marks it `failed` with a reason a person can read. Money out is suggested as a spend paid by the member whose name or handle the counterparty names, else the uploader, split equally among all members. Money in is suggested as a payment from the member the counterparty names (else nobody), received by the uploader.
 4. **Review.** `GET /v1/ledgers/{ledgerId}/drafts?import=` lists drafts. `draft.edit` (`PATCH .../drafts/{draftId}`) changes the fields at the version read. `draft.accept` (`POST .../accept`) posts through the same path as `entry.record`, with `source = bank_import` and `source_ref = draft:<id>`, and links the draft's `entry_id`; it is a `post` command, so an agent can never accept, and accepting twice is a `Conflict`. `draft.discard` (`POST .../discard`) keeps the draft, marked rejected. Organizers and treasurers review (`can_approve_expense`).
 
@@ -31,7 +31,7 @@ flowchart LR
 
 2. **Extract rows.** Each row gets a date, a narration, an amount, a direction, a reference and the running balance.
    - A known bank format is read by a parser written for it, with no LLM.
-   - Any other file is read by Claude with structured output: one JSON object per row, against a fixed schema.
+   - Any other file is read by Gemini (D78) with structured output: one JSON object per row, against a fixed schema.
 
 3. **Check balances.** The opening balance plus every row must equal the closing balance, and each row's running balance must follow from the one before. Most extraction errors break this check, so an extraction that fails it is shown to the treasurer and never posted silently.
 
@@ -43,7 +43,7 @@ flowchart LR
    1. **Rules** that the treasurer wrote: "narration contains SWIGGY → `Expenses:Food`".
    2. **Memory** of past decisions in this org: the same payee was categorized the same way three times.
    3. **Jev** (D14), TypeSafe AI's model for typed decisions. Egre asks it typed questions about the row: which entry kind, which account from the ledger's chart, which member if any. The possible answers are the ledger's own accounts and members, so every answer is a valid choice. Its confidence decides whether the row needs a closer look.
-   4. **An LLM** (Claude) as a fallback for rows that Jev is not confident about, given the chart of accounts, the members, the event's dates and the nearest past decisions. It proposes the same fields with a one-line reason.
+   4. **An LLM** (Gemini, D78) as a fallback for rows that Jev is not confident about, given the chart of accounts, the members, the event's dates and the nearest past decisions. It proposes the same fields with a one-line reason.
 
    Each categorizer implements one interface: it takes a row and the ledger's context, and returns a proposal or nothing. A new service is a new implementation.
 
@@ -53,17 +53,17 @@ flowchart LR
 
 ### Models
 
-**Categorizing** uses Jev through TypeSafe's TypeScript SDK (`@typesafe-ai/sdk`). Its published accuracy figures are mostly the company's own, so the eval set below measures it against the Claude fallback before Jev becomes the default.
+**Categorizing** uses Jev through TypeSafe's TypeScript SDK (`@typesafe-ai/sdk`). Its published accuracy figures are mostly the company's own, so the eval set below measures it against the Gemini fallback before Jev becomes the default.
 
-**Reading statements** that no parser knows, and the fallback categorizer, use Claude:
+**Reading statements** that no parser knows, and the fallback categorizer, use Gemini (D78 replaced Claude here):
 
 
-- **Model.** Claude through the Anthropic TypeScript SDK, `claude-opus-5-5` by default, with adaptive thinking. The model is a setting, so a cheaper one can be measured against it on the eval set below.
+- **Model.** Gemini over its REST API, `gemini-2.5-flash` by default (`GEMINI_MODEL`). The model is a setting, so a cheaper one can be measured against it on the eval set below.
 - **Structured outputs** (`output_config.format` with a JSON schema) for both extraction and categorization, so every reply parses. Egre still validates every reply before using it.
 - **PDFs** go in as document blocks. Large statements are split by page, and each part has to pass the balance check.
 - **Prompt caching** for the part of the prompt that stays the same: instructions, the chart of accounts and the members.
 - **The Batches API** for backfills of many statements, at half the price, when nobody is waiting.
-- **What is sent.** Account numbers, card numbers and phone numbers are masked before anything leaves Egre, whether to Jev or to Claude. An org can turn the models off and use rules and memory only.
+- **What is sent.** Account numbers, card numbers and phone numbers are masked before anything leaves Egre, whether to Jev or to Gemini. An org can turn the models off and use rules and memory only.
 
 ### Measuring it
 

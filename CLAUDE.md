@@ -259,7 +259,7 @@ The browser journeys, which build the web app first (they read PDFs with the tes
 pnpm test:e2e
 ```
 
-The live test of the Claude extractor runs only with `ANTHROPIC_API_KEY` set, and costs a request:
+The live test of the Gemini extractor runs only with `GEMINI_API_KEY` set, and costs a request:
 
 ```bash
 pnpm vitest run spec/commands/extractor.live.test.ts

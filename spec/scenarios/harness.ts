@@ -92,7 +92,7 @@ const startApp = Effect.gen(function* () {
           BETTER_AUTH_URL: origin,
           // Many people sign up from one address in a scenario.
           SIGN_INS_PER_MINUTE: "1000",
-          // AI import reads canned rows, never Claude (D9).
+          // AI import reads canned rows, never Gemini (D9).
           EGRE_TEST_EXTRACTOR: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],

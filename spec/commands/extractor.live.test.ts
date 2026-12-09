@@ -1,4 +1,4 @@
-// The real extractor, against Claude. Skipped unless ANTHROPIC_API_KEY is
+// The real extractor, against Gemini. Skipped unless GEMINI_API_KEY is
 // set: it costs money and needs the network. Run it by hand after changing
 // the prompt or the model.
 import { decodeRows, Extractor } from "@egre/accounting"
@@ -6,7 +6,7 @@ import { statementPdf } from "@egre/accounting/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
 
-describe.skipIf(process.env.ANTHROPIC_API_KEY === undefined)("Extractor (live, Claude)", () => {
+describe.skipIf(process.env.GEMINI_API_KEY === undefined)("Extractor (live, Gemini)", () => {
   it.live(
     "reads the rows of a small statement",
     () =>

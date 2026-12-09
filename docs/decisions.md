@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D77), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D78), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -1318,6 +1318,18 @@ Accepted · 2026-12-08 · Revisits D30
 - Until then, no real invite is sent to an outside email (TD11).
 
 **Revisit if** Clerk's price per monthly active user becomes a real cost (D30's reason).
+
+### D78. AI import reads files with Gemini
+
+Accepted · 2026-12-09 · Revisits the model choice in [bank-import.md](bank-import.md)
+
+**Context.** AI import (D9) sends an uploaded PDF to a model and gets back rows for drafts (D39). It was built on Claude. The person chose Gemini.
+
+**Chosen.** The `Extractor` service calls Gemini's `generateContent` REST API with plain `fetch`: the PDF inline, a JSON schema for the answer, `GEMINI_API_KEY`, and `GEMINI_MODEL` (default `gemini-2.5-flash`). No SDK, so no new dependency.
+- Uploaded files now go to Google. What D9 and bank-import.md say about masking before anything leaves Egre still holds, and is not built yet (TD39).
+- The provider stays behind `Extractor`, so changing it again touches one file and its live test.
+
+**Revisit if** extraction quality on the eval set (bank-import.md) is worse than another model's at a similar price.
 
 ## How agents build Egre
 
