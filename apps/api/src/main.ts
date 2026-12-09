@@ -17,7 +17,7 @@
 //                         no Clerk variable is read
 //   OTEL_EXPORTER_OTLP_ENDPOINT?   traces, logs and metrics, when set (D58)
 //   GEMINI_API_KEY?       Gemini, for AI import (D78); without it imports fail
-//   GEMINI_MODEL?         The Gemini model (default gemini-2.5-flash)
+//   GEMINI_MODEL?         The Gemini model (default gemini-4-hydrogen)
 //   EGRE_TEST_EXTRACTOR?  1: canned rows instead of Gemini, for tests only
 // main refuses either test switch with NODE_ENV=production or on Railway.
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node"

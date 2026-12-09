@@ -56,6 +56,28 @@ a { color: var(--accent); }
   background: #fef0c7; color: #93370d; font-weight: 700;
 }
 
+/* Loading: a spinner for actions, grey lines for data on its way. */
+.spinner {
+  display: inline-block; width: 0.9em; height: 0.9em; vertical-align: -0.12em;
+  border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  animation: spin 0.7s linear infinite; opacity: 0.8;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.splash { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 25vh 0; color: var(--accent); }
+.splash .brand-big { margin: 0; }
+.skeleton { display: flex; flex-direction: column; gap: 14px; padding: 6px 0; }
+.sk-row { display: flex; justify-content: space-between; gap: 16px; }
+.sk-line, .sk-title {
+  display: block; height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg, #eceff2 25%, #f6f7f9 50%, #eceff2 75%); background-size: 200% 100%;
+  animation: shimmer 1.2s ease-in-out infinite;
+}
+.sk-line.short { width: 18%; }
+.sk-title { height: 26px; width: 55%; margin: 16px 0 20px; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .spinner, .sk-line, .sk-title { animation: none; } }
+.reading { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+
 .card {
   background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   padding: 16px; margin: 16px 0;

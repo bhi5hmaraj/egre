@@ -133,6 +133,21 @@ export const Tabs = (props: { readonly label: string; readonly tabs: ReadonlyArr
   </nav>
 )
 
+// While data loads: grey lines in the shape of what is coming, so the page
+// does not jump when it arrives.
+export const Skeleton = (props: { readonly rows?: number }) => (
+  <div className="skeleton" role="status" aria-label="Loading">
+    {Array.from({ length: props.rows ?? 3 }, (_, i) => (
+      <div key={i} className="sk-row">
+        <span className="sk-line" style={{ width: `${55 - ((i * 13) % 25)}%` }} />
+        <span className="sk-line short" />
+      </div>
+    ))}
+  </div>
+)
+
+export const Spinner = () => <span className="spinner" aria-hidden="true" />
+
 // A section whose data loads on its own: a spinner, an error, or the data.
 export const Section = <A,>(props: {
   readonly title: string
@@ -145,7 +160,7 @@ export const Section = <A,>(props: {
       <h2>{props.title}</h2>
       {props.actions}
     </header>
-    {props.loaded.state === "loading" && <p className="muted">Loading…</p>}
+    {props.loaded.state === "loading" && <Skeleton />}
     {props.loaded.state === "failed" && (
       <p className="muted">
         {props.loaded.status === 403 ? "Only the organizers can see this for now." : props.loaded.error}

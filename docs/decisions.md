@@ -1325,7 +1325,7 @@ Accepted · 2026-12-09 · Revisits the model choice in [bank-import.md](bank-imp
 
 **Context.** AI import (D9) sends an uploaded PDF to a model and gets back rows for drafts (D39). It was built on Claude. The person chose Gemini.
 
-**Chosen.** The `Extractor` service calls Gemini's `generateContent` REST API with plain `fetch`: the PDF inline, a JSON schema for the answer, `GEMINI_API_KEY`, and `GEMINI_MODEL` (default `gemini-2.5-flash`). No SDK, so no new dependency.
+**Chosen.** The `Extractor` service calls Gemini's `generateContent` REST API with plain `fetch`: the PDF inline, a JSON schema for the answer, `GEMINI_API_KEY`, and `GEMINI_MODEL` (default `gemini-2.5-flash` then; `gemini-4-hydrogen` since it read a test HDFC statement correctly in under 5 seconds). No SDK, so no new dependency.
 - Uploaded files now go to Google. What D9 and bank-import.md say about masking before anything leaves Egre still holds, and is not built yet (TD39).
 - The provider stays behind `Extractor`, so changing it again touches one file and its live test.
 

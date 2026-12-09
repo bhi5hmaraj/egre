@@ -7,12 +7,18 @@ import { type FormEvent, type ReactNode, StrictMode, useEffect, useState } from 
 import { createRoot } from "react-dom/client"
 import { api, ApiError, type SessionUser, type SignInConfig, setTokenSource } from "./api.ts"
 import { Claim } from "./Claim.tsx"
-import { ErrorText, Link, navigate, useAction, useRoute } from "./shared.tsx"
+import { ErrorText, Link, navigate, useAction, useRoute, Spinner } from "./shared.tsx"
 import { SpacePage } from "./SpacePage.tsx"
 import { SpacesPage } from "./SpacesPage.tsx"
 import { Tokens } from "./Tokens.tsx"
 
-const Loading = () => <p className="muted center">Loading…</p>
+// The first screen while sign-in loads: the name, and a spinner.
+const Loading = () => (
+  <div className="splash" role="status" aria-label="Loading">
+    <span className="brand-big">Egre</span>
+    <Spinner />
+  </div>
+)
 
 const Welcome = (props: { readonly children: ReactNode }) => (
   <main className="narrow">
