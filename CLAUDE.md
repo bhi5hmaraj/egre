@@ -47,6 +47,7 @@ Agents working on Egre follow [pstack](docs/agents/pstack/README.md). The files 
 - A command gets only the **services** its tags allow, and a module's commands also get the module's own services by tag. In accounting, only `post` commands get `Books` (D55).
 - The **ledger core** (`modules/accounting/src/ledger`) is pure functions with no `Effect` (D59, D61): balance check, splitting, balances, projections and the Ledger export.
 - **Roles depend on context** (D50). Never store a global role on a user.
+- **Sign-in is Clerk's** (D79). `apps/api/src/Clerk.ts` is the only file that knows Clerk; the edge turns a Bearer session token into a `UserActor` and a personal token (`egre_...`) into an `AgentActor` (`apps/api/src/Auth.ts`). Egre keeps its own user ids, linked to Clerk users by verified email. Tests never need Clerk: they sign in through test mode (`SignIn.layerTest`, or `EGRE_TEST_AUTH=1` for a started server), which main refuses in production.
 
 <!-- effect-solutions:start -->
 ## Effect Best Practices
@@ -146,7 +147,7 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 
 ### Config
 
-- Each area has a config service with a `layer`: `DbConfig`, `FgaConfig`, `AuthConfig`.
+- Each area has a config service with a `layer`: `DbConfig`, `FgaConfig`, `ClerkConfig`.
 - Read values with `Config.schema(schema, "NAME")`, so that config gets the same brands and checks as the rest of the code.
 - Secrets use `Config.Redacted`. Their values never appear in logs.
 - Tests do not set environment variables. They provide the config service directly with `Layer.succeed(DbConfig, { ... })`.

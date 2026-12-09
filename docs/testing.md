@@ -101,7 +101,7 @@ Scenarios are stories written as given / when / then. They use the typed `HttpAp
 |---|---|
 | **Reconcile the Coorg retreat** | 20 people, ticket payments, expenses that cover some of them, an admin who also attended, and a correction with a reason give the right final balances. The Ledger export matches the golden file and passes `hledger check` |
 | **The organizer is also a participant** | Asha sees the books as an admin and her own statement as a participant. Her own reimbursement is flagged as self-approved |
-| **A participant joins later** | Ravi's payments are recorded before he signs up. He claims his invite with a password. He then sees the summary, the expenses and his own history, and nobody else's contributions |
+| **A participant joins later** | Ravi's payments are recorded before he first signs in. He signs in and claims his invite. He then sees the summary, the expenses and his own history, and nobody else's contributions |
 | **An edit after sharing** | A statement is shared. An admin reverses and replaces an entry with a reason. Participants see "changed since you saw it", and the history shows who changed what and why |
 | **An agent does the data entry** | An agent signs in with a personal token, creates drafts through MCP, and cannot post them. An admin approves them, and the command log shows the agent acting for its person |
 | **Roles in two events** | Asha is an admin in one event's space and a participant in another's. Each space and its ledger allow her exactly what her role there allows |

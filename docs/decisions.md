@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D78), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D79), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -424,7 +424,7 @@ Bills, generated receipts and uploaded statements are stored in Railway's bucket
 
 ### D30. Authentication with Better Auth
 
-Proposed · 2026-12-07 · Revisited by D77 (Clerk later)
+Superseded by D79 · 2026-12-07 · Revisited by D77 (Clerk later)
 
 **Context.** Many participants join one event and rarely return, so a price per monthly active user adds up. Sign-in must work the same on the web and in a mobile app (D19). People need to be able to sign in with email and Google, and later with a phone number.
 
@@ -774,7 +774,7 @@ Accepted · 2026-12-07
 
 ### D52. First release signs in with a password
 
-Accepted · 2026-12-07 · Narrows the sign-in part of D48
+Accepted · 2026-12-07 · Narrows the sign-in part of D48 · Revisited by D79 (Clerk signs in; personal tokens stay)
 
 **Context.** The first release serves one retreat of about 20 people. Email codes and Google sign-in need an email provider, domain setup and OAuth apps. That setup can wait.
 
@@ -1309,7 +1309,7 @@ The app composes the core with a list of modules. The rules:
 
 ### D77. Keep sign-in minimal; move to Clerk later
 
-Accepted · 2026-12-08 · Revisits D30
+Accepted · 2026-12-08 · Revisits D30 · Revisited by D79 (the move to Clerk)
 
 **Context.** Better Auth (D30) means we run sign-in ourselves: email verification, delivery, abuse protection. None of that helps reconcile the first retreat (D49).
 
@@ -1330,6 +1330,30 @@ Accepted · 2026-12-09 · Revisits the model choice in [bank-import.md](bank-imp
 - The provider stays behind `Extractor`, so changing it again touches one file and its live test.
 
 **Revisit if** extraction quality on the eval set (bank-import.md) is worse than another model's at a similar price.
+
+### D79. Sign-in with Clerk
+
+Accepted · 2026-12-09 · Revisits D30, D52 and D77
+
+**Context.** People outside the team are about to sign in, which is when D77 said to move to Clerk. With Better Auth (D30) we ran email verification, delivery and abuse protection ourselves, and sign-up did not verify email at all (TD11). The person chose Clerk, and asked to keep it simple.
+
+**Chosen.**
+- People sign in with Clerk's own screens, `<SignIn/>` and `<UserButton/>` from `@clerk/react`: Google and email codes, as the Clerk app is set up. Clerk verifies emails, limits sign-in attempts and stops bots, so Egre keeps no passwords and no sign-in limit of its own. The password sign-in, the reset links and the sign-in limit of D52 go.
+- The web app reads Clerk's publishable key at run time from `GET /api/config`, so one image serves any Clerk instance. Each API call sends Clerk's short-lived session token as `Authorization: Bearer <token>`.
+- The API checks the token with `@clerk/backend`: the signature, the expiry, and that it was made for the app's own origin (`APP_URL`). `apps/api/src/Clerk.ts` is the only file that knows Clerk. The rest of the edge sees an Actor, as D77 asked.
+- Egre keeps its own user ids (D30). A table links each Clerk user to an Egre user. At a Clerk user's first sign-in, Egre reads their verified primary email from Clerk. It links them to the Egre user with that email, or makes one. The commands read a user's email from Egre's users table (D48).
+- Users that Better Auth made keep their ids, so their events and roles stay theirs. A migration copies them into the users table. Better Auth's own tables stay in the schema `auth`, unused (TD47).
+- Personal tokens for agents (D52) stay, now Egre's own: `egre_` and 256 random bits, shown once, stored as a SHA-256 hash, and revoked by adding a row. A person makes, lists and revokes them in the app (`/api/tokens`).
+- Tests do not need Clerk. With `EGRE_TEST_AUTH=1`, a stand-in signs anyone in by email through `POST /api/test/sign-in`, a route that exists only then. main refuses it with `NODE_ENV=production`, on Railway, or next to a live Clerk key.
+- Where older decisions name Better Auth for sign-in (D48's claim, D53's table of modules), read Clerk.
+
+**Cost.**
+- A vendor holds the sign-in data, and charges per monthly active user above the free tier: D30's concern.
+- Signing in needs Clerk to be up.
+- A person's email in Egre is the one they had at their first sign-in (TD46).
+- A Better Auth account made with someone else's email (TD11, now closed) goes to whoever verifies that email with Clerk. Only the team signed up with Better Auth, so the risk is small.
+
+**Revisit if** Clerk's price per monthly active user becomes a real cost, or a mobile app (D19) needs sign-in that Clerk's Expo SDK cannot give.
 
 ## How agents build Egre
 
