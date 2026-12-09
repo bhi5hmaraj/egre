@@ -28,7 +28,8 @@ export interface PendingImport {
 // (Db.withCommand): the insert names its command, and every change writes a
 // row change (D36, D40).
 export class Imports extends Context.Service<Imports, {
-  // Conflict: this ledger has imported the same file already. NotFound: no
+  // Conflict: this ledger has the same file being read or read already (a
+  // failed import does not count). NotFound: no
   // such ledger.
   readonly create: (input: NewImport) => Effect.Effect<Import, Conflict | NotFound>
   readonly get: (ledgerId: LedgerId, id: BankImportId) => Effect.Effect<Import, NotFound>
@@ -66,7 +67,7 @@ export class Imports extends Context.Service<Imports, {
           })}
           RETURNING ${columns}`.pipe(
           Effect.catchIf(isUniqueViolation("imports_sha256_unique"), () =>
-            Effect.fail(new Conflict({ message: "This file has been imported into this event already" })),
+            Effect.fail(new Conflict({ message: "This file is imported into this event already: its drafts are on the Expenses tab" })),
           ),
           Effect.catchIf(isForeignKeyViolation("imports_ledger_space_fk"), () =>
             Effect.fail(new NotFound({ resource: "ledger", id: input.ledgerId })),

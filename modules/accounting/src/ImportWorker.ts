@@ -63,7 +63,19 @@ export class ImportWorker extends Context.Service<ImportWorker, {
       const job = new SystemActor({ job: "import-worker" })
 
       const finishOne = Effect.fn("ImportWorker.finishOne")(function* (pending: PendingImport) {
+        const started = Date.now()
         const outcome = yield* read(pending)
+        // One line per file read, so the logs show each import's fate.
+        yield* Effect.logInfo(outcome._tag === "Extracted" ? "Import read" : "Import failed").pipe(
+          Effect.annotateLogs({
+            importId: pending.id,
+            kind: pending.kind,
+            seconds: Math.round((Date.now() - started) / 100) / 10,
+            ...(outcome._tag === "Extracted"
+              ? { rows: outcome.rows.length, dropped: outcome.dropped }
+              : { error: outcome.error }),
+          }),
+        )
         const input = { ledgerId: pending.ledgerId, importId: pending.id, outcome }
         // Records the import as failed, as a job: when the agent may not.
         const failAsJob = (error: string) =>

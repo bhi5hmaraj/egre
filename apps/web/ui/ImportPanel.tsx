@@ -8,7 +8,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react"
 import type { Member } from "./api.ts"
 import { type Draft, type DraftFields, type Import, importApi } from "./importApi.ts"
 import { formatRupees, parseRupees, rupeesInput } from "./money.ts"
-import { ErrorText, messageOf, useAction, useLoad } from "./shared.tsx"
+import { ErrorText, messageOf, Spinner, useAction, useLoad } from "./shared.tsx"
 
 // The files AI import reads (D80): by extension, and by media type for
 // pickers that filter by type.
@@ -45,6 +45,27 @@ const fieldsOf = (editing: Editing): DraftFields | string => {
 }
 
 const same = (a: DraftFields, b: DraftFields) => JSON.stringify(a) === JSON.stringify(b)
+
+// How long a file has been reading, counted from when this page first saw
+// it pending. Ticks every second while any file is reading.
+const useReadingSeconds = (imports: ReadonlyArray<Import>): ((id: string) => number) => {
+  const [since, setSince] = useState<Record<string, number>>({})
+  const [now, setNow] = useState(() => Date.now())
+  const reading = imports.filter((i) => i.status === "pending").map((i) => i.id)
+  const key = reading.join(",")
+  useEffect(() => {
+    if (reading.length === 0) return
+    setSince((s) => {
+      const next = { ...s }
+      for (const id of reading) next[id] ??= Date.now()
+      return next
+    })
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  return (id) => Math.max(0, Math.round((now - (since[id] ?? now)) / 1000))
+}
 
 const statusOf = (item: Import, drafts: ReadonlyArray<Draft>): string => {
   if (item.status === "pending") return "Reading…"
@@ -220,6 +241,8 @@ export const ImportPanel = (props: {
     if (drafts.state === "ready") onDraftsChanged?.()
   }, [drafts, onDraftsChanged])
 
+  const readingSeconds = useReadingSeconds(imports.state === "ready" ? imports.value : [])
+
   // Organizers and treasurers only: hide the panel from everyone else.
   if (imports.state === "failed" && imports.status === 403) return null
 
@@ -290,7 +313,13 @@ export const ImportPanel = (props: {
       <form className="row wrap" onSubmit={upload} aria-label="Upload a file">
         <input ref={fileInput} type="file" accept={acceptedFiles} aria-label="File to import" className="grow" />
         <button type="submit" disabled={uploading.busy}>
-          Upload
+          {uploading.busy ? (
+            <>
+              <Spinner /> Uploading…
+            </>
+          ) : (
+            "Upload"
+          )}
         </button>
       </form>
       <p className="muted small">
@@ -304,9 +333,15 @@ export const ImportPanel = (props: {
           {imports.value.map((item) => (
             <li key={item.id} className="balance-row">
               <span>{item.filename}</span>
-              <span className={item.status === "failed" ? "small warn-text" : "muted small"}>
-                {statusOf(item, allDrafts)}
-              </span>
+              {item.status === "pending" ? (
+                <span className="muted small reading">
+                  <Spinner /> Reading with AI… {readingSeconds(item.id)}s
+                </span>
+              ) : (
+                <span className={item.status === "failed" ? "small warn-text" : "muted small"}>
+                  {statusOf(item, allDrafts)}
+                </span>
+              )}
             </li>
           ))}
         </ul>

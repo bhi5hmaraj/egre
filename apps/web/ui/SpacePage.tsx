@@ -15,7 +15,7 @@ import { Insights } from "./Insights.tsx"
 import { ImportPanel } from "./ImportPanel.tsx"
 import { importApi } from "./importApi.ts"
 import { formatRupees } from "./money.ts"
-import { ErrorText, Link, navigate, Section, type Tab, Tabs, useAction, useLoad } from "./shared.tsx"
+import { ErrorText, Link, navigate, Section, Skeleton, type Tab, Tabs, useAction, useLoad } from "./shared.tsx"
 
 type Names = (memberId: string | null) => string
 
@@ -395,7 +395,6 @@ const Books = (props: {
   const [drafts, reloadDrafts] = useLoad(() => importApi.drafts(ledgerId), [ledgerId])
   const canImport = drafts.state === "ready"
   const toReview = canImport ? drafts.value.filter((d) => d.status === "pending").length : 0
-  const [importing, setImporting] = useState(false)
   const [adding, setAdding] = useState(false)
   const download = useAction()
 
@@ -422,7 +421,6 @@ const Books = (props: {
           <button
             type="button"
             onClick={() => {
-              setImporting(true)
               navigate(tabsOf(spaceId, 0)[1]!.to)
             }}
           >
@@ -454,7 +452,9 @@ const Books = (props: {
 
       {tab === "expenses" && (
         <>
-          {canImport && (importing || toReview > 0) && (
+          {/* Always there for organizers: files being read, failed ones and
+              their reasons, and drafts to review. */}
+          {canImport && (
             <ImportPanel
               ledgerId={ledgerId}
               members={memberList}
@@ -517,7 +517,7 @@ const Books = (props: {
           ) : history.state === "failed" ? (
             <p className="muted">{history.status === 403 ? "Only the organizers can see this for now." : history.error}</p>
           ) : (
-            <p className="muted">Loading…</p>
+            <Skeleton rows={5} />
           )}
           <p className="muted small">The journal opens in ledger or hledger.</p>
         </section>
@@ -530,7 +530,14 @@ const tabIds = new Set(["balances", "expenses", "insights", "people", "history"]
 
 export const SpacePage = (props: { readonly spaceId: string; readonly tab: string | undefined; readonly user: SessionUser }) => {
   const [details] = useLoad(() => api.space(props.spaceId), [props.spaceId])
-  if (details.state === "loading") return <p className="muted">Loading…</p>
+  if (details.state === "loading") {
+    return (
+      <>
+        <div className="sk-title" />
+        <Skeleton rows={4} />
+      </>
+    )
+  }
   if (details.state === "failed") {
     return (
       <>

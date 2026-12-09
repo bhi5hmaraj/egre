@@ -11,7 +11,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useState } from "react"
 import { api, type Insights as InsightsData, type Member } from "./api.ts"
 import { compactRupees, formatRupees, formatRupeesShort } from "./money.ts"
-import { messageOf } from "./shared.tsx"
+import { messageOf, Skeleton } from "./shared.tsx"
 
 // ---------------------------------------------------------------------------
 // Sizes and text
@@ -583,7 +583,7 @@ export const Insights = (props: {
       <header className="card-head">
         <h2>Insights</h2>
       </header>
-      {loaded.state === "loading" && <p className="muted">Loading…</p>}
+      {loaded.state === "loading" && <Skeleton rows={4} />}
       {loaded.state === "failed" && (
         // TD14: an event's participants are refused this read for now.
         <p className="muted">{loaded.forbidden ? "Only the organizers can see this for now." : loaded.error}</p>

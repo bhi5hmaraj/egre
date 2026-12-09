@@ -281,6 +281,13 @@ layer(commandsTestServers)("AI import commands", (it) => {
         assert.strictEqual(failed.import.error, "AI import is not set up")
         assert.deepStrictEqual(failed.drafts, [])
         assert.strictEqual(yield* count("accounting.drafts"), 0)
+        // The same file again is a new import: a failed one does not block it.
+        const retried = yield* upload(ledger.id)
+        assert.notStrictEqual(retried.id, made.id)
+        assert.strictEqual(retried.status, "pending")
+        // While that one is pending, the file counts as imported.
+        const again = yield* upload(ledger.id).pipe(Effect.flip)
+        assert.strictEqual(again._tag, "Conflict")
         // An import of another event, or none, is NotFound.
         const hampi = yield* createRetreat(asha, "hampi")
         const elsewhere = yield* finish(hampi.ledger.id, made.id, { _tag: "Failed", error: "x" }).pipe(Effect.flip)

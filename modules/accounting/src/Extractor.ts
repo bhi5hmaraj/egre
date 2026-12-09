@@ -19,7 +19,7 @@ export type ExtractorFile =
 
 export const notSetUp = "AI import is not set up"
 // The model, unless GEMINI_MODEL names another.
-export const defaultExtractorModel = "gemini-2.5-flash"
+export const defaultExtractorModel = "gemini-4-hydrogen"
 
 // The prompt and the shape of the answer.
 const system = `You read one bank statement, receipt or invoice uploaded by the organizer of a group event in India, and list its money rows for them to review.
