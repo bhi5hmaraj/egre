@@ -6,7 +6,7 @@ Egre decides who may do and see what with [OpenFGA](https://openfga.dev) (D7). T
 
 **Roles depend on context (D50).** A user has no global role. Every role is a relation between a user and one space or org, so Asha can organize one retreat and only attend another. Every permission check asks about one object: a space for people, roles and history, or an object of a module, such as a ledger, for that module's data.
 
-**Members before accounts (D47).** Each space has its own member records, which exist before people sign up. Roles, entries and receipts name `member:x#user`. Claiming an invite writes one tuple, `user:ravi user member:x`, and everything already recorded for that member becomes visible to Ravi.
+**Members before accounts (D47).** Each space has its own member records, which exist before people sign up. Roles, entries and receipts name `member:x#user`. Claiming an invite writes one tuple, `user:ravi user member:x`, and everything already recorded for that member becomes visible to Ravi. Signing in with the verified email of a member writes the same tuple, and nothing else (`member.link`, D81).
 
 **Org roles** reach into every space of the org:
 

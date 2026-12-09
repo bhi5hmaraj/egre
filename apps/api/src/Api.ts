@@ -11,6 +11,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api
 // People are in a space: /spaces/{spaceId}/... (D74). Each module serves its
 // own routes (D76); accounting's are under /ledgers/{ledgerId}/... (D75).
 const onSpace = ["spaceId"] as const
+const onMember = ["spaceId", "memberId"] as const
 const input = CoreCatalog
 
 // What turning modules on returned, typed (D76). The core returns each
@@ -75,6 +76,14 @@ export class MembersGroup extends HttpApiGroup.make("members").add(
     headers: idempotencyHeader,
     payload: input["member.add"].input.mapFields(Struct.omit(onSpace)),
     success: input["member.add"].success,
+    error: coreErrors,
+  }),
+  // Sets or clears the email of a member who has not joined (D81).
+  HttpApiEndpoint.patch("update", "/spaces/:spaceId/members/:memberId", {
+    params: input["member.update"].input.mapFields(Struct.pick(onMember)),
+    headers: idempotencyHeader,
+    payload: input["member.update"].input.mapFields(Struct.omit(onMember)),
+    success: input["member.update"].success,
     error: coreErrors,
   }),
   HttpApiEndpoint.get("list", "/spaces/:spaceId/members", {

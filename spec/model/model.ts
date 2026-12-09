@@ -83,6 +83,10 @@ const knownModules = composedModules.map((m) => m.id)
 // Every person signed up with the address <their id>@example.com: the test
 // user directory, a fact of the world the model runs in.
 export const emailOf = (user: string) => `${user}@example.com`
+// The other way, in any case of letters: who signed in with an address. No
+// one signed in with an address at any other domain (D81).
+export const userWithEmail = (email: string): string | null =>
+  /^([^@]+)@example\.com$/.exec(email.toLowerCase())?.[1] ?? null
 
 // How long an invite lives (D48).
 const day = 24 * 60 * 60 * 1000
@@ -332,6 +336,27 @@ const isFail = (x: unknown): x is Fail => (x as Fail)._tag === "fail"
 
 const draftChanged = (d: Draft) => [{ table: "accounting.drafts", op: "UPDATE", rowId: d.id } as const]
 
+const memberChanged = (m: Member) => [{ table: "members", op: "UPDATE", rowId: m.id } as const]
+
+// D81: no two members of a space share an email, in any case of letters.
+const emailTaken = (s: State, spaceId: string, email: string | null, except: string | null) =>
+  email !== null &&
+  membersIn(s, spaceId).some((m) => m.id !== except && m.email?.toLowerCase() === email.toLowerCase())
+
+// D81: a new or changed unclaimed member with an email is linked at once to
+// the person who signed in with it, unless they already have a member in the
+// space. Linking writes its own row change.
+const linkByEmail = (s: State, member: Member, changes: ReadonlyArray<RowChange>): Done => {
+  const owner = member.email === null ? null : userWithEmail(member.email)
+  if (owner === null || membersIn(s, member.spaceId).some((m) => m.userId === owner)) {
+    return done(memberView(member), s, { changes })
+  }
+  const linked: Member = { ...member, userId: owner }
+  return done(memberView(linked), { ...s, members: replace(s.members, linked) }, {
+    changes: [...changes, ...memberChanged(member)],
+  })
+}
+
 // Turns a module on in a space (D76): its row in space_modules, then its
 // enable command, run nested as the same actor. Accounting's opens the
 // space's books; the nested ledger.open is logged with the roles held
@@ -423,11 +448,36 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
 
   "member.add": (s, input, { fresh }) => {
     if (membersIn(s, input.spaceId).some((m) => m.handle === input.handle)) return fail("Conflict")
+    if (emailTaken(s, input.spaceId, input.email, null)) return fail("Conflict")
     if (!spaceExists(s, input.spaceId)) return fail("NotFound")
     const member: Member = { ...input, id: fresh.memberId ?? "", userId: null }
-    return done(memberView(member), { ...s, members: [...s.members, member] }, {
-      changes: [{ table: "members", op: "INSERT", rowId: member.id }],
-    })
+    return linkByEmail({ ...s, members: [...s.members, member] }, member, [
+      { table: "members", op: "INSERT", rowId: member.id },
+    ])
+  },
+
+  "member.update": (s, input) => {
+    const member = membersIn(s, input.spaceId).find((m) => m.id === input.memberId)
+    if (member === undefined) return fail("NotFound")
+    // A member who has joined keeps their email (D81).
+    if (member.userId !== null) return fail("Conflict")
+    if (emailTaken(s, input.spaceId, input.email, member.id)) return fail("Conflict")
+    const updated: Member = { ...member, email: input.email }
+    // An UPDATE that changes nothing writes no row change.
+    const changed = input.email !== member.email
+    return linkByEmail({ ...s, members: replace(s.members, updated) }, updated, changed ? memberChanged(member) : [])
+  },
+
+  "member.link": (s, input, { user }) => {
+    const member = membersIn(s, input.spaceId).find((m) => m.id === input.memberId)
+    if (member === undefined) return fail("NotFound")
+    // Only the person who proved the member's email may take it (D81).
+    if (member.email === null || userWithEmail(member.email) !== user) return fail("Forbidden")
+    if (member.userId === user) return done(memberView(member), s)
+    if (member.userId !== null) return fail("Conflict")
+    if (membersIn(s, input.spaceId).some((m) => m.userId === user)) return fail("Conflict")
+    const linked: Member = { ...member, userId: user }
+    return done(memberView(linked), { ...s, members: replace(s.members, linked) }, { changes: memberChanged(member) })
   },
 
   "member.list": (s, input) =>

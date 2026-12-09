@@ -1,4 +1,5 @@
-// Every route the API serves, as one layer. It needs a Dispatcher, a
+// Every route the API serves, as one layer. It needs a Dispatcher (which
+// also links members by email at sign-in, MemberLinks), a
 // SpaceReader, the sign-in provider (SignIn), the database as egre_app and
 // Ids from outside: main gives it the real ones, tests a fake Dispatcher,
 // SignIn.layerTest and a test database.
@@ -14,6 +15,7 @@ import { Auth } from "./Auth.ts"
 import { authenticationLayer } from "./Authentication.ts"
 import { handlersLayer } from "./handlers.ts"
 import { mcpLayer } from "./Mcp.ts"
+import { MemberLinks } from "./MemberLinks.ts"
 import { PersonalTokens } from "./PersonalTokens.ts"
 import { Users } from "./Users.ts"
 
@@ -56,5 +58,6 @@ const webRoutes = Layer.unwrap(
 
 export const appLayer = Layer.mergeAll(apiRoutes, accountRoutes, mcpLayer, healthRoutes, webRoutes).pipe(
   Layer.provide(Auth.layer),
+  Layer.provide(MemberLinks.layer),
   Layer.provide(Layer.merge(Users.layer, PersonalTokens.layer)),
 )

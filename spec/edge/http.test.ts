@@ -5,6 +5,7 @@ import { EntryForm, InvalidEntry, PeriodClosed, Unbalanced } from "@egre/account
 import { assert, describe, layer } from "@effect/vitest"
 import {
   Conflict,
+  Email,
   Forbidden,
   Handle,
   IdempotencyConflict,
@@ -258,6 +259,12 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           headers: {},
           payload: { handle: Handle.make("ravi"), displayName: "Ravi", email: null },
         })
+        const withEmail = yield* client.members.update({
+          params: { spaceId, memberId: ravi.id },
+          headers: {},
+          payload: { email: Email.make("ravi@example.com") },
+        })
+        assert.strictEqual(withEmail.email, "ravi@example.com")
         const members = yield* client.members.list({ params: space })
         assert.deepStrictEqual(members.map((m) => m.handle), ["asha", "ravi"])
 
@@ -309,6 +316,7 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           "space.create",
           "module.enable",
           "member.add",
+          "member.update",
           "member.list",
           "role.grant",
           "role.revoke",
@@ -326,8 +334,9 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const inputs = (yield* fake.calls).slice(start).map((call) => call.input)
         assert.deepStrictEqual(inputs[0], { ...retreat })
         assert.deepStrictEqual(inputs[1], { spaceId, module: "accounting" })
-        assert.deepStrictEqual(inputs[7], { ledgerId, entryId: entry.id, reason: "Booked twice" })
-        assert.deepStrictEqual(inputs[8], { ledgerId, afterSeq: 1 })
+        assert.deepStrictEqual(inputs[3], { spaceId, memberId: ravi.id, email: "ravi@example.com" })
+        assert.deepStrictEqual(inputs[8], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[9], { ledgerId, afterSeq: 1 })
       }))
   })
 
@@ -366,6 +375,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       "post /v1/spaces",
       "post /v1/spaces/{spaceId}/modules",
       "post /v1/spaces/{spaceId}/members",
+      // D81: the email of a member who has not joined.
+      "patch /v1/spaces/{spaceId}/members/{memberId}",
       "get /v1/spaces/{spaceId}/members",
       "post /v1/spaces/{spaceId}/roles",
       "delete /v1/spaces/{spaceId}/roles/{userId}/{role}",

@@ -173,14 +173,16 @@ const AddMember = (props: { readonly spaceId: string; readonly onAdded: () => vo
   const [displayName, setDisplayName] = useState("")
   const [handle, setHandle] = useState("")
   const [handleTouched, setHandleTouched] = useState(false)
+  const [email, setEmail] = useState("")
   const { busy, error, run } = useAction()
   const submit = (event: FormEvent) => {
     event.preventDefault()
     void run(async () => {
-      await api.addMember(props.spaceId, handle.trim(), displayName.trim())
+      await api.addMember(props.spaceId, handle.trim(), displayName.trim(), email.trim() === "" ? null : email.trim())
       setDisplayName("")
       setHandle("")
       setHandleTouched(false)
+      setEmail("")
       props.onAdded()
     })
   }
@@ -213,10 +215,61 @@ const AddMember = (props: { readonly spaceId: string; readonly onAdded: () => vo
           />
         </label>
       </div>
+      <label>
+        Email (optional)
+        <input
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="ravi@example.com"
+          autoComplete="off"
+        />
+      </label>
+      <p className="muted small">With an email, they join this event when they sign in with that address.</p>
       <ErrorText error={error} />
       <button type="submit" disabled={busy}>
         Add member
       </button>
+    </form>
+  )
+}
+
+// Sets, changes or clears the email of a member who has not joined (D81).
+const MemberEmail = (props: { readonly spaceId: string; readonly member: Member; readonly onSaved: () => void }) => {
+  const [editing, setEditing] = useState(false)
+  const [email, setEmail] = useState(props.member.email ?? "")
+  const { busy, error, run } = useAction()
+  if (!editing) {
+    return (
+      <button type="button" className="link small" onClick={() => setEditing(true)}>
+        {props.member.email === null ? "Add email" : "Change email"}
+      </button>
+    )
+  }
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void run(async () => {
+      await api.setMemberEmail(props.spaceId, props.member.id, email.trim() === "" ? null : email.trim())
+      setEditing(false)
+      props.onSaved()
+    })
+  }
+  return (
+    <form className="invite" onSubmit={submit} aria-label={`Email of ${props.member.displayName}`}>
+      <input
+        type="email"
+        value={email}
+        onChange={(e) => setEmail(e.target.value)}
+        aria-label={`Email for ${props.member.displayName}`}
+        placeholder="name@example.com"
+      />
+      <button type="submit" disabled={busy}>
+        Save
+      </button>
+      <button type="button" className="link small" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+      <ErrorText error={error} />
     </form>
   )
 }
@@ -270,9 +323,17 @@ const MembersView = (props: {
               <span className="tag">you</span>
             ) : member.userId !== null ? (
               <span className="tag">joined</span>
+            ) : member.email !== null ? (
+              <span className="tag">joins on sign-in</span>
             ) : null}
+            {member.email !== null && <div className="muted small member-email">{member.email}</div>}
           </div>
-          {member.userId === null && <InviteLink spaceId={props.spaceId} member={member} />}
+          {member.userId === null && (
+            <div className="row wrap member-actions">
+              <MemberEmail spaceId={props.spaceId} member={member} onSaved={props.onAdded} />
+              <InviteLink spaceId={props.spaceId} member={member} />
+            </div>
+          )}
         </li>
       ))}
     </ul>
@@ -295,6 +356,10 @@ const describe = (row: HistoryRow): string => {
       return "opened the books"
     case "member.add":
       return `added ${String(input.displayName ?? "a member")}`
+    case "member.update":
+      return input.email === null ? "removed a member's email" : `set a member's email to ${String(input.email)}`
+    case "member.link":
+      return "joined by signing in with their email"
     case "role.grant":
       return `gave someone the ${String(input.role ?? "")} role`
     case "role.revoke":

@@ -73,6 +73,8 @@ export const fakeDocs: Record<CommandName, string> = {
   "module.enable": "Turn a module on in an event or a group.",
   "ledger.open": "Open the books of an event or a group.",
   "member.add": "Add a person to an event before they have an account.",
+  "member.update": "Set or clear the email of a member who has not joined.",
+  "member.link": "Link the signed-in person to a member with their verified email.",
   "member.list": "List the members of an event.",
   "role.grant": "Give a signed-up user a role in an event.",
   "role.revoke": "Take a role in an event away from a user.",
@@ -239,6 +241,25 @@ const makeFake = () => {
           userId: null,
         })
         state.members.push(member)
+        return member
+      })),
+    fake("member.update", (input) =>
+      Effect.gen(function* () {
+        const state = yield* spaceOf(input.spaceId)
+        const index = state.members.findIndex((member) => member.id === input.memberId)
+        if (index === -1) return yield* new NotFound({ resource: "member", id: input.memberId })
+        const member = decode(Catalog["member.update"].success, { ...state.members[index]!, email: input.email })
+        state.members[index] = member
+        return member
+      })),
+    fake("member.link", (input) =>
+      Effect.gen(function* () {
+        const { userId } = yield* CurrentCommand
+        const state = yield* spaceOf(input.spaceId)
+        const index = state.members.findIndex((member) => member.id === input.memberId)
+        if (index === -1) return yield* new NotFound({ resource: "member", id: input.memberId })
+        const member = decode(Catalog["member.link"].success, { ...state.members[index]!, userId })
+        state.members[index] = member
         return member
       })),
     fake("member.list", (input) => Effect.map(spaceOf(input.spaceId), (state) => [...state.members])),

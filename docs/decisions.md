@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52, D81), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -708,7 +708,7 @@ The permission model keeps its finer roles (auditor, and org roles), but the fir
 
 ### D47. People exist before they sign up
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · Revisited by D81 (a member with an email is linked when that person signs in)
 
 **Context.** When the books of an event that has already happened are entered, most participants have no account yet. Their payments and shares must still be recorded under their names.
 
@@ -720,7 +720,7 @@ Accepted · 2026-12-07
 
 ### D48. Invite links
 
-Accepted · 2026-12-07 · The sign-in method is narrowed by D52
+Accepted · 2026-12-07 · The sign-in method is narrowed by D52 · Revisited by D81 (a member added by email joins without a link)
 
 | Link | For | Rules |
 |---|---|---|
@@ -786,6 +786,38 @@ Accepted · 2026-12-07 · Narrows the sign-in part of D48 · Revisited by D79 (C
 - **Agents use personal tokens.** For the MCP server (D44), a person makes a token in the app. It is stored only as a hash, it can be revoked, and calls made with it run as an agent acting for that person (D38). OAuth for MCP comes later.
 
 **Cost.** Password reset needs an admin. That is acceptable at this size and goes away when email sign-in arrives.
+
+### D81. Members by email
+
+Accepted · 2026-12-09 · Revisits D47 and D48
+
+**Context.** Organizers want to track participants by email, even before those people have an account, and want each person to find the event when they sign in. A member could already carry an email (D47), but only an invite link (D48) linked a member to a person, and an organizer had to send each link by hand.
+
+| Option | For | Against |
+|---|---|---|
+| Invite links only | Nothing to build. The person accepts | One link per person, sent by hand |
+| Email each person an invite | The person accepts | Needs an email provider (D52, D77), and still a link to click |
+| **Link a member to the person who signs in with its email** | No step for the organizer or the person | Trusts the organizer to type the right address. The person is not asked |
+
+**Chosen.** The third.
+- An organizer adds a member with an email (`member.add`), or sets, changes or clears the email of a member who has not joined (`member.update`). Emails are kept as typed and compared without case. Two members of one space cannot share an email: `Conflict`, and a unique index in Postgres.
+- If someone has already signed in with that address, the member is theirs in the same command. Otherwise, at their first sign-in, every unclaimed member with their address is linked to them. Each link is a `member.link` command run as that person, so it is in the space's history (D40). `GET /api/me`, which the web app calls on every visit, does the same, so a member the person missed is linked at their next visit. With nothing to link, that costs one indexed query. Two first sign-ins at the same moment link once.
+- A link gives what claiming a member's invite link gives, and no more: one tuple, `user:u user member:x` (D47). The person is a participant through that member.
+- Only an address the sign-in provider verified links. Clerk gives Egre only a verified primary email (D79). A user that Better Auth made, who has not signed in with Clerk since, has an address no one verified, and nothing links to them until they do.
+- A person who already has a member in the space is not linked to a second one (D50). The second member stays unclaimed, and nothing fails.
+- A member who has joined keeps their email. The organizer cannot change it.
+- Invite links stay: for members without an email, and for people who sign in with another address.
+
+**Why it is safe enough.** Only the owner of an address can sign in with it, and Clerk checks that. The organizer can point a member at an address, but cannot take over the person's account or see anything of theirs outside the space. The person sees what any participant of the space sees, and what is recorded for their member (D6, D16). The organizer learns one thing: that someone with that address signed in, because the member shows "joined". For a small group whose organizers already hold the members' emails, that is accepted.
+
+**Consent.** A person added by email sees the event in their list without being asked. Today they can only ignore it. They cannot leave the space or refuse the link, and no email tells them they were added (TD53, TD54).
+
+**Cost.**
+- A wrong address that belongs to someone who has signed in links the wrong person at once, and nothing undoes it: there is no command to unlink or remove a member (TD54).
+- An organizer can learn whether an address has an Egre account.
+- A person's address in Egre is the one they had at their first sign-in (TD46), so a member added with their newer address waits for an invite link.
+
+**Revisit if** people object to being added without being asked, or an organizer links the wrong person.
 
 ---
 

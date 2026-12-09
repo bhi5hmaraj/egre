@@ -3,10 +3,10 @@
 // model's transition for the call is in spec/model/model.ts.
 import { EntrySeq, ImportContent } from "@egre/accounting"
 import type { CommandName } from "@egre/api"
-import { Email, EntryId, Handle, InviteId, ModuleId, Slug, UserActor } from "@egre/domain"
+import { Email, EntryId, Handle, InviteId, ModuleId, Slug, UserActor, UserId } from "@egre/domain"
 import fc from "fast-check"
-import { type Call, emailOf } from "../model/model.ts"
-import { type Draft, type Invite, spaceOf, type State } from "../model/state.ts"
+import { type Call, emailOf, userWithEmail } from "../model/model.ts"
+import { type Draft, type Invite, membersIn, spaceOf, type State } from "../model/state.ts"
 import {
   type ActorPick,
   type Existing,
@@ -100,6 +100,22 @@ const pickInvite = (s: State, pick: InvitePick) => {
 }
 
 const make = <N extends CommandName, A>(command: ModelCommand<N, A>) => command
+
+// A member's email (D81): none; an address someone signed in with
+// (<handle>@example.com, in any case); or one no one signed in with
+// (@example.org). The local part is a handle, not always the member's own,
+// so two members of a space sometimes share an address (Conflict).
+const emailPick: fc.Arbitrary<Email | null> = fc.oneof(
+  { weight: 2, arbitrary: fc.constant(null) },
+  {
+    weight: 3,
+    arbitrary: fc.record({
+      who: fc.constantFrom(...handles),
+      domain: fc.constantFrom("example.com", "example.com", "example.org"),
+      upper: fc.boolean(),
+    }).map(({ who, domain, upper }) => Email.make(upper ? `${who}@${domain}`.toUpperCase() : `${who}@${domain}`)),
+  },
+)
 
 // ---------------------------------------------------------------------------
 // AI import (D9, D39, D80)
@@ -232,14 +248,69 @@ export const modelCommands = {
 
   "member.add": make({
     weight: 4,
-    input: fc.record({ space: spacePick, handle: fc.constantFrom(...handles), email: fc.boolean() }),
+    input: fc.record({
+      space: spacePick,
+      handle: fc.constantFrom(...handles),
+      email: emailPick,
+      // Sometimes the email of someone in the space already: such a member
+      // stays waiting, and member.link then meets a Conflict (D81).
+      insider: fc.option(fc.nat(99), { freq: 4 }),
+    }),
     ready: hasSpace,
     resolve: (s, input, actor) =>
-      onSpace("member.add", s, input.space, actor, () => ({
-        handle: Handle.make(input.handle),
-        displayName: input.handle,
-        email: input.email ? Email.make(`${input.handle}@example.com`) : null,
+      onSpace("member.add", s, input.space, actor, (spaceId) => {
+        const inside = membersIn(s, spaceId).filter((m) => m.userId !== null)
+        const insider = input.insider === null ? undefined : inside[input.insider % Math.max(inside.length, 1)]
+        return {
+          handle: Handle.make(input.handle),
+          displayName: input.handle,
+          email: insider?.userId == null ? input.email : Email.make(emailOf(insider.userId)),
+        }
+      }),
+  }),
+
+  "member.update": make({
+    weight: 3,
+    input: fc.record({ space: spacePick, member: memberPick, email: emailPick }),
+    ready: hasSpace,
+    resolve: (s, input, actor) =>
+      onSpace("member.update", s, input.space, actor, (spaceId) => ({
+        memberId: resolveMember(s, spaceId, input.member).id,
+        email: input.email,
       })),
+  }),
+
+  // Run for a person at sign-in, never by an agent or a job (D81).
+  "member.link": make({
+    weight: 3,
+    input: fc.record({ space: spacePick, member: memberPick, waiting: fc.option(fc.nat(99), { freq: 2 }) }),
+    ready: hasSpace,
+    resolve: (s, input, actor) => {
+      // Half the time, a member with an email who has not joined: the ones
+      // a sign-in would link, or whose person is in the space already.
+      const waiting = s.members.filter((m) => m.email !== null && m.userId === null)
+      // On even picks, prefer those whose person is in the space already
+      // through another member: the Conflict case, rare by chance alone.
+      const blocked = waiting.filter((m) => {
+        const person = userWithEmail(m.email!)
+        return person !== null && membersIn(s, m.spaceId).some((other) => other.userId === person)
+      })
+      const pool = input.waiting !== null && input.waiting % 2 === 0 && blocked.length > 0 ? blocked : waiting
+      const chosen = input.waiting === null ? undefined : pickKnown(pool, { _tag: "known", n: input.waiting })
+      const spaceId = chosen?.spaceId ?? resolveSpace(s, input.space)
+      const memberId = chosen?.id ?? resolveMember(s, spaceId, input.member).id
+      // The "manager" pick is the person who signed in with the member's
+      // email, if anyone did.
+      const email = s.members.find((m) => m.id === memberId)?.email
+      const owner = email === null || email === undefined ? null : userWithEmail(email)
+      return {
+        name: "member.link",
+        input: { spaceId, memberId } as never,
+        actor: actor.kind === "manager" && owner !== null
+          ? new UserActor({ userId: UserId.make(owner) })
+          : resolveActor(s, actor, spaceId),
+      }
+    },
   }),
 
   "member.list": make({

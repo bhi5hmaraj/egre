@@ -59,6 +59,9 @@ const members = HttpApiBuilder.group(Api, "members", (handlers) =>
     .handle("add", ({ params, payload, headers }) =>
       runCommand("member.add", { ...params, ...payload }, headers["idempotency-key"]),
     )
+    .handle("update", ({ params, payload, headers }) =>
+      runCommand("member.update", { ...params, ...payload }, headers["idempotency-key"]),
+    )
     .handle("list", ({ params }) => runCommand("member.list", params)),
 )
 

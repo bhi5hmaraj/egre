@@ -36,6 +36,8 @@ const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
   "module.enable": ["Conflict", "InvalidInput"],
   "ledger.open": ["Conflict"],
   "member.add": ["Conflict"],
+  "member.update": ["Conflict", "NotFound"],
+  "member.link": ["Forbidden", "Conflict", "NotFound", "Unauthenticated"],
   "member.list": [],
   "role.grant": [],
   "role.revoke": ["Conflict"],

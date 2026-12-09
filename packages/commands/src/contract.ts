@@ -63,6 +63,10 @@ export class Outbox extends Context.Service<Outbox, {
 // @egre/commands/testing. None for a user it does not know.
 export class UserDirectory extends Context.Service<UserDirectory, {
   readonly emailOf: (userId: UserId) => Effect.Effect<Option.Option<Email>>
+  // The user who proved at sign-in that this address is theirs, compared
+  // without case (D79, D81). None when no one has: an address no one signed
+  // in with, or one that was never verified.
+  readonly userWithEmail: (email: Email) => Effect.Effect<Option.Option<UserId>>
 }>()("egre/commands/UserDirectory") {}
 
 // Who holds a role, as OpenFGA has it now (D50). For the rules about roles
@@ -103,7 +107,8 @@ export class ModuleSwitch extends Context.Service<ModuleSwitch, {
 type Base = CurrentCommand | Ids | Spaces | Members | HistoryReader
 export interface Capabilities {
   readonly read: Base
-  readonly draft: Base | Outbox
+  // UserDirectory: member.add links a member to the person with its email (D81).
+  readonly draft: Base | Outbox | UserDirectory
   readonly post: Base | Outbox
   readonly admin: Base | Outbox | Invites | UserDirectory | RoleReader | ModuleSwitch
   readonly external: Base

@@ -280,8 +280,12 @@ export const api = {
     input,
   ),
   members: (spaceId: string) => get<ReadonlyArray<Member>>(`/v1/spaces/${spaceId}/members`),
-  addMember: (spaceId: string, handle: string, displayName: string) =>
-    post<Member>(`/v1/spaces/${spaceId}/members`, { handle, displayName, email: null }),
+  // With an email, the person who signs in with it joins as this member (D81).
+  addMember: (spaceId: string, handle: string, displayName: string, email: string | null) =>
+    post<Member>(`/v1/spaces/${spaceId}/members`, { handle, displayName, email }),
+  // Sets or clears the email of a member who has not joined (D81).
+  setMemberEmail: (spaceId: string, memberId: string, email: string | null) =>
+    request<Member>("PATCH", `/v1/spaces/${spaceId}/members/${memberId}`, { email }),
   history: (spaceId: string) => get<ReadonlyArray<HistoryRow>>(`/v1/spaces/${spaceId}/history?limit=100`),
   invite: (spaceId: string, memberId: string, email: string | null) =>
     post<{ readonly inviteId: string; readonly token: string }>(`/v1/spaces/${spaceId}/invites`, {

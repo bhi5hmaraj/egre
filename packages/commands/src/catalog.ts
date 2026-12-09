@@ -56,10 +56,26 @@ export const CoreCatalog = {
     input: Schema.Struct({ ...OnSpace, module: ModuleId }),
     success: EnabledModules,
   },
-  // Adds a person to a space before they have an account (D47).
+  // Adds a person to a space before they have an account (D47), with their
+  // email if known. The person with that verified email is linked at once,
+  // or when they first sign in (D81).
   "member.add": {
     effects: ["draft"],
     input: Schema.Struct({ ...OnSpace, handle: Handle, displayName: Schema.NonEmptyString, email: Schema.NullOr(Email) }),
+    success: Member,
+  },
+  // Sets or clears the email of a member who has not joined (D81). A
+  // member who has joined keeps theirs.
+  "member.update": {
+    effects: ["draft"],
+    input: Schema.Struct({ ...OnSpace, memberId: MemberId, email: Schema.NullOr(Email) }),
+    success: Member,
+  },
+  // Links the signed-in user to a member whose email they proved at sign-in
+  // (D81). The app runs it for them when they sign in; it has no route.
+  "member.link": {
+    effects: ["admin"],
+    input: Schema.Struct({ ...OnSpace, memberId: MemberId }),
     success: Member,
   },
   "member.list": {

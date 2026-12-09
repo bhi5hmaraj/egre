@@ -18,6 +18,8 @@ const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
   "module.enable": (modules) => modules,
   "ledger.open": (ledger) => ledger,
   "member.add": (member) => member,
+  "member.update": (member) => member,
+  "member.link": (member) => member,
   "member.list": (members) => members,
   "role.grant": () => null,
   "role.revoke": () => null,
