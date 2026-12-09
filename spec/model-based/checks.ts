@@ -56,7 +56,7 @@ const snapshot = Effect.gen(function* () {
           'expiresAt', expires_at, 'revoked', revoked_at IS NOT NULL, 'claimedBy', claimed_by) ORDER BY id), '[]')
         FROM invites),
       'imports', (SELECT coalesce(json_agg(json_build_object(
-          'id', id, 'ledgerId', ledger_id, 'filename', filename, 'sha256', sha256, 'uploadedBy', uploaded_by,
+          'id', id, 'ledgerId', ledger_id, 'filename', filename, 'kind', kind, 'sha256', sha256, 'uploadedBy', uploaded_by,
           'status', status, 'error', error, 'droppedRows', dropped_rows) ORDER BY id), '[]')
         FROM accounting.imports),
       'drafts', (SELECT coalesce(json_agg(json_build_object(

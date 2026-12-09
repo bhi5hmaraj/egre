@@ -12,6 +12,7 @@
     "@egre/commands": "workspace:*",
     "@egre/db": "workspace:*",
     "@egre/domain": "workspace:*",
-    "effect": "4.2.1"
+    "effect": "4.2.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   }
 }

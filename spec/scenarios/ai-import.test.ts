@@ -4,20 +4,26 @@
 // harness) and drafts its rows. She makes Ravi the payer of one, accepts
 // two, discards the third, and the balances move. Nothing posts until she
 // accepts.
-import { PdfContent } from "@egre/accounting"
-import { statementPdf } from "@egre/accounting/testing"
+import { ImportContent } from "@egre/accounting"
+import { statementPdf, statementWorkbook } from "@egre/accounting/testing"
 import { assert, layer } from "@effect/vitest"
 import { Handle, Slug } from "@egre/domain"
 import { Effect, Schedule } from "effect"
 import { App, type Person, Scenario } from "./harness.ts"
 
 // A multipart upload, as the web app's file input sends it.
-const uploadForm = (person: Person, ledgerId: string, bytes: Uint8Array, type = "application/pdf") =>
+const uploadForm = (
+  person: Person,
+  ledgerId: string,
+  bytes: Uint8Array,
+  type = "application/pdf",
+  filename = "hdfc-january.pdf",
+) =>
   Effect.gen(function* () {
     const { origin } = yield* App
     return yield* Effect.promise(async () => {
       const form = new FormData()
-      form.append("file", new Blob([Buffer.from(bytes)], { type }), "hdfc-january.pdf")
+      form.append("file", new Blob([Buffer.from(bytes)], { type }), filename)
       const response = await fetch(`${origin}/v1/ledgers/${ledgerId}/imports`, {
         method: "POST",
         headers: { authorization: person.authorization },
@@ -62,12 +68,22 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: Asha imports a b
         payload: {
           filename: "again.pdf",
           contentType: "application/pdf",
-          content: PdfContent.make(Buffer.from(statementPdf()).toString("base64")),
+          content: ImportContent.make(Buffer.from(statementPdf()).toString("base64")),
         },
       }).pipe(Effect.flip)
       assert.strictEqual(again._tag, "Conflict")
       const notPdf = yield* uploadForm(asha, ledgerId, new TextEncoder().encode("hello"), "text/plain")
       assert.strictEqual(notPdf.status, 422)
+      // A Word file is refused too, though it is a zip as an .xlsx is (D80).
+      const docx = yield* uploadForm(
+        asha,
+        ledgerId,
+        statementWorkbook(),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "letter.docx",
+      )
+      assert.strictEqual(docx.status, 422)
+      assert.match(String(docx.body.message), /PDF, an Excel file/)
 
       // The app reads it in the background.
       const [ready] = yield* asha.api.imports.list({ params: { ledgerId } }).pipe(
@@ -109,6 +125,47 @@ layer(Scenario.layer, { excludeTestServices: true })("Scenario: Asha imports a b
         ["Dinner at Rasoi", "bank_import"],
         ["Homestay advance", "bank_import"],
       ])
+    }))
+
+  it.effect("an Excel statement, sent as the browser sends it, ends with its drafts (D80)", () =>
+    Effect.gen(function* () {
+      const priya = yield* Scenario.signUp("Priya")
+      const created = yield* priya.api.spaces.create({
+        headers: {},
+        payload: {
+          kind: "event",
+          slug: Slug.make("gokarna-2026"),
+          name: "Gokarna",
+          handle: Handle.make("priya"),
+          displayName: "Priya",
+        },
+      })
+      const ledgerId = Scenario.booksOf(created).id
+      // Browsers often send an .xls file as application/octet-stream.
+      const xls = yield* uploadForm(priya, ledgerId, statementWorkbook("", "biff8"), "application/octet-stream", "hdfc.xls")
+      assert.strictEqual(xls.status, 200, JSON.stringify(xls.body))
+      assert.strictEqual(xls.body.kind, "xls")
+      // An agent uploads as JSON, with a name and a media type.
+      const xlsx = yield* priya.api.imports.create({
+        params: { ledgerId },
+        headers: {},
+        payload: {
+          filename: "hdfc.xlsx",
+          contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          content: ImportContent.make(Buffer.from(statementWorkbook()).toString("base64")),
+        },
+      })
+      assert.strictEqual(xlsx.kind, "xlsx")
+      const listed = yield* priya.api.imports.list({ params: { ledgerId } }).pipe(
+        Effect.repeat({
+          until: (all) => all.every((i) => i.status !== "pending"),
+          schedule: Schedule.spaced("200 millis"),
+          times: 100,
+        }),
+      )
+      assert.deepStrictEqual(listed.map((i) => [i.filename, i.status]), [["hdfc.xlsx", "ready"], ["hdfc.xls", "ready"]])
+      const drafts = yield* priya.api.imports.drafts({ params: { ledgerId }, query: { import: xlsx.id } })
+      assert.deepStrictEqual(drafts.map((d) => d.fields.description), ["Dinner at Rasoi", "Homestay advance", "Bus tickets"])
     }))
 
   it.effect("a file the extractor cannot read fails with a reason", () =>

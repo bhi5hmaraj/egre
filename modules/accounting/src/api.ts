@@ -19,7 +19,7 @@ import { Multipart } from "effect/http"
 import { HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api"
 import { AccountingCatalog } from "./catalog.ts"
 import { InvalidEntry, PeriodClosed, Unbalanced } from "./errors.ts"
-import { maxImportBytes, PdfContent } from "./importing.ts"
+import { fileKindOf, ImportContent, maxImportBytes } from "./importing.ts"
 
 // The statuses of accounting's own errors (D54).
 export const accountingErrors = [
@@ -84,20 +84,23 @@ export class LedgersGroup extends HttpApiGroup.make("ledgers").add(
   }),
 ) {}
 
-// AI import (D9): upload a PDF, watch it, and review its drafts. The upload
-// takes JSON, with the file as base64 as import.create has it, or a
-// multipart form with the file in its `file` field. import.finish has no
-// route: the import worker runs it.
+// AI import (D9, D80): upload a PDF or a spreadsheet, watch it, and review
+// its drafts. The upload takes JSON, with the file as base64 as
+// import.create has it, or a multipart form with the file in its `file`
+// field. import.finish has no route: the import worker runs it.
 const onDraft = ["ledgerId", "draftId"] as const
-const pdfUpload = Schema.Struct({
-  file: Schema.String.annotate({ description: "The PDF, at most 10 MB", format: "binary" }),
+const fileUpload = Schema.Struct({
+  file: Schema.String.annotate({
+    description: "The file, at most 10 MB: a PDF, an Excel file (.xls or .xlsx) or a CSV file",
+    format: "binary",
+  }),
 }).pipe(HttpApiSchema.asMultipartStream({ maxParts: 4, maxFileSize: maxImportBytes }))
 
 export class ImportsGroup extends HttpApiGroup.make("imports").add(
   HttpApiEndpoint.post("create", "/ledgers/:ledgerId/imports", {
     params: input["import.create"].input.mapFields(Struct.pick(onLedger)),
     headers: idempotencyHeader,
-    payload: [input["import.create"].input.mapFields(Struct.omit(onLedger)), pdfUpload],
+    payload: [input["import.create"].input.mapFields(Struct.omit(onLedger)), fileUpload],
     success: input["import.create"].success,
     error: errors,
   }),
@@ -158,7 +161,7 @@ const ledgers = HttpApiBuilder.group(api, "ledgers", (handlers) =>
     .handle("journal", ({ params }) => runCommand("ledger.export", params)),
 )
 
-// The PDF of a multipart upload: its one file, read into memory (at most
+// The file of a multipart upload: its one file, read into memory (at most
 // 10 MB, by the limits above), as import.create takes it.
 const fromForm = (ledgerId: LedgerId, parts: Stream.Stream<Multipart.Part, Multipart.MultipartError>) =>
   Effect.gen(function* () {
@@ -175,12 +178,16 @@ const fromForm = (ledgerId: LedgerId, parts: Stream.Stream<Multipart.Part, Multi
       ),
     )
     const [first] = files
-    if (first === undefined || files.length > 1) return yield* new InvalidInput({ message: "Upload one PDF file." })
-    if (first.file.contentType !== "application/pdf") return yield* new InvalidInput({ message: "The file must be a PDF." })
-    const content = yield* Schema.decodeUnknownEffect(PdfContent)(Buffer.from(first.bytes).toString("base64")).pipe(
-      Effect.mapError(() => new InvalidInput({ message: "The file must be a PDF of at most 10 MB." })),
+    if (first === undefined || files.length > 1) return yield* new InvalidInput({ message: "Upload one file." })
+    // Browsers send an .xls file with no type, or application/octet-stream.
+    const contentType = first.file.contentType === "" ? undefined : first.file.contentType
+    if (fileKindOf({ filename: first.file.name, contentType, bytes: first.bytes }) === undefined) {
+      return yield* new InvalidInput({ message: "The file must be a PDF, an Excel file (.xls or .xlsx) or a CSV file." })
+    }
+    const content = yield* Schema.decodeUnknownEffect(ImportContent)(Buffer.from(first.bytes).toString("base64")).pipe(
+      Effect.mapError(() => new InvalidInput({ message: "The file must be at most 10 MB." })),
     )
-    return { ledgerId, filename: first.file.name, contentType: "application/pdf" as const, content }
+    return { ledgerId, filename: first.file.name, ...(contentType === undefined ? {} : { contentType }), content }
   })
 
 const importsHandlers = HttpApiBuilder.group(api, "imports", (handlers) =>

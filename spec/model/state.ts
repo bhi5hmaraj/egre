@@ -60,6 +60,7 @@ export interface Import {
   readonly id: string
   readonly ledgerId: string
   readonly filename: string
+  readonly kind: string
   readonly sha256: string
   readonly uploadedBy: string
   readonly status: ImportStatus

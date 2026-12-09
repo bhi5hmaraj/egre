@@ -2,12 +2,13 @@ import { firstRow, isForeignKeyViolation, isUniqueViolation } from "@egre/db"
 import { Conflict, Ids, type LedgerId, NotFound, type UserId } from "@egre/domain"
 import { Context, Effect, Layer, Schema } from "effect"
 import { SqlClient } from "effect/sql"
-import { Import, type ImportOutcome, type Sha256 } from "./importing.ts"
+import { type FileKind, Import, type ImportOutcome, type Sha256 } from "./importing.ts"
 import { BankImportId } from "./values.ts"
 
 export interface NewImport {
   readonly ledgerId: LedgerId
   readonly filename: string
+  readonly kind: FileKind
   readonly bytes: Uint8Array
   readonly sha256: Sha256
   readonly uploadedBy: UserId
@@ -18,6 +19,7 @@ export interface PendingImport {
   readonly id: BankImportId
   readonly ledgerId: LedgerId
   readonly filename: string
+  readonly kind: FileKind
   readonly uploadedBy: UserId
   readonly bytes: Uint8Array
 }
@@ -45,7 +47,7 @@ export class Imports extends Context.Service<Imports, {
       const sql = yield* SqlClient.SqlClient
       const ids = yield* Ids
 
-      const columns = sql.literal("id, ledger_id, filename, sha256, uploaded_by, status, error, dropped_rows")
+      const columns = sql.literal("id, ledger_id, filename, kind, sha256, uploaded_by, status, error, dropped_rows")
       const decodeAll = Schema.decodeUnknownEffect(Schema.Array(Import))
       const notFound = (id: string) => new NotFound({ resource: "import", id })
 
@@ -56,6 +58,7 @@ export class Imports extends Context.Service<Imports, {
             id,
             ledgerId: input.ledgerId,
             filename: input.filename,
+            kind: input.kind,
             // node-postgres sends a Buffer as bytea.
             bytes: Buffer.from(input.bytes),
             sha256: input.sha256,
@@ -103,13 +106,14 @@ export class Imports extends Context.Service<Imports, {
         id: BankImportId,
         ledgerId: Import.fields.ledgerId,
         filename: Schema.String,
+        kind: Import.fields.kind,
         uploadedBy: Import.fields.uploadedBy,
         bytes: Schema.Uint8Array,
       })))
 
       const pending = Effect.fn("Imports.pending")(function* (limit: number) {
         const rows = yield* sql`
-          SELECT id, ledger_id, filename, uploaded_by, bytes FROM accounting.imports
+          SELECT id, ledger_id, filename, kind, uploaded_by, bytes FROM accounting.imports
           WHERE status = 'pending' ORDER BY created_at, id LIMIT ${limit}`
         return yield* decodePending(rows)
       }, Effect.orDie)

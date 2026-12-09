@@ -5,7 +5,8 @@ import {
   accountBalances,
   buildEntry,
   formOfDraft,
-  pdfBytes,
+  contentBytes,
+  fileKindOf,
   sha256Of,
   suggestFields,
   EntrySeq,
@@ -138,6 +139,7 @@ export const importView = (i: Import) => ({
   id: i.id,
   ledgerId: i.ledgerId,
   filename: i.filename,
+  kind: i.kind,
   sha256: i.sha256,
   uploadedBy: i.uploadedBy,
   status: i.status,
@@ -597,13 +599,18 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
     // The extractor drafts for a person (D39); a job uploads nothing.
     if (user === null) return fail("Unauthenticated")
     if (!ledgerExists(s, input.ledgerId)) return fail("NotFound")
-    const sha256 = sha256Of(pdfBytes(input.content))
+    const bytes = contentBytes(input.content)
+    // Only a PDF or a spreadsheet (D80); dispatch refuses it before anything else.
+    const kind = fileKindOf({ ...input, bytes })
+    if (kind === undefined) return fail("InvalidInput")
+    const sha256 = sha256Of(bytes)
     // The same file once per ledger.
     if (s.imports.some((i) => i.ledgerId === input.ledgerId && i.sha256 === sha256)) return fail("Conflict")
     const made: Import = {
       id: fresh.importId ?? "",
       ledgerId: input.ledgerId,
       filename: input.filename.trim(),
+      kind,
       sha256,
       uploadedBy: user,
       status: "pending",

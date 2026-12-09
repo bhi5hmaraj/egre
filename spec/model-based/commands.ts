@@ -1,7 +1,7 @@
 // One model command for each catalog command (D64): an input generator, a
 // precondition on the model state, and how its picks become a call. The
 // model's transition for the call is in spec/model/model.ts.
-import { EntrySeq, PdfContent } from "@egre/accounting"
+import { EntrySeq, ImportContent } from "@egre/accounting"
 import type { CommandName } from "@egre/api"
 import { Email, EntryId, Handle, InviteId, ModuleId, Slug, UserActor } from "@egre/domain"
 import fc from "fast-check"
@@ -102,12 +102,15 @@ const pickInvite = (s: State, pick: InvitePick) => {
 const make = <N extends CommandName, A>(command: ModelCommand<N, A>) => command
 
 // ---------------------------------------------------------------------------
-// AI import (D9, D39)
+// AI import (D9, D39, D80)
 
-// A few small PDFs, so that some uploads repeat a file (Conflict).
-const pdfs = [0, 1, 2, 3].map((n) =>
-  PdfContent.make(Buffer.from(`%PDF-1.4\n% egre model file ${n}\n%%EOF\n`, "latin1").toString("base64"))
-)
+// A few small files, so that some uploads repeat a file (Conflict): PDFs,
+// and a CSV statement (D80).
+const base64 = (text: string) => ImportContent.make(Buffer.from(text, "latin1").toString("base64"))
+const files = [
+  ...[0, 1, 2, 3].map((n) => ({ extension: "pdf", content: base64(`%PDF-1.4\n% egre model file ${n}\n%%EOF\n`) })),
+  { extension: "csv", content: base64("Date,Narration,Withdrawal\n2026-01-10,RASOI RESTAURANT,2400.00\n") },
+]
 
 const hasImport = (s: State) => s.imports.length > 0
 const hasDraft = (s: State) => s.drafts.length > 0
@@ -434,15 +437,16 @@ export const modelCommands = {
     weight: 5,
     input: fc.record({
       ledger: ledgerPick,
-      file: fc.nat(pdfs.length - 1),
-      filename: fc.constantFrom("statement.pdf", " receipt.pdf "),
+      file: fc.nat(files.length - 1),
+      // % is the file's extension.
+      filename: fc.constantFrom("statement.%", " receipt.% "),
     }),
     ready: hasLedger,
     resolve: (s, input, actor) =>
       onLedger("import.create", s, input.ledger, actor, () => ({
-        filename: input.filename,
-        contentType: "application/pdf",
-        content: pdfs[input.file]!,
+        filename: input.filename.replace("%", files[input.file]!.extension),
+        contentType: files[input.file]!.extension === "pdf" ? "application/pdf" : "text/csv",
+        content: files[input.file]!.content,
       })),
   }),
 

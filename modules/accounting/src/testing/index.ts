@@ -7,3 +7,4 @@ import { accountingLayer } from "../module.ts"
 // accounting's Books and BooksReader. Build it per test.
 export const accountingTestDatabase = accountingLayer.pipe(Layer.provideMerge(TestDatabase.layerWithServices))
 export * from "./pdf.ts"
+export * from "./spreadsheet.ts"

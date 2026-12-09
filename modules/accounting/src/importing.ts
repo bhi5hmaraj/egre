@@ -1,5 +1,6 @@
-// AI import (D9, D39): a person uploads a PDF, an extractor reads its rows,
-// and each row becomes a draft that a person accepts, edits or discards.
+// AI import (D9, D39, D80): a person uploads a PDF or a spreadsheet, an
+// extractor reads its rows, and each row becomes a draft that a person
+// accepts, edits or discards.
 // This file holds the shapes and the pure rules: the uploaded file, the rows
 // an extractor returns, a draft's fields, and the suggestion made for each
 // row. The commands are in commands/imports.ts and commands/drafts.ts.
@@ -19,30 +20,93 @@ export const maxImportBytes = 10 * 1024 * 1024
 const decodedLength = (b64: string): number =>
   (b64.length / 4) * 3 - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0)
 
-const pdfMagic = "%PDF-"
-
 /**
- * A PDF file, as base64 without line breaks: at most 10 MiB once decoded,
- * and starting with "%PDF-". JSON carries it as a string, so the command
- * log, HTTP and MCP all see one encoding; it is redacted in the log.
+ * A file as base64 without line breaks: not empty, and at most 10 MiB once
+ * decoded. JSON carries it as a string, so the command log, HTTP and MCP all
+ * see one encoding; it is redacted in the log. What kind of file it is
+ * depends on its name and media type too: see fileKindOf.
  */
-export const PdfContent = Schema.String.pipe(
+export const ImportContent = Schema.String.pipe(
   Schema.check(
     Schema.isPattern(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/, {
       expected: "a file as base64",
     }),
     Schema.makeFilter((s: string) => s.length > 0, { expected: "a file that is not empty" }),
     Schema.makeFilter((s: string) => decodedLength(s) <= maxImportBytes, { expected: "a file of at most 10 MB" }),
-    Schema.makeFilter((s: string) => Buffer.from(s.slice(0, 8), "base64").toString("latin1").startsWith(pdfMagic), {
-      expected: "a PDF file",
-    }),
   ),
-  Schema.brand("PdfContent"),
+  Schema.brand("ImportContent"),
 )
-export type PdfContent = typeof PdfContent.Type
+export type ImportContent = typeof ImportContent.Type
 
 /** The bytes of the file. */
-export const pdfBytes = (content: PdfContent): Uint8Array => Buffer.from(content, "base64")
+export const contentBytes = (content: ImportContent): Uint8Array => Buffer.from(content, "base64")
+
+/** A media type as the uploader's computer gave it, such as "application/pdf". */
+export const MediaType = Schema.String.pipe(Schema.check(Schema.isMaxLength(255)))
+
+/**
+ * The kinds of file AI import reads (D80). A PDF goes to the extractor as it
+ * is; the others are spreadsheets, turned into text first (Spreadsheet.ts).
+ * "xls" is the old Excel format, or the HTML or tab-separated text that some
+ * banks save as ".xls".
+ */
+export const FileKind = Schema.Literals(["pdf", "xlsx", "xls", "csv"])
+export type FileKind = typeof FileKind.Type
+
+export const isSpreadsheet = (kind: FileKind): boolean => kind !== "pdf"
+
+const startsWith = (bytes: Uint8Array, magic: ReadonlyArray<number>) => magic.every((b, i) => bytes[i] === b)
+// %PDF-
+const pdfMagic = [0x25, 0x50, 0x44, 0x46, 0x2d]
+// A zip, as .xlsx is.
+const zipMagic = [0x50, 0x4b, 0x03, 0x04]
+// An OLE compound file, as the old .xls is (and a password-protected .xlsx).
+const oleMagic = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
+
+// Text, as CSV and HTML are: no NUL byte and few control characters in the
+// first 64 KB. Random bytes and binary formats fail this.
+const looksLikeText = (bytes: Uint8Array): boolean => {
+  const head = bytes.subarray(0, 64 * 1024)
+  let control = 0
+  for (const b of head) {
+    if (b === 0) return false
+    if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d && b !== 0x0c) control += 1
+  }
+  return control * 100 <= head.length
+}
+
+const excelTypes = new Set([
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+])
+const csvTypes = new Set(["text/csv", "application/csv", "text/comma-separated-values"])
+
+/**
+ * What kind of file this is, from its first bytes, its name and its media
+ * type; undefined when AI import cannot read it. A PDF is known by its bytes
+ * alone. A spreadsheet needs bytes of its format and a name or a media type
+ * that says spreadsheet, because a .docx is a zip and a .doc is an OLE file
+ * too. Browsers often send no media type, or application/octet-stream, for
+ * an .xls file: the name is enough then.
+ */
+export const fileKindOf = (file: {
+  readonly filename: string
+  readonly contentType?: string | undefined
+  readonly bytes: Uint8Array
+}): FileKind | undefined => {
+  const { bytes } = file
+  if (bytes.length === 0) return undefined
+  if (startsWith(bytes, pdfMagic)) return "pdf"
+  const extension = /\.([A-Za-z0-9]+)\s*$/.exec(file.filename)?.[1]?.toLowerCase()
+  const type = (file.contentType ?? "").split(";")[0]!.trim().toLowerCase()
+  const excel = extension === "xls" || extension === "xlsx" || excelTypes.has(type)
+  if (startsWith(bytes, zipMagic)) return excel ? "xlsx" : undefined
+  if (startsWith(bytes, oleMagic)) return excel ? "xls" : undefined
+  if (!looksLikeText(bytes)) return undefined
+  if (extension === "csv" || (extension !== "xls" && csvTypes.has(type))) return "csv"
+  // HTML or tab-separated text saved as .xls.
+  return extension === "xls" || type === "application/vnd.ms-excel" ? "xls" : undefined
+}
 
 /** The SHA-256 of the file, as 64 lowercase hex digits. */
 export const sha256Of = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex")
@@ -68,6 +132,7 @@ export class Import extends Schema.Class<Import>("Import")({
   id: BankImportId,
   ledgerId: LedgerId,
   filename: Schema.String,
+  kind: FileKind,
   sha256: Sha256,
   uploadedBy: UserId,
   status: ImportStatus,
