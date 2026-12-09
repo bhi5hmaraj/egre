@@ -8,7 +8,7 @@
 // dinner split equally among herself, Ravi and Meera, sees that Ravi and
 // Meera each owe ₹1,000, reverses it with a reason, and sees everyone
 // settled. Then she imports a bank statement, edits a draft, accepts two
-// and sees the balances move. On the way: a validation error from the API in plain words, the
+// and sees the balances move, and imports an Excel statement (D80). On the way: a validation error from the API in plain words, the
 // history, the journal download, and Ravi joining through an invite link.
 // Then she records three expenses in two categories and reads them in
 // Insights; and a second event, seeded like the Coorg retreat through the
@@ -17,7 +17,7 @@
 //
 // Screenshots go to EGRE_SCREENSHOT_DIR (default: <tmp>/egre-screens), at a
 // phone's width and twice its pixel density.
-import { statementPdf } from "@egre/accounting/testing"
+import { statementPdf, statementWorkbook } from "@egre/accounting/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
 import { randomUUID } from "node:crypto"
@@ -298,7 +298,7 @@ const walk = async (origin: string) => {
     // it, accepts the homestay as checked, and discards the bus.
     const statement = join(shots, "hdfc-january.pdf")
     writeFileSync(statement, statementPdf())
-    await asha.getByRole("button", { name: "Import a PDF" }).click()
+    await asha.getByRole("button", { name: "Import a file" }).click()
     const panel = asha.locator("section[aria-label=Import]")
     await panel.getByLabel("PDF file").setInputFiles(statement)
     await panel.getByRole("button", { name: "Upload PDF" }).click()
@@ -337,6 +337,27 @@ const walk = async (origin: string) => {
     assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹6,675\.00/)
     await asha.screenshot({ path: join(shots, "7-imported.png"), fullPage: true })
 
+    // 7c. An Excel statement (D80), written here by SheetJS. The app turns
+    // it into text and the test extractor drafts its rows, as for the PDF.
+    // Asha discards them, so the balances stay as they are.
+    const workbook = join(shots, "hdfc-february.xlsx")
+    writeFileSync(workbook, statementWorkbook("february"))
+    await asha.getByRole("button", { name: "Import a file" }).click()
+    await panel.getByLabel("PDF file").setInputFiles(workbook)
+    await panel.getByRole("button", { name: "Upload PDF" }).click()
+    await see(asha, "3 rows, 1 skipped; 3 to review")
+    assert.include(await panel.locator("ul.imports").innerText(), "hdfc-february.xlsx")
+    assert.strictEqual(await panel.locator("li.draft").count(), 3)
+    assert.strictEqual(await asha.locator("nav.tabs .badge").innerText(), "3")
+    await asha.screenshot({ path: join(shots, "7c-import-xlsx.png"), fullPage: true })
+    for (const description of ["Dinner at Rasoi", "Homestay advance", "Bus tickets"]) {
+      await draft(description).getByRole("button", { name: "Discard" }).click()
+      await draft(description).waitFor({ state: "detached", timeout: 15_000 })
+    }
+    assert.strictEqual(await panel.locator("li.draft").count(), 0)
+    await openTab(asha, "Balances")
+    assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹6,675\.00/)
+
     // 8. Ravi joins through an invite link and sees the event in his list.
     await openTab(asha, "People")
     const ravisRow = asha.locator("li.member", { hasText: "Ravi Kumar" })
@@ -350,7 +371,7 @@ const walk = async (origin: string) => {
     await ravi.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
     // As a participant of an event he sees no member detail (D6), so no
     // insights either, for now (TD14). Nor can he import.
-    assert.strictEqual(await ravi.getByRole("button", { name: "Import a PDF" }).count(), 0)
+    assert.strictEqual(await ravi.getByRole("button", { name: "Import a file" }).count(), 0)
     await openTab(ravi, "Insights")
     await insights(ravi).getByText("Only the organizers can see this for now.").waitFor()
     await ravi.getByRole("link", { name: "My events" }).click()

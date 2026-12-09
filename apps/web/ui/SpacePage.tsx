@@ -310,9 +310,9 @@ const describe = (row: HistoryRow): string => {
     case "entry.reverse":
       return `reversed an entry: ${String(input.reason ?? "")}`
     case "import.create":
-      return typeof input.filename === "string" ? `uploaded ${input.filename}` : "uploaded a PDF"
+      return typeof input.filename === "string" ? `uploaded ${input.filename}` : "uploaded a file"
     case "import.finish":
-      return "finished reading a PDF"
+      return "finished reading a file"
     case "draft.edit":
       return "changed a draft"
     case "draft.accept":
@@ -426,7 +426,7 @@ const Books = (props: {
               navigate(tabsOf(spaceId, 0)[1]!.to)
             }}
           >
-            Import a PDF
+            Import a file
           </button>
         )}
       </div>

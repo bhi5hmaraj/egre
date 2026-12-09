@@ -6,6 +6,7 @@ export interface Import {
   readonly id: string
   readonly ledgerId: string
   readonly filename: string
+  readonly kind: "pdf" | "xlsx" | "xls" | "csv"
   readonly sha256: string
   readonly uploadedBy: string
   readonly status: "pending" | "ready" | "failed"
@@ -37,7 +38,7 @@ export interface Draft {
   readonly entryId: string | null
 }
 
-// Uploads a PDF as a form, so the browser streams the file.
+// Uploads a file (a PDF or a spreadsheet) as a form, so the browser streams it.
 const upload = async (ledgerId: string, file: File): Promise<Import> => {
   const form = new FormData()
   form.append("file", file, file.name)
