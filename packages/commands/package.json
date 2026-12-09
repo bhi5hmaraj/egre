@@ -1,0 +1,16 @@
+{
+  "name": "@egre/commands",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./edge": "./src/edge.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "@egre/domain": "workspace:*",
+    "@egre/db": "workspace:*",
+    "@egre/authz": "workspace:*"
+  }
+}

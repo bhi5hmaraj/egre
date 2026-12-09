@@ -1,0 +1,15 @@
+{
+  "name": "@egre/spec",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "effect": "4.2.1",
+    "@egre/accounting": "workspace:*",
+    "@egre/api": "workspace:*",
+    "@egre/domain": "workspace:*",
+    "@egre/db": "workspace:*",
+    "@egre/authz": "workspace:*",
+    "@egre/commands": "workspace:*"
+  }
+}

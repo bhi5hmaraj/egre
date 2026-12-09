@@ -1,10 +1,10 @@
 # Accounting model
 
-Egre keeps double-entry books. This document says what a ledger holds, which entries the app writes, and how it exports them.
+Egre keeps double-entry books in its accounting module (D75, D76), in `modules/accounting`. This document says what a ledger holds, which entries the app writes, and how it exports them.
 
 ## The entity
 
-Each group and each event is its own entity with its own books, called a **ledger** (D2). An org may also have a ledger, for money it keeps between events. A person is never an entity: a person appears in a ledger through accounts.
+Each group and each event is a **space** of the core (D74). The space owns its people, their roles, its invites and its history. When the space turns accounting on, the space gets its own books, called a **ledger** (D2): one ledger per space for now. The app turns accounting on when the space is made (`space.create`, `POST /v1/spaces`), unless its creator names other modules; the owner can turn it on later (`module.enable`, `POST /v1/spaces/{spaceId}/modules`). Either way the core runs accounting's `ledger.open`, nested in the same transaction (D76), and returns the new ledger with the space. An org may later have a ledger too, for money it keeps between events. A person is never an entity: a person is a member of the space, and appears in its ledger through accounts that name that member.
 
 ## Chart of accounts
 
@@ -76,9 +76,22 @@ Each event chooses one or more (D5):
 
 These are aggregates. What any one person gave is visible only to that person and to those allowed to see member detail ([authz.md](authz.md)).
 
+## Insights
+
+`GET /v1/ledgers/{ledgerId}/insights` (`ledger.insights`) gives the numbers behind the event page's charts. Postgres sums them from the posted postings, so a reversal and the entry it reverses cancel out, and every number is a sum of entries:
+
+- **Money in**, by source: each `Income:<source>` balance, negated. `CostRecovery` is shown as "shared costs".
+- **Spending**, by category: each `Expenses:<category>` balance, subcategories included; and by day, from the first day with spending to the last. When those days are more than 60 apart, it is by week, from Monday.
+- **What is left**: `Assets:Bank:*` and `Assets:Custody:*` (cash people hold for the event).
+- **Owed by members**: the sum of every `Assets:Members:*`. Money in = spent + left + owed by members (+ any other account, such as `Equity` after closing).
+- **Each member**: *net* is their `Assets:Members:<handle>` balance (positive: they owe the event). *Share* is what that account was charged against income in the same entry: their ticket, their part of a split, a contribution. *Paid* is share − net: what they paid in or paid for, less what was paid back to them.
+- **Entries**: how many entries the books hold, reversals included.
+
+It shows each member's position, so it needs the right to see member detail, as the balances do. Participants of an event are refused it for now (TD14).
+
 ## Rounding
 
-₹100 split 3 ways is 3333, 3333 and 3334 paise. Egre splits by the largest remainder: each share is rounded down, and the paise left over go one at a time to the largest remainders. Ties go by a fixed order (weight, then person ID). The same input always gives the same split, and the split always sums to the total.
+₹100 split 3 ways is 3333, 3333 and 3334 paise. Egre splits by the largest remainder: each share is rounded down, and the paise left over go one at a time to the largest remainders. Ties go to the person listed first in the split (D61). The same input always gives the same split, and the split always sums to the total.
 
 ## Closing
 
@@ -119,26 +132,27 @@ The examples in [examples/](examples/) are the same retreat exported twice: [the
 
 ## Tables
 
-A sketch, not a final schema:
+A sketch, not the full schema. The core's tables are in `public` (`packages/db/migrations`); accounting's are in the `accounting` schema (`modules/accounting/migrations`), and point at the core's spaces and members, never the other way:
 
 ```
-ledgers      (id, org_id, kind: group|event, slug, name, currency, status, settings)
-members      (id, ledger_id, display_name, email null, phone null, user_id null)   -- D47
-invites      (id, ledger_id, kind: member|admin|open, member_id null, email null,
+-- the core
+spaces       (id, org_id, kind: group|event, slug, name, status, settings)    -- D74
+members      (id, space_id, handle, display_name, email null, phone null, user_id null)   -- D47
+invites      (id, space_id, kind: member|admin|open, member_id null, email null,
               token_hash, expires_at, revoked_at null, claimed_by null)         -- D48
-accounts     (id, ledger_id, path, type, member_id null)
+command_log  (id, name, module null, space_id null, input jsonb, actor, on_behalf_of null,
+              request_id, idempotency_key, result jsonb, effects, at)           -- D36, D40, D76
+row_changes  (id, table_name, row_id, space_id null, op, old jsonb, new jsonb,
+              command_id null, txid, db_user, at)                              -- D40
+
+-- accounting
+ledgers      (id, space_id unique, currency, status, next_seq)
 entries      (id, ledger_id, seq, date, kind, payee, memo, command_id, created_at,
               reverses_id null, reason null,
               source: manual|spreadsheet|bank_import|close|agent_draft, source_ref null)  -- D40, D42
-postings     (id, entry_id, account_id, amount_minor bigint, currency, dims jsonb)
-drafts       (id, ledger_id, submitted_by, payload jsonb, status, decided_by, decided_at)
-balances     (ledger_id, account_id, currency, amount_minor)   -- materialized
-snapshots    (id, ledger_id, viewer, last_seq, data jsonb, shared_at)          -- D43
-
-command_log  (id, ledger_id null, name, input jsonb, actor, on_behalf_of null,
-              request_id, idempotency_key, result jsonb, effects, at)           -- D36, D40
-row_changes  (id, table_name, row_id, op, old jsonb, new jsonb,
-              command_id null, txid, db_user, at)                              -- D40
+postings     (entry_id, ledger_id, position, account, amount bigint, member_id null, space_id)
+drafts       (id, ledger_id, space_id, submitted_by, payload jsonb, status, decided_by, decided_at)
+snapshots    (id, ledger_id, space_id, kind, viewer, last_seq, data jsonb, shared_at)  -- D43
 ```
 
 The app's database role may only insert into `entries`, `postings`, `command_log` and `row_changes` (D41). A generic trigger fills `row_changes` for every table that can change.

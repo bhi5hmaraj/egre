@@ -8,9 +8,24 @@ Egre keeps the books of groups and events with double-entry accounting. Read [RE
 
 - **Decisions.** Never change a decision in place. Add a new decision that supersedes it, and mark the old one "Superseded by Dnn". A change of status is the only edit allowed.
 - **Writing.** Docs use plain, short sentences. One idea per sentence, active voice, no jargon that a careful reader would have to look up.
-- **The permission model.** After any change to [authz/model.fga](authz/model.fga), run `fga model test --tests authz/model.fga.yaml`. Every test must pass.
+- **The permission model.** After any change to the model ([fga.mod](fga.mod), [packages/authz/core.fga](packages/authz/core.fga) or a module's `.fga` file), run `pnpm test:authz` (`fga model test --tests fga.tests.yaml`). Every test must pass.
 - **Ask first** before you add a dependency, change `tsconfig.json`, or change a decision.
 - **The specification in `spec/`** (model, properties, scenarios, guards, golden files, regressions) may be added to. Do not remove or weaken anything there without a person's approval (D66). When a test fails, fix the code, not the test.
+
+## Working style: follow pstack
+
+Agents working on Egre follow [pstack](docs/agents/pstack/README.md). The files are vendored in `docs/agents/pstack/`. Read [poteto-mode.md](docs/agents/pstack/poteto-mode.md) once per session, and read a principle's file in full before you apply it. Decisions D68 to D71 encode the parts that matter most here.
+
+- **Start.** Restate the goal and the smallest change that meets it, then proceed. Do not ask about work that can be undone (never block on the human). Stop only for a deploy, deleted data, a force-push to a shared branch, or a message to someone outside the run.
+- **Before code.** Name the data shape first (foundational thinking, model the domain). For a change across a function boundary, sketch two shapes and pick the one where each piece of state has one owner ([architect](docs/agents/pstack/architect.md)). Shared shapes live in `packages/domain`.
+- **While coding.** Make the smallest change (laziness protocol). Remove dead weight before adding (subtract before you add). Brand primitives and parse external data at the boundary, then trust the types inside (type system discipline, boundary discipline). Commands converge however often they run (make operations idempotent). When you replace an internal API, move every caller and delete the old one in the same change.
+- **Tests.** A test checks what a caller can observe, with the expected value taken from the requirement, not from the code (test behaviour, not implementation; D62).
+- **Done.** Prove it on the real thing: the real Postgres, the real OpenFGA, a started server (prove it works; D71). Work in small units that each end in a check (sequence verifiable units).
+- **Shortcuts.** A temporary bridge, known gap or clean-up goes in [docs/tech-debt.md](docs/tech-debt.md) in the same commit that adds it, and its code comment names the item (`TDn`). Fixing it deletes the item in the same commit.
+- **Lessons.** A mistake made twice becomes a check in the design, types, lint, CI or a test, not another line here (encode lessons in structure; D69).
+- **Workers.** The first line of a worker's brief is `Read docs/agents/pstack/worker.md and CLAUDE.md before anything else.` A fix round goes to a fresh worker with the original brief and the earlier report. The lead reviews every diff (D70).
+- **Unattended runs.** State the exit condition as a command, and keep `.audit/<run>.tsv` (D68; [autonomous run](docs/agents/pstack/playbooks/autonomous-run.md), [show me your work](docs/agents/pstack/show-me-your-work.md)).
+- **Pull requests.** Title `type(scope): subject`. Body at most 40 lines, with `## Why`, `## What changed`, `## Scope`, `## Tradeoffs`, `## Blast Radius` and `## Verification`, empty ones dropped.
 
 ## Invariants that no change may break (D45)
 
@@ -25,10 +40,12 @@ Egre keeps the books of groups and events with double-entry accounting. Read [RE
 
 ## How the backend fits together
 
+- **Egre is a core plus modules** (D75, D76). The core (`packages/`) owns spaces, people, roles, invites, commands, permissions and the audit trail, and knows nothing about money. Accounting (`modules/accounting`) is the first module: ledgers, entries, `Books` and the money commands, and AI import (`import.create`, `import.list`, `import.finish`, `draft.list`, `draft.edit`, `draft.accept`, `draft.discard`; [docs/bank-import.md](docs/bank-import.md)). A module exports one `EgreModule` (its commands, migrations, `.fga` file, roles, services, HTTP `api` and the `enable` command that sets it up in a space), never imports another module, and keeps its tables in its own Postgres schema. `spec/structure/dependencies.test.ts` checks the lanes. The split is recorded in [docs/plans/core-and-modules.md](docs/plans/core-and-modules.md).
 - A **command** has a name, a doc string, an input schema, effect tags (`read`, `draft`, `post`, `admin`, `external`, `spend`) and a body (D36, D37).
-- **`dispatch`** validates the input, checks permission, opens the transaction, runs the command, writes the command log and commits (D36). HTTP routes and MCP tools both call it (D44).
-- A command gets only the **services** its tags allow. Only `post` commands get `Books` (D55).
-- The **ledger core** (`packages/ledger`) is pure functions with no `Effect` (D59, D61): balance check, splitting, balances, projections and the Ledger export.
+- **`dispatch`** validates the input, checks permission, opens the transaction, runs the command, writes the command log and commits (D36). Each command says which space it acts in (`scopeOf`), and the log records it. HTTP routes and MCP tools both call it (D44). People routes are under `/v1/spaces/{spaceId}/...`; a module serves its own, such as accounting's `/v1/ledgers/{ledgerId}/...`.
+- **Spaces turn modules on** (D76). A space lists its modules in `space_modules`. `space.create` turns on the app's default modules (accounting), so one call makes an event and its books; `module.enable` turns one on later. Each runs the module's `enable` command (accounting's `ledger.open`) through nested dispatch: the same transaction and actor, its own log row with a parent. A module's write commands are `Forbidden` in a space that has not turned it on.
+- A command gets only the **services** its tags allow, and a module's commands also get the module's own services by tag. In accounting, only `post` commands get `Books` (D55).
+- The **ledger core** (`modules/accounting/src/ledger`) is pure functions with no `Effect` (D59, D61): balance check, splitting, balances, projections and the Ledger export.
 - **Roles depend on context** (D50). Never store a global role on a user.
 
 <!-- effect-solutions:start -->
@@ -99,7 +116,7 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 - The primary layer is `static readonly layer`. A test layer is `static readonly layerTest`.
 - Build the application layer once, in `main`, and provide it once. Do not scatter `Effect.provide` through the code.
 - Layers are memoized by reference. Store a parameterized layer, such as the Postgres pool, in a module-level constant. If you call the constructor twice, you get two pools.
-- Sketch leaf services first (`Authz`, `Books`, `CommandLog`, `Outbox`, `Ids`). Then write `dispatch` and the commands against them, and they type-check before any real layer exists.
+- Sketch leaf services first: the core's (`Authz`, `CommandLog`, `Outbox`, `Ids`) and a module's own (accounting's `Books`). Then write `dispatch` and the commands against them, and they type-check before any real layer exists.
 - **Capabilities.** A command's effect tags limit the services it may require. A `read` command that does `yield* Books` must not compile (D37, D55).
 
 ### Errors (D54)
@@ -111,20 +128,20 @@ The modules `effect/http-api`, `effect/sql`, `effect/ai` and `effect/observabili
 - If no caller can act on a failure, such as an unexpected database error, turn it into a defect with `Effect.orDie`.
 - To carry an unknown library error inside a typed error, add a field `cause: Schema.Defect()`.
 - Catch defects only at the edge: log them, send them to Sentry, and return a 500.
-- Every error tag maps to one HTTP status and one problem `type` (RFC 9457). A test checks the mapping is complete. Use `Match.value(...).pipe(Match.tag(...), Match.exhaustive)` so that a new error without a mapping does not compile.
+- Every error tag maps to one HTTP status and one problem `type` (RFC 9457). The core's statuses are `coreErrors` in `@egre/commands/edge`, and each module lists its own errors' statuses in its `api`; a test checks the mapping. Where a status is chosen by matching on a tag, use `Match.value(...).pipe(Match.tag(...), Match.exhaustive)` so that a new error without a mapping does not compile.
 
 ### Data modeling (D59)
 
 - **Brand nearly every primitive**, not only ids:
   - `Paise`, an integer;
-  - `LedgerId`, `MemberId`, `EntryId`, `CommandId`, `UserId`;
+  - `SpaceId`, `LedgerId`, `MemberId`, `EntryId`, `CommandId`, `UserId`;
   - `EntrySeq`, `AccountPath`, `Email`, `Slug`.
 
   A raw `number` must never be passed where `Paise` is expected.
 - Records are `Schema.Class`. Variants are `Schema.TaggedClass` members of a `Schema.Union`, or `Schema.Literals` for plain strings. Examples are the entry kinds, the actor kinds (`user`, `agent`, `system`) and the invite kinds. Match on them with `Match.exhaustive`.
 - Database tables use `Model.Class` from `effect/schema`. One declaration gives the variants for `select`, `insert`, `update` and JSON. To keep a column out of JSON, use `Model.FieldOnly(["select", "insert"])`, for example for an invite's `token_hash`.
 - **Entries and postings are insert-only.** Never derive an update for them. Use a hand-written insert with `SqlSchema`, not `SqlModel.makeRepository`'s update. Tables that can change, such as members, invites and drafts, may use the repository.
-- Postgres `bigint` arrives as a string. Decode it to `Paise` with a schema, never with `Number(...)` by hand.
+- `@effect/sql-pg` returns Postgres `bigint` as a JS `bigint`. Decode it to `Paise` with `PaiseFromBigInt` from `@egre/db`, never with `Number(...)` by hand.
 - Store command input in the command log with the command's own schema. `Schema.fromJsonString` handles JSON text.
 
 ### Config
@@ -233,5 +250,17 @@ pnpm test
 Now:
 
 ```bash
-fga model test --tests authz/model.fga.yaml
+fga model test --tests fga.tests.yaml
+```
+
+The browser journeys, which build the web app first (they read PDFs with the test extractor):
+
+```bash
+pnpm test:e2e
+```
+
+The live test of the Gemini extractor runs only with `GEMINI_API_KEY` set, and costs a request:
+
+```bash
+pnpm vitest run spec/commands/extractor.live.test.ts
 ```

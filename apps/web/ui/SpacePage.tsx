@@ -1,0 +1,496 @@
+// One event or group: balances first, then expenses, people and history
+// (docs/spec.md, Experience). Every amount is paise until it is shown.
+import { type FormEvent, useState } from "react"
+import {
+  api,
+  type Balances,
+  type Entry,
+  type HistoryRow,
+  type Member,
+  type SessionUser,
+  slugify,
+} from "./api.ts"
+import { ExpenseForm } from "./ExpenseForm.tsx"
+import { Insights } from "./Insights.tsx"
+import { ImportPanel } from "./ImportPanel.tsx"
+import { formatRupees } from "./money.ts"
+import { ErrorText, Link, Section, useAction, useLoad } from "./shared.tsx"
+
+type Names = (memberId: string | null) => string
+
+const namesOf = (members: ReadonlyArray<Member>): Names => (memberId) =>
+  members.find((m) => m.id === memberId)?.displayName ?? "Someone"
+
+// ---------------------------------------------------------------------------
+// Balances: who owes whom
+
+// A member's balance: what their member account holds. Positive: they owe
+// the group; negative: the group owes them.
+const owedBy = (balances: Balances, memberId: string): number =>
+  balances.members
+    .filter((b) => b.memberId === memberId && b.account.startsWith("Assets:Members:"))
+    .reduce((sum, b) => sum + b.amount, 0)
+
+const BalancesView = (props: { readonly balances: Balances; readonly members: ReadonlyArray<Member> }) => {
+  const name = namesOf(props.members)
+  const { settlements } = props.balances
+  return (
+    <>
+      <ul className="list balances">
+        {props.members.map((member) => {
+          const amount = owedBy(props.balances, member.id)
+          return (
+            <li key={member.id} className="balance-row">
+              <span>{member.displayName}</span>
+              {amount > 0 ? (
+                <span className="owes">owes {formatRupees(amount)}</span>
+              ) : amount < 0 ? (
+                <span className="owed">is owed {formatRupees(-amount)}</span>
+              ) : (
+                <span className="muted">settled up</span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      {settlements.length === 0 ? (
+        <p className="muted">Everyone is settled up.</p>
+      ) : (
+        <>
+          <h3>To settle up</h3>
+          <ul className="list">
+            {settlements.map((s) => (
+              <li key={`${s.from}-${s.to}`} className="settlement">
+                {name(s.from)} pays {name(s.to)} <strong>{formatRupees(s.amount)}</strong>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Entries
+
+// What an entry is worth to a reader: the spending in it, or else the sum
+// of what moved one way.
+const amountOf = (entry: Entry): number => {
+  const spending = entry.postings.filter((p) => p.account.startsWith("Expenses:"))
+  if (spending.length > 0) return spending.reduce((sum, p) => sum + p.amount, 0)
+  return entry.postings.filter((p) => p.amount > 0).reduce((sum, p) => sum + p.amount, 0)
+}
+
+// "Asha paid; Asha ₹1,000.00, Ravi ₹1,000.00": member postings by sign.
+const whoOf = (entry: Entry, name: Names): string => {
+  const members = entry.postings.filter((p) => p.memberId !== null && p.account.startsWith("Assets:Members:"))
+  const paid = members.filter((p) => p.amount < 0).map((p) => name(p.memberId))
+  const shares = members.filter((p) => p.amount > 0).map((p) => `${name(p.memberId)} ${formatRupees(p.amount)}`)
+  return [paid.length > 0 ? `${paid.join(", ")} paid` : "", shares.length > 0 ? `split: ${shares.join(", ")}` : ""]
+    .filter((s) => s !== "")
+    .join(" · ")
+}
+
+const ReverseForm = (props: { readonly onReverse: (reason: string) => Promise<void>; readonly onCancel: () => void }) => {
+  const [reason, setReason] = useState("")
+  const { busy, error, run } = useAction()
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void run(() => props.onReverse(reason.trim()))
+  }
+  return (
+    <form className="stack inline-form" onSubmit={submit} aria-label="Reverse entry">
+      <label>
+        Why reverse it?
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Entered twice" required autoFocus />
+      </label>
+      <ErrorText error={error} />
+      <div className="row">
+        <button type="submit" className="danger" disabled={busy}>
+          Reverse
+        </button>
+        <button type="button" onClick={props.onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+const EntriesView = (props: {
+  readonly entries: ReadonlyArray<Entry>
+  readonly name: Names
+  readonly onReverse: (entry: Entry, reason: string) => Promise<void>
+}) => {
+  const [reversing, setReversing] = useState<string | undefined>(undefined)
+  if (props.entries.length === 0) return <p className="muted">No expenses yet.</p>
+  const reversed = new Set(props.entries.flatMap((e) => (e.reversesId === null ? [] : [e.reversesId])))
+  const seqOf = (id: string | null) => props.entries.find((e) => e.id === id)?.seq
+  return (
+    <ul className="list entries">
+      {[...props.entries].reverse().map((entry) => (
+        <li key={entry.id} className={reversed.has(entry.id) ? "entry is-reversed" : "entry"}>
+          <div className="entry-line">
+            <span className="entry-title">
+              <span className="muted">#{entry.seq}</span> {entry.payee}
+            </span>
+            <span className="amount">{formatRupees(amountOf(entry))}</span>
+          </div>
+          <div className="muted small">
+            {entry.date}
+            {entry.kind === "reversal"
+              ? ` · reverses #${seqOf(entry.reversesId) ?? "?"}: ${entry.reason ?? ""}`
+              : ` · ${whoOf(entry, props.name)}`}
+            {reversed.has(entry.id) && " · reversed"}
+          </div>
+          {entry.kind !== "reversal" && !reversed.has(entry.id) && (
+            reversing === entry.id ? (
+              <ReverseForm
+                onReverse={async (reason) => {
+                  await props.onReverse(entry, reason)
+                  setReversing(undefined)
+                }}
+                onCancel={() => setReversing(undefined)}
+              />
+            ) : (
+              <button type="button" className="link small" onClick={() => setReversing(entry.id)}>
+                Reverse
+              </button>
+            )
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Members
+
+const AddMember = (props: { readonly spaceId: string; readonly onAdded: () => void }) => {
+  const [displayName, setDisplayName] = useState("")
+  const [handle, setHandle] = useState("")
+  const [handleTouched, setHandleTouched] = useState(false)
+  const { busy, error, run } = useAction()
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    void run(async () => {
+      await api.addMember(props.spaceId, handle.trim(), displayName.trim())
+      setDisplayName("")
+      setHandle("")
+      setHandleTouched(false)
+      props.onAdded()
+    })
+  }
+  return (
+    <form className="stack add-member" onSubmit={submit} aria-label="Add member">
+      <h3>Add a member</h3>
+      <div className="row wrap">
+        <label className="grow">
+          Name
+          <input
+            value={displayName}
+            onChange={(e) => {
+              setDisplayName(e.target.value)
+              if (!handleTouched) setHandle(slugify(e.target.value))
+            }}
+            placeholder="Ravi Kumar"
+            required
+          />
+        </label>
+        <label className="grow">
+          Handle
+          <input
+            value={handle}
+            onChange={(e) => {
+              setHandle(e.target.value)
+              setHandleTouched(true)
+            }}
+            placeholder="ravi"
+            required
+          />
+        </label>
+      </div>
+      <ErrorText error={error} />
+      <button type="submit" disabled={busy}>
+        Add member
+      </button>
+    </form>
+  )
+}
+
+const InviteLink = (props: { readonly spaceId: string; readonly member: Member }) => {
+  const [link, setLink] = useState<string | undefined>(undefined)
+  const { busy, error, run } = useAction()
+  if (link !== undefined) {
+    return (
+      <div className="invite">
+        <input readOnly value={link} aria-label={`Invite link for ${props.member.displayName}`} onFocus={(e) => e.target.select()} />
+        <button type="button" onClick={() => void navigator.clipboard?.writeText(link)}>
+          Copy
+        </button>
+        <p className="muted small">Send this link to {props.member.displayName}. It works once.</p>
+      </div>
+    )
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="link small"
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            const { token } = await api.invite(props.spaceId, props.member.id, props.member.email)
+            setLink(`${window.location.origin}/claim/${encodeURIComponent(token)}`)
+          })}
+      >
+        Invite
+      </button>
+      <ErrorText error={error} />
+    </>
+  )
+}
+
+const MembersView = (props: {
+  readonly spaceId: string
+  readonly members: ReadonlyArray<Member>
+  readonly user: SessionUser
+  readonly onAdded: () => void
+}) => (
+  <>
+    <ul className="list">
+      {props.members.map((member) => (
+        <li key={member.id} className="member">
+          <div>
+            <span>{member.displayName}</span> <span className="muted small">@{member.handle}</span>
+            {member.userId === props.user.id ? (
+              <span className="tag">you</span>
+            ) : member.userId !== null ? (
+              <span className="tag">joined</span>
+            ) : null}
+          </div>
+          {member.userId === null && <InviteLink spaceId={props.spaceId} member={member} />}
+        </li>
+      ))}
+    </ul>
+    <AddMember spaceId={props.spaceId} onAdded={props.onAdded} />
+  </>
+)
+
+// ---------------------------------------------------------------------------
+// History: the command log of the space (D40)
+
+const describe = (row: HistoryRow): string => {
+  const input = (row.input ?? {}) as Record<string, unknown>
+  const form = (input.form ?? {}) as Record<string, unknown>
+  switch (row.name) {
+    case "space.create":
+      return `created ${String(input.name ?? "the space")}`
+    case "module.enable":
+      return `turned on ${String(input.module ?? "a module")}`
+    case "ledger.open":
+      return "opened the books"
+    case "member.add":
+      return `added ${String(input.displayName ?? "a member")}`
+    case "role.grant":
+      return `gave someone the ${String(input.role ?? "")} role`
+    case "role.revoke":
+      return `took away someone's ${String(input.role ?? "")} role`
+    case "invite.create":
+      return "made an invite"
+    case "invite.claim":
+      return "joined with an invite"
+    case "invite.revoke":
+      return "revoked an invite"
+    case "entry.record":
+      return `recorded ${String(form.payee ?? "an entry")}${typeof form.amount === "number" ? `, ${formatRupees(form.amount)}` : ""}`
+    case "entry.reverse":
+      return `reversed an entry: ${String(input.reason ?? "")}`
+    default:
+      return row.name
+  }
+}
+
+const HistoryView = (props: { readonly rows: ReadonlyArray<HistoryRow>; readonly members: ReadonlyArray<Member> }) => {
+  const who = (row: HistoryRow): string => {
+    const userId = row.actor._tag === "user" ? row.actor.userId : row.actor._tag === "agent" ? row.actor.onBehalfOf : null
+    const member = props.members.find((m) => m.userId !== null && m.userId === userId)
+    const name = member?.displayName ?? (row.actor._tag === "system" ? "Egre" : "Someone")
+    return row.actor._tag === "agent" ? `An agent for ${name}` : name
+  }
+  // Nested commands (a module turned on by space.create) are part of their parent.
+  const rows = [...props.rows].filter((r) => r.parentId === null).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+  return (
+    <ul className="list history">
+      {rows.map((row) => (
+        <li key={row.id}>
+          <span className="muted small">{new Date(row.startedAt).toLocaleString()}</span>
+          <div>
+            {who(row)} {describe(row)}
+            {row.status === "failed" && <span className="tag warn">failed</span>}
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// The page
+
+const downloadJournal = async (ledgerId: string, slug: string) => {
+  const { journal } = await api.journal(ledgerId)
+  const url = URL.createObjectURL(new Blob([journal], { type: "text/plain;charset=utf-8" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `${slug}.journal`
+  document.body.append(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
+const Books = (props: {
+  readonly spaceId: string
+  readonly ledgerId: string
+  readonly slug: string
+  readonly user: SessionUser
+}) => {
+  const { spaceId, ledgerId } = props
+  const [members, reloadMembers] = useLoad(() => api.members(spaceId), [spaceId])
+  const [balances, reloadBalances] = useLoad(() => api.balances(ledgerId), [ledgerId])
+  const [entries, reloadEntries] = useLoad(() => api.entries(ledgerId), [ledgerId])
+  const [showHistory, setShowHistory] = useState(false)
+  const [history, reloadHistory] = useLoad(
+    () => (showHistory ? api.history(spaceId) : Promise.resolve([])),
+    [spaceId, showHistory],
+  )
+  const [adding, setAdding] = useState(false)
+  const download = useAction()
+
+  const memberList = members.state === "ready" ? members.value : []
+  const name = namesOf(memberList)
+  const reloadMoney = () => {
+    reloadBalances()
+    reloadEntries()
+    reloadHistory()
+  }
+
+  return (
+    <>
+      <Insights ledgerId={ledgerId} members={memberList} version={entries} />
+      <Section title="Balances" loaded={balances}>
+        {(value) => <BalancesView balances={value} members={memberList} />}
+      </Section>
+
+      {adding ? (
+        <ExpenseForm
+          ledgerId={ledgerId}
+          members={memberList}
+          user={props.user}
+          onRecorded={() => {
+            setAdding(false)
+            reloadMoney()
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      ) : (
+        <button type="button" className="primary wide" onClick={() => setAdding(true)} disabled={memberList.length === 0}>
+          Add an expense
+        </button>
+      )}
+
+      <ImportPanel ledgerId={ledgerId} members={memberList} onAccepted={reloadMoney} />
+
+      <Section title="Expenses" loaded={entries}>
+        {(value) => (
+          <EntriesView
+            entries={value}
+            name={name}
+            onReverse={async (entry, reason) => {
+              await api.reverse(ledgerId, entry.id, reason)
+              reloadMoney()
+            }}
+          />
+        )}
+      </Section>
+
+      <Section title="Members" loaded={members}>
+        {(value) => (
+          <MembersView
+            spaceId={spaceId}
+            members={value}
+            user={props.user}
+            onAdded={() => {
+              reloadMembers()
+              reloadBalances()
+              reloadHistory()
+            }}
+          />
+        )}
+      </Section>
+
+      <section className="card" aria-label="History">
+        <header className="card-head">
+          <h2>History</h2>
+          <button type="button" className="link" onClick={() => setShowHistory(!showHistory)}>
+            {showHistory ? "Hide" : "Show"}
+          </button>
+        </header>
+        {showHistory &&
+          (history.state === "ready" ? (
+            <HistoryView rows={history.value} members={memberList} />
+          ) : history.state === "failed" ? (
+            <p className="muted">{history.status === 403 ? "Only the organizers can see this for now." : history.error}</p>
+          ) : (
+            <p className="muted">Loading…</p>
+          ))}
+        <p>
+          <a
+            href={`/v1/ledgers/${ledgerId}/journal`}
+            onClick={(e) => {
+              e.preventDefault()
+              void download.run(() => downloadJournal(ledgerId, props.slug))
+            }}
+          >
+            Download journal
+          </a>{" "}
+          <span className="muted small">(for ledger or hledger)</span>
+        </p>
+        <ErrorText error={download.error} />
+      </section>
+    </>
+  )
+}
+
+export const SpacePage = (props: { readonly spaceId: string; readonly user: SessionUser }) => {
+  const [details] = useLoad(() => api.space(props.spaceId), [props.spaceId])
+  if (details.state === "loading") return <p className="muted">Loading…</p>
+  if (details.state === "failed") {
+    return (
+      <>
+        <p className="error">{details.status === 403 ? "This event is not one of yours." : details.error}</p>
+        <Link to="/">Back to my events</Link>
+      </>
+    )
+  }
+  const { space, modules } = details.value
+  const ledger = modules.accounting
+  return (
+    <>
+      <p className="crumbs">
+        <Link to="/">My events</Link>
+      </p>
+      <h1>
+        {space.name} <span className="tag">{space.kind === "event" ? "Event" : "Group"}</span>
+      </h1>
+      {ledger === undefined ? (
+        <p className="muted">This space keeps no books.</p>
+      ) : (
+        <Books spaceId={space.id} ledgerId={ledger.id} slug={space.slug} user={props.user} />
+      )}
+    </>
+  )
+}

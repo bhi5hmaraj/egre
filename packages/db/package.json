@@ -1,0 +1,19 @@
+{
+  "name": "@egre/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "dependencies": {
+    "effect": "4.2.1",
+    "@effect/sql-pg": "4.2.1",
+    "@egre/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "12.2.2",
+    "@types/node": "22.19.3"
+  }
+}

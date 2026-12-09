@@ -1,0 +1,21 @@
+name: modular prototype
+model_file: ./fga.mod
+tuples:
+  - {user: space:coorg, relation: space, object: ledger:coorg-books}
+  - {user: user:asha, relation: owner, object: space:coorg}
+  - {user: member:ravi#user, relation: participant, object: space:coorg}
+  - {user: user:ravi, relation: user, object: member:ravi}
+  - {user: space:coorg, relation: space, object: member:ravi}
+  - {user: ledger:coorg-books#participant, relation: expense_viewer, object: ledger:coorg-books}
+tests:
+  - name: core roles reach the module's ledger
+    check:
+      - user: user:asha
+        object: ledger:coorg-books
+        assertions: {can_record_money: true, can_view_expenses: true}
+      - user: user:ravi
+        object: ledger:coorg-books
+        assertions: {can_record_money: false, can_view_expenses: true}
+      - user: user:ravi
+        object: space:coorg
+        assertions: {can_manage_members: false, participant: true}

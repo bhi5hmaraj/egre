@@ -8,9 +8,11 @@ Each decision has a number that other documents refer to, and a status:
 
 A decision never changes in place. A new decision replaces it, and the old one stays as a record.
 
+> **Paths that moved.** Decisions are records and are not edited, so some links below point at files that have since moved. The permission model that D7 and D47 link to as `authz/model.fga` now lives in [../fga.mod](../fga.mod), which lists the core's file ([../packages/authz/core.fga](../packages/authz/core.fga)) and each module's, such as [../modules/accounting/accounting.fga](../modules/accounting/accounting.fga); its tests are [../fga.tests.yaml](../fga.tests.yaml). The ledger core named as `packages/ledger` is now `modules/accounting/src/ledger` (D75, D76).
+
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D78), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -422,7 +424,7 @@ Bills, generated receipts and uploaded statements are stored in Railway's bucket
 
 ### D30. Authentication with Better Auth
 
-Proposed · 2026-12-07
+Proposed · 2026-12-07 · Revisited by D77 (Clerk later)
 
 **Context.** Many participants join one event and rarely return, so a price per monthly active user adds up. Sign-in must work the same on the web and in a mobile app (D19). People need to be able to sign in with email and Google, and later with a phone number.
 
@@ -1146,7 +1148,7 @@ The coverage check fails if any of these are missing. This replaces "every comma
 
 ### D65. How the tests run
 
-Accepted · 2026-12-07
+Accepted · 2026-12-07 · The "Real services" line is superseded by D72
 
 - **Runner.** `@effect/vitest`. Effect code is tested with `it.effect`. Properties over single values use `it.effect.prop` with generators from the D59 schemas, so test inputs always match the real types.
 - **Real services.** Postgres and OpenFGA run in containers through Testcontainers, started once for a test file with `it.layer`.
@@ -1190,6 +1192,210 @@ The reference model (D63) is the first draft of a formal specification. When the
 3. **Alloy**, maybe, for permission properties across every visibility policy. For example: no participant sees another participant's contributions unless the owner allowed it. `fga model test` checks only the cases that someone wrote down.
 
 **Revisit** after the first release, or earlier if a concurrency bug shows that the model tests miss a class of errors.
+
+### D72. Test containers start once per run
+
+Accepted · 2026-12-08 · Supersedes the "Real services" line of D65
+
+**Context.** Starting Postgres and OpenFGA once per test file cost seconds per file. The first harness also left a Postgres container behind that nothing removed.
+
+**Chosen.** `spec/globalSetup.ts` starts one Postgres and one OpenFGA container for the whole run, builds the migrated template database once, and passes their addresses to the test files. Isolation is unchanged: each test still gets its own database and its own OpenFGA store (D65). Testcontainers' Ryuk removes the containers when the run ends. The OpenFGA image is pinned to an exact version.
+
+**Cost.** A test file cannot pick a different Postgres or OpenFGA version.
+
+---
+
+## Scope
+
+### D73. Egre stays about money; people and events form a shared core
+
+Superseded by D75 · 2026-12-08
+
+**Context.** We also want an alternative to Swapcard: an event app with an agenda, a directory of attendees, matchmaking, meeting booking, messages and check-in. The question is whether Egre should grow into that, or stay about money.
+
+| Option | For | Against |
+|---|---|---|
+| Build the event app inside Egre's first release | One product, one sign-in | A large surface that does nothing for reconciling the retreat (D49). Money needs exact, audited books; an event app needs live updates, mobile polish and moderation. Each would slow the other |
+| A separate product with its own people, roles and invites | Clean apart | Two copies of members, roles, invites and the audit trail, which then drift apart |
+| **Egre stays about money. Events, members, roles, invites, the command catalog and the audit trail become a core that does not assume books, so an event app can be built on it later** | The first release stays small. The parts both products need are built once. Ticketing is the natural bridge: it creates the charges that Egre's books already record | The core needs a little care now so that it does not depend on the books |
+
+**Chosen.** The third option.
+
+- Until the retreat reconciles, the books are the only product module.
+- A space (an event or a group) owns its members, roles and invites. Its books are a ledger that belongs to the space (D74). The work is planned in [plans/space-ledger-split.md](plans/space-ledger-split.md).
+- Whether to build the event app is decided after the retreat, with real users.
+
+**Cost.** One refactor before the core grows, while the code is still small.
+
+### D74. A space owns people; a ledger owns money
+
+Accepted · 2026-12-08
+
+**Context.** Today a ledger holds both the people (members, roles, invites) and the books. An event app would need the people without the books (D73).
+
+| Option | For | Against |
+|---|---|---|
+| Keep one ledger for both | No change | Every future feature for people depends on the books |
+| Rename ledger to event and keep one table | Small change | A group of flatmates is not an event. The books and the people still cannot change apart |
+| **A `space` owns members, the people roles and invites. A `ledger` belongs to one space and owns entries, postings, the money roles and visibility** | Each piece of state has one owner. An event app adds commands on spaces and never touches the books | Two ids where there was one. A posting's member must belong to the space of the posting's ledger, and the database must check that |
+
+**Chosen** (proposed until a person agrees). The third option:
+
+- **Space:** a table `spaces` (id, org, kind event or group, slug, name, status). Members and invites move from the ledger to the space.
+- **Ledger:** the table `ledgers` keeps the books, the entry counter and the currency, with `space_id`. One ledger per space for now.
+- **Roles:** owner, organizer and participant are relations on the space. Treasurer, auditor and the visibility settings stay on the ledger, and the ledger inherits owner, organizer and participant from its space. The app's three roles (D46) map as before: admin is organizer on the space plus treasurer on the ledger.
+- **Commands:** `space.create` replaces `event.create` and creates the space and its ledger. Commands about people take a `spaceId`; commands about money take a `ledgerId`.
+- **Name:** "space" is the working name in code. Screens say "event" or "group".
+
+**Cost.** A refactor that touches every package and many tests. It is cheapest now, before the first release.
+
+---
+
+### D75. Egre is a platform for coordination; accounting is its first module
+
+Accepted · 2026-12-08 · Supersedes D73
+
+**Context.** Groups coordinate more than money: who is in, who does what, when things happen, what was decided, who paid. We also want an event app like Swapcard. D73 kept Egre to money and put people and events in a shared core. The better frame is the other way round: Egre is the coordination platform, and money is the first thing built on it.
+
+| Option | For | Against |
+|---|---|---|
+| Egre is an accounting app (D73) | Narrow, clear | Each new need, such as an agenda or tasks, either bends the accounting app or becomes a second product with its own people, roles and audit trail |
+| One large app with every feature in one codebase, no boundaries | Fast to start | Features reach into each other's tables. The books' guarantees get harder to keep as unrelated code grows around them |
+| **A core for coordination, plus modules. Accounting is the first module** | The core is built once: spaces, people, roles, invites, commands, permissions, the audit trail and agent access. A module adds one capability and cannot weaken another module's guarantees. Agents can write a new module against a fixed contract (D45) | A module contract to design and keep. Some work moves to the boundary between the core and a module |
+
+**Chosen.** The third option.
+
+- **The core** owns spaces (D74), members, roles on spaces, invites, sign-in, the command catalog and `dispatch`, the permission outbox, the command log, row changes and MCP.
+- **Modules** add commands, tables, permission relations, routes and tests through one contract (D76). The first is **accounting**: ledgers, entries, postings, balances, the Ledger export, and the treasurer and auditor roles.
+- **Later modules** might be an event app (agenda, directory, meetings), registration and ticketing, tasks, and decisions. Each is decided when a real group needs it. The first release still only reconciles the retreat (D49).
+- **Modules are first-party and compiled in.** Each lives in this repository and is reviewed like other code. Modules loaded at run time, or written by third parties, need sandboxing and a separate review. They are not planned.
+
+**Cost.** The boundary has to be kept: the core must not depend on a module, and a module must not reach into another module's tables. D76 makes the boundary checkable.
+
+### D76. The module contract
+
+Accepted · 2026-12-08
+Built · 2026-12-08: "spaces turn modules on". A space lists its modules in `space_modules`. `space.create` turns on the app's defaults (accounting) or the modules named, and `module.enable` turns one on later; each runs the module's `enable` command through nested dispatch, in the same transaction, with a log row that names its parent.
+
+**Context.** A module must plug into every part of the core that a command touches: the catalog, the database, the permission model, the HTTP and MCP edges, and the tests. If each module wires itself in by hand, the wiring differs and the guarantees of the core (D36 to D41) can be skipped.
+
+**Chosen.** A module is a package under `modules/<id>/` that exports one value:
+
+```ts
+interface EgreModule {
+  readonly id: string                          // "accounting": a slug, also its Postgres schema
+  readonly commands: ReadonlyArray<AnyCommand> // added to the catalog (D36)
+  readonly migrations: URL                     // SQL files, run after the core's
+  readonly authz: URL                          // an OpenFGA module file (schema 1.2)
+  readonly api: ModuleApi                      // an HttpApiGroup and its handlers
+  readonly layer: Layer<ModuleServices, never, CoreServices> // services its commands use
+}
+```
+
+The app composes the core with a list of modules. The rules:
+
+- **Dependencies point one way.** A module imports the core's packages, never another module. The core never imports a module. A test reads every `package.json` and fails on a wrong dependency (D69).
+- **Commands.** Each module owns its nouns, such as `entry` and `ledger` for accounting. Composing the catalog fails at startup if two modules register the same name. The command log records each command's module.
+- **Effect tags stay general (D37).** `post` means "appends to an insert-only record that a module keeps", which for accounting is the books. A module's own services, such as `Books`, are given only to its commands whose tags allow them.
+- **Tables.** A module's tables live in a Postgres schema named after it, such as `accounting.entries`. Its migrations attach the core's audit trigger, the command check (D40) and insert-only grants (D41) to its tables. A module reads another module's data only through that module's commands.
+- **Permissions.** A module's `.fga` file declares its types, such as `ledger`, and may extend core types, such as `extend type space` to add `treasurer`. `fga.mod` lists the core file and every module's file. A prototype showed that both `fga model test` and the model loader in `@egre/authz` accept this.
+- **Spaces turn modules on.** A space lists its modules. Commands of a module that is off in a space fail with `Forbidden`. Accounting is on by default.
+- **Calling another module.** A command may run another module's command through `dispatch`. That run is a nested command in the same transaction, with its own command id and log row (D40).
+- **Tests.** A module brings its model commands (D64), its database guards and its scenarios. The model-based test runs the core with every module.
+
+**Cost.** Everything in a module goes through the contract, even when a direct call would be shorter.
+
+---
+
+### D77. Keep sign-in minimal; move to Clerk later
+
+Accepted · 2026-12-08 · Revisits D30
+
+**Context.** Better Auth (D30) means we run sign-in ourselves: email verification, delivery, abuse protection. None of that helps reconcile the first retreat (D49).
+
+**Chosen.** Keep today's Better Auth email and password sign-in as it is, and do no more sign-in work on it: no email verification, no OTP, no Google. When real people outside the team sign in, move to Clerk.
+- Every Egre table keeps referring to our own user ids, and the edge turns a session into our user (`Session`), so the move touches only the edge.
+- Until then, no real invite is sent to an outside email (TD11).
+
+**Revisit if** Clerk's price per monthly active user becomes a real cost (D30's reason).
+
+### D78. AI import reads files with Gemini
+
+Accepted · 2026-12-09 · Revisits the model choice in [bank-import.md](bank-import.md)
+
+**Context.** AI import (D9) sends an uploaded PDF to a model and gets back rows for drafts (D39). It was built on Claude. The person chose Gemini.
+
+**Chosen.** The `Extractor` service calls Gemini's `generateContent` REST API with plain `fetch`: the PDF inline, a JSON schema for the answer, `GEMINI_API_KEY`, and `GEMINI_MODEL` (default `gemini-2.5-flash`). No SDK, so no new dependency.
+- Uploaded files now go to Google. What D9 and bank-import.md say about masking before anything leaves Egre still holds, and is not built yet (TD39).
+- The provider stays behind `Extractor`, so changing it again touches one file and its live test.
+
+**Revisit if** extraction quality on the eval set (bank-import.md) is worse than another model's at a similar price.
+
+## How agents build Egre
+
+These decisions adopt the working practices of [pstack](https://github.com/cursor/plugins/tree/main/pstack), a set of agent skills from the Cursor plugins repository, where they fit Egre. pstack's own principles are named in brackets.
+
+### D68. An unattended run states its exit condition and keeps a decision log
+
+Accepted · 2026-12-07
+
+**Context.** Agents build parts of Egre overnight, several at a time, while nobody watches. In the morning a person must be able to tell what was done, why, and whether it works, without reading every transcript. A run without a stated end either stops too early or drifts.
+
+**Chosen.**
+
+- Before the first step, the run writes its exit condition as something a command can check, such as "`pnpm typecheck` and `pnpm test` pass on the branch, and the Coorg scenario passes over HTTP". The run stops only when that holds, or at a real dead end, which it reports. It never weakens the condition to finish (pstack: autonomous run).
+- The run keeps one decision log, `.audit/<run>.tsv`: one row per decision or checkpoint, with the columns `ts`, `phase`, `decision`, `why`, `evidence` and `result`. Evidence is a pointer: a commit, a `file:line`, a test command. The log is append-only, and a wrong row is corrected by a later row (pstack: show me your work). This is the same rule as the books (D11).
+- The log of an unattended run is committed with the work, because the person reviewing needs it to trust the result.
+- Work is cut into small units, each ending in a check, and the next unit starts only when the check passes (pstack: sequence work into verifiable units).
+
+**Cost.** Writing the log takes a little time in each step.
+
+### D69. A lesson becomes structure, not more text
+
+Accepted · 2026-12-07
+
+**Context.** The same mistake, made twice by agents, usually leads to another line in `CLAUDE.md`. Agents skim long instructions, so the line does not stop the third mistake.
+
+**Chosen.** When a rule can be enforced, it is enforced, in this order of preference (pstack: encode lessons in structure):
+
+1. **The design makes the mistake impossible.** Examples: Postgres refuses unbalanced and changed entries (D41); commands only get the services their effect tags allow (D37).
+2. **Types, lint or CI catch it.** Examples: branded ids, the Effect language service, and a CI job that runs the type check, the tests and `fga model test` on every push.
+3. **A test catches it.** Example: a test fails when a command in the catalog has no model command (D64).
+4. **Only then a line in `CLAUDE.md`,** with an example of the mistake.
+
+When the fix is structural, the instruction it replaces is removed.
+
+**Cost.** Structural checks take longer to write than a sentence.
+
+### D70. The lead fixes the shape; workers build to it
+
+Accepted · 2026-12-07
+
+**Context.** Several agents building at once is faster only if they do not collide. Two agents that each invent a shape for the same thing produce work that does not fit together.
+
+**Chosen.**
+
+- Before workers start, the lead agent writes the shared shapes: types, service signatures and module boundaries. It considers two shapes and picks the one where each piece of state has one owner and callers need to know least (pstack: architect, foundational thinking).
+- Work is split along files and layers that do not overlap. Work that is tightly coupled goes to one worker. Where two workers would write the same thing, the target is split first.
+- Shapes that a worker had to invent are moved to `packages/domain` by the lead, and their callers are moved in the same step. No old copy stays behind (pstack: migrate callers then delete legacy APIs).
+- A fix round goes to a fresh worker, with the original brief, the earlier report and the branch.
+- The lead reviews every diff and writes its own summary. A worker's report is a claim, not evidence.
+
+**Cost.** Workers wait while the lead writes the shapes.
+
+### D71. Done means proven on the real surface
+
+Accepted · 2026-12-07
+
+**Context.** "It compiles" and "the worker said the tests pass" are proxies. Egre's promises are about the running system: the books balance, people see only what they may, and a real story works.
+
+**Chosen.**
+
+- A slice is done when its checks pass against the real thing: the real Postgres and OpenFGA in tests (D65), and at least one scenario run over HTTP against a started server (pstack: prove it works).
+- Before a slice is handed to a person, adversarial reviewers try to break it. A finding counts only if it comes with a command that shows the failure. Findings without a run are dropped (pstack: interrogate).
+- A test is kept only if it would fail when the behaviour breaks and would pass when only the internals change. Tests check error tags, not messages (pstack: test behaviour, not implementation; see D62).
+
+**Cost.** Each slice ends with a review round that can take as long as a worker.
 
 ---
 

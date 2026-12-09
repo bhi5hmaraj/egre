@@ -10,6 +10,12 @@
 
 Two people can also share expenses without a group; Egre keeps a hidden two-person group for them.
 
+## Spaces and modules
+
+A group or an event is a **space** (D74). The space owns its people, their roles, its invites and its history, whatever the group does together. What it does comes from **modules** (D75, D76). A new space turns on the app's default modules in the same call, and the app turns on accounting by default, so an event has its books from the start. The space's owner can turn on another module later. Money is the first module: turning on accounting opens the space's books, a **ledger**, and everything below about money happens in that ledger. A later module, such as schedules or tasks, uses the same people and roles.
+
+In the API, people are under `/v1/spaces/{spaceId}/...` and money is under `/v1/ledgers/{ledgerId}/...`.
+
 ## Features
 
 ### Everything an expense-splitting app does
@@ -71,10 +77,13 @@ Every view is built from the viewer's projection of the books ([authz.md § How 
 
 | View | Shows | Best for |
 |---|---|---|
+| **Insights** | Tiles for what was collected, spent and left and how many people; spending by category and by day or week; each member's net, owes or is owed; and where the money came from and went, as two bars of the same total | The first look at an event's money, at the top of its page. Built: the other views are not yet |
 | **Sankey** | Sources (tickets, contributions, donations, people who fronted money) → holders (custody, bank) → categories → sub-groups | Where an event's money came from and went. The main transparency view |
 | **Bipartite graph** | People on one side and entries on the other. An edge is a person funding or consuming an entry, as thick as its amount | Following one person or one category; it scales to large events |
 | **Hypergraph** | Each entry is a hull around its people, with an arrow from payers to consumers | Small groups, and explaining one balance |
 | **Debt graph** | Who owes whom, before and after simplifying, with the change animated | Settling up |
+
+**Insights** come from one read, `GET /v1/ledgers/{ledgerId}/insights`, summed in Postgres from the posted entries ([accounting.md § Insights](accounting.md#insights)), so every number traces back to entries and a reversal leaves no trace. The charts are plain SVG drawn by the app, each with a tooltip on hover or focus and a table view. Because the read lists each member's position, only those who see member detail get it; an event's participants see "Only the organizers can see this for now" (TD14).
 
 The bipartite graph is the incidence graph of the hypergraph: the same data, drawn two ways. All views share filters (period, category, sub-group, person) and a time scrubber that replays the books entry by entry.
 

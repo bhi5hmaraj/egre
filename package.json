@@ -1,0 +1,30 @@
+{
+  "name": "egre",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "prepare": "effect-language-service patch",
+    "build": "pnpm --filter @egre/web build",
+    "start": "NODE_ENV=production node apps/api/src/main.ts",
+    "dev:web": "pnpm --filter @egre/web dev",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:nightly": "EGRE_NIGHTLY=1 vitest run",
+    "test:e2e": "pnpm build && vitest run --config spec/e2e/vitest.config.ts",
+    "test:authz": "fga model test --tests fga.tests.yaml"
+  },
+  "devDependencies": {
+    "@effect/language-service": "0.87.5",
+    "@effect/vitest": "4.2.1",
+    "@types/node": "22.19.3",
+    "fast-check": "4.11.0",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2",
+    "testcontainers": "12.2.2",
+    "@testcontainers/postgresql": "12.2.2"
+  }
+}

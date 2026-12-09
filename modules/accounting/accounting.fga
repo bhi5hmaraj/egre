@@ -1,0 +1,88 @@
+module accounting
+
+# The accounting module's permissions (D75, D76): ledgers and what is in them.
+
+# What a space gets from accounting. An org's finance people audit the books
+# of every space in the org: a ledger cannot follow two links (space, then
+# org), so the space passes it on. The space links back to its ledger, so
+# that the ledger's roles can be read on the space, as the command log does
+# (D50).
+extend type space
+  relations
+    define finance: finance from org
+    define ledger: [ledger]
+    define treasurer: treasurer from ledger
+    define auditor: auditor from ledger
+
+# The books of one space (D74). Owner, organizer and participant are the
+# space's roles, read through the ledger's space. Treasurer, auditor and the
+# visibility settings belong to the ledger. The space's admins (D46) are its
+# treasurers.
+type ledger
+  relations
+    define space: [space]
+
+    # Roles
+    define owner: owner from space
+    define organizer: organizer from space
+    define participant: participant from space
+    define treasurer: [user] or admin from space
+    define auditor: [user, user with before_expiry] or finance from space
+
+    # Visibility. The owner sets the policy by writing or deleting tuples on
+    # these relations. A userset such as ledger:x#participant grants a whole
+    # role, and user:* makes the summary public.
+    #   Event default: expense_viewer @ ledger:x#participant
+    #   Group default: also member_detail_viewer @ ledger:x#participant
+    define summary_viewer: [ledger#participant, user:*] or expense_viewer
+    define expense_viewer: [ledger#participant] or organizer or treasurer or auditor
+    define member_detail_viewer: [ledger#participant, ledger#organizer] or treasurer or auditor
+
+    # Actions
+    define can_view_summary: summary_viewer
+    define can_view_expenses: expense_viewer
+    define can_view_member_detail: member_detail_viewer
+    define can_submit_expense: participant or organizer or treasurer
+    define can_approve_expense: organizer or treasurer
+    define can_record_money: treasurer
+    define can_change_visibility: owner
+    define can_issue_receipt: treasurer
+    # Upload a statement, receipt or invoice for the AI import (D9).
+    define can_import_statement: organizer or treasurer
+    define can_export_full: expense_viewer and member_detail_viewer
+
+# A journal entry. Every entry has a ledger. An entry that spends money or
+# brings it in from outside also has spending_of, which lets expense viewers
+# see it. Entries between the ledger and its members do not.
+type entry
+  relations
+    define ledger: [ledger]
+    define spending_of: [ledger]
+    # People with a member posting on this entry.
+    define party: [user, member#user]
+    define submitter: [user]
+    define can_view: party or submitter or expense_viewer from spending_of or member_detail_viewer from ledger
+    # Whether the viewer sees other people's postings or only their sum.
+    define can_view_all_parties: member_detail_viewer from ledger
+    define can_comment: can_view
+    define can_reverse: can_approve_expense from ledger
+
+# A receipt or a statement issued to one person.
+type receipt
+  relations
+    define ledger: [ledger]
+    define recipient: [user, member#user]
+    define can_view: recipient or member_detail_viewer from ledger
+    define can_void: can_issue_receipt from ledger
+
+# An uploaded bank statement and its rows.
+type bank_import
+  relations
+    define ledger: [ledger]
+    define uploader: [user]
+    define can_view: uploader or treasurer from ledger or auditor from ledger
+    define can_review: treasurer from ledger
+
+condition before_expiry(current_time: timestamp, expires_at: timestamp) {
+  current_time < expires_at
+}
