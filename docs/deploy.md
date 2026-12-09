@@ -61,7 +61,7 @@ Live: the Railway project `egre` (services `Postgres`, `openfga`, `egre`; branch
 | `APP_URL` | yes | `https://${{RAILWAY_PUBLIC_DOMAIN}}`: the app's public origin, with no trailing slash. egre refuses a Clerk token made for any other origin |
 | `CLERK_JWT_KEY` | no | The Clerk app's JWT public key (PEM), from Clerk's dashboard, API keys. With it, egre checks tokens without asking Clerk for its keys |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | no | Sends traces, logs and metrics there (D58) |
-| `GEMINI_API_KEY` | for AI import | A Gemini API key from Google AI Studio. egre reads uploaded PDFs with Gemini (D78, [bank-import.md](bank-import.md)). Without it, egre starts and every import fails with "AI import is not set up" |
+| `GEMINI_API_KEY` | for AI import | A Gemini API key from Google AI Studio. egre reads uploaded PDFs and spreadsheets with Gemini (D78, D80, [bank-import.md](bank-import.md)). Without it, egre starts and every import fails with "AI import is not set up" |
 | `GEMINI_MODEL` | no | The Gemini model for AI import. Default `gemini-2.5-flash` |
 | `EGRE_TEST_EXTRACTOR` | never | `1` swaps Gemini for canned rows, for tests. egre refuses to start with it when `NODE_ENV=production`, on Railway, or with a live Clerk key |
 | `EGRE_TEST_AUTH` | never | `1` lets anyone sign in as anyone by email (`POST /api/test/sign-in`), for tests; no Clerk variable is read then. egre refuses to start with it when `NODE_ENV=production`, on Railway, or with a live Clerk key |

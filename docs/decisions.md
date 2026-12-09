@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D79), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -1321,7 +1321,7 @@ Accepted · 2026-12-08 · Revisits D30 · Revisited by D79 (the move to Clerk)
 
 ### D78. AI import reads files with Gemini
 
-Accepted · 2026-12-09 · Revisits the model choice in [bank-import.md](bank-import.md)
+Accepted · 2026-12-09 · Revisits the model choice in [bank-import.md](bank-import.md) · Revisited by D80 (spreadsheets go as text)
 
 **Context.** AI import (D9) sends an uploaded PDF to a model and gets back rows for drafts (D39). It was built on Claude. The person chose Gemini.
 
@@ -1354,6 +1354,32 @@ Accepted · 2026-12-09 · Revisits D30, D52 and D77
 - A Better Auth account made with someone else's email (TD11, now closed) goes to whoever verifies that email with Clerk. Only the team signed up with Better Auth, so the risk is small.
 
 **Revisit if** Clerk's price per monthly active user becomes a real cost, or a mobile app (D19) needs sign-in that Clerk's Expo SDK cannot give.
+
+### D80. Spreadsheet import
+
+Accepted · 2026-12-09 · Revisits D78 (what is sent to Gemini)
+
+**Context.** Indian banks such as HDFC export statements as `.xls`, and others as `.xlsx` or CSV. AI import (D9, D78) read PDFs only, so a treasurer had to print a spreadsheet to PDF first. Gemini does not take Excel files inline, and a printed spreadsheet loses columns and cuts long rows.
+
+| Option | For | Against |
+|---|---|---|
+| **Turn the spreadsheet into CSV text on the server, and send the text** | Gemini reads exact cell values, not a picture of them. Text is far smaller than a PDF of it. Dates can be written in one unambiguous form first. The same text can feed a bank parser later (bank-import.md, Extract rows) | A library to read Excel, and its risks, on our server |
+| Print it to PDF on the server and send the PDF | One path to Gemini | Needs a renderer (LibreOffice or a browser). Wide sheets are cut, and Gemini reads the numbers back from a picture |
+| Upload it to Gemini's Files API as it is | No parsing on our side | Gemini's document understanding is for PDFs; spreadsheets are not a supported inline type. A second upload step, and the file stays at Google for a while |
+| Ask people to save as CSV | Nothing to build for `.xls` | Every HDFC user would have to, and a CSV saved by Excel still varies by locale |
+
+**Chosen.** Server-side conversion, then text to Gemini.
+- `import.create` takes a PDF, an `.xlsx`, an `.xls` or a CSV file, by its first bytes and its name or media type, and records the file's kind on the import. A Word file, which is a zip or an OLE file as Excel's are, is refused by its name and type. The JSON upload, which agents use, takes a `filename` and a `contentType` as before.
+- The import worker turns a spreadsheet into CSV text: each sheet with data under a `# Sheet: <name>` line, date cells as `YYYY-MM-DD`, and the values of CSV and HTML files left as written. The `Extractor` sends the text as a text part, said to be a spreadsheet export, with the same instructions, answer schema, retries and errors as a PDF.
+- Bounds: at most 5 sheets with data, 5,000 rows and 400 KB of text, and an `.xlsx` whose parts would inflate past 100 MB is refused before it is inflated. A file over the bounds, or one that cannot be read, fails the import with words a person can act on, never with a defect.
+- **SheetJS reads the files, from its own CDN** (`https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz`, pinned with its hash in the lockfile). SheetJS stopped publishing to npm at 0.18.5, and that version has known vulnerabilities (prototype pollution and a regular expression denial of service), fixed in 0.20. Community copies on npm are not SheetJS's own. SheetJS reads the values a file saved: it never runs formulas and never follows external links, and Egre asks it not to parse formulas, HTML or macros either. It is the only library that reads both the old binary `.xls` and `.xlsx`.
+
+**Cost.**
+- A dependency that is not on npm: installing needs `cdn.sheetjs.com`, and `pnpm audit` does not cover it. Updates are by hand.
+- Parsing an untrusted file on the server, in the API process (TD50). Old non-Unicode `.xls`, UTF-16 CSV and password-protected files are not read yet (TD51).
+- Gemini writes at most about 32,000 tokens per answer, a few hundred rows: a statement near the row bound fails with "split it into smaller files", as a long PDF does.
+
+**Revisit if** bank parsers (bank-import.md) read most statements without Gemini, or Gemini takes spreadsheets as they are.
 
 ## How agents build Egre
 
