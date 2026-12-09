@@ -11,12 +11,14 @@ export type Route =
   | { readonly page: "spaces" }
   | { readonly page: "space"; readonly spaceId: string }
   | { readonly page: "claim"; readonly token: string }
+  | { readonly page: "tokens" }
 
 export const routeOf = (path: string): Route => {
   const space = /^\/spaces\/([^/]+)\/?$/.exec(path)
   if (space !== null) return { page: "space", spaceId: decodeURIComponent(space[1]!) }
   const claim = /^\/claim\/([^/]+)\/?$/.exec(path)
   if (claim !== null) return { page: "claim", token: decodeURIComponent(claim[1]!) }
+  if (/^\/tokens\/?$/.test(path)) return { page: "tokens" }
   return { page: "spaces" }
 }
 

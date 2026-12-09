@@ -1,6 +1,7 @@
-// The API as the web app calls it: plain fetch, same origin, so the Better
-// Auth session cookie goes with every request. The types are the JSON shapes
-// of the routes in apps/api/src/Api.ts, written by hand (TD35).
+// The API as the web app calls it: plain fetch, same origin, with the
+// sign-in session token as a Bearer token on every request (D79). The types
+// are the JSON shapes of the routes in apps/api/src/Api.ts and
+// apps/api/src/accountRoutes.ts, written by hand (TD35).
 
 export type SpaceKind = "event" | "group"
 
@@ -118,10 +119,37 @@ export interface ExpenseForm {
   readonly among: ReadonlyArray<{ readonly member: MemberRef; readonly weight: number }>
 }
 
+// GET /api/me: the signed-in person.
 export interface SessionUser {
   readonly id: string
   readonly name: string
   readonly email: string
+}
+
+// GET /api/config: how people sign in. Clerk, or in tests a plain form.
+export type SignInConfig =
+  | { readonly kind: "clerk"; readonly publishableKey: string }
+  | { readonly kind: "test" }
+
+// A personal token for an agent (D52). `token` is only in the answer that
+// made it.
+export interface PersonalToken {
+  readonly id: string
+  readonly name: string
+  readonly createdAt: string
+}
+
+// Where each request gets the session token: Clerk's getToken, or test
+// mode's saved token. Set once the app knows how people sign in.
+let tokenSource: () => Promise<string | null> = () => Promise.resolve(null)
+export const setTokenSource = (source: () => Promise<string | null>): void => {
+  tokenSource = source
+}
+
+// The Authorization header for the signed-in person, if any.
+export const authHeaders = async (): Promise<Record<string, string>> => {
+  const token = await tokenSource()
+  return token === null ? {} : { authorization: `Bearer ${token}` }
 }
 
 // A failure, in words a person can act on.
@@ -172,8 +200,7 @@ const inviteProblems: Record<string, string> = {
   unknown: "This invite link is not valid.",
 }
 
-// The error body of the API (a tagged error) or of Better Auth (a message),
-// in plain words.
+// The error body of the API (a tagged error, or a message), in plain words.
 export const plainWords = (status: number, body: unknown): string => {
   const error = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>
   const message = typeof error.message === "string" ? error.message : undefined
@@ -211,13 +238,14 @@ export const newKey = (): string =>
     : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
 export const request = async <A>(method: string, path: string, body?: unknown): Promise<A> => {
-  const headers: Record<string, string> = { accept: "application/json" }
+  const headers: Record<string, string> = { accept: "application/json", ...(await authHeaders()) }
   if (body !== undefined) headers["content-type"] = "application/json"
   // A retried write returns the first result (D32).
   if (method !== "GET" && path.startsWith("/v1/")) headers["idempotency-key"] = newKey()
   const init: RequestInit = { method, headers, credentials: "same-origin" }
   if (body !== undefined) init.body = JSON.stringify(body)
   const response = await fetch(path, init)
+  if (response.status === 204) return undefined as A
   const text = await response.text()
   const json: unknown = text === "" ? null : JSON.parse(text)
   if (!response.ok) throw new ApiError(plainWords(response.status, json), response.status)
@@ -228,14 +256,16 @@ const get = <A>(path: string) => request<A>("GET", path)
 const post = <A>(path: string, body: unknown) => request<A>("POST", path, body)
 
 export const api = {
-  // Better Auth (D52, D77): email and password, nothing else.
-  session: () =>
-    get<{ readonly user: SessionUser } | null>("/api/auth/get-session").then((s) => s?.user ?? null),
-  signUp: (name: string, email: string, password: string) =>
-    post<{ readonly user: SessionUser }>("/api/auth/sign-up/email", { name, email, password }),
-  signIn: (email: string, password: string) =>
-    post<{ readonly user: SessionUser }>("/api/auth/sign-in/email", { email, password }),
-  signOut: () => post<unknown>("/api/auth/sign-out", {}),
+  // Sign-in (D79): Clerk signs people in; the API knows them by their token.
+  config: () => get<{ readonly signIn: SignInConfig }>("/api/config").then((c) => c.signIn),
+  me: () => get<SessionUser>("/api/me"),
+  // Test mode only: the server has this route only then.
+  testSignIn: (email: string, name: string) =>
+    post<{ readonly token: string; readonly userId: string }>("/api/test/sign-in", { email, name }),
+
+  tokens: () => get<ReadonlyArray<PersonalToken>>("/api/tokens"),
+  createToken: (name: string) => post<PersonalToken & { readonly token: string }>("/api/tokens", { name }),
+  revokeToken: (id: string) => request<void>("DELETE", `/api/tokens/${id}`),
 
   spaces: () => get<ReadonlyArray<SpaceDetails>>("/v1/spaces"),
   space: (spaceId: string) => get<SpaceDetails>(`/v1/spaces/${spaceId}`),

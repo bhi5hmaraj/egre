@@ -3,7 +3,8 @@
 // serves, on its own Postgres database and OpenFGA store (the scenarios'
 // harness). Run with `pnpm test:e2e`, which builds the app first.
 //
-// Asha signs up, creates an event, adds three members, records a ₹3,000
+// Asha signs in (the API runs in test mode, so a plain form stands in for
+// Clerk, D79), creates an event, adds three members, records a ₹3,000
 // dinner split equally among herself, Ravi and Meera, sees that Ravi and
 // Meera each owe ₹1,000, reverses it with a reason, and sees everyone
 // settled. Then she imports a bank statement, edits a draft, accepts two
@@ -11,7 +12,8 @@
 // history, the journal download, and Ravi joining through an invite link.
 // Then she records three expenses in two categories and reads them in
 // Insights; and a second event, seeded like the Coorg retreat through the
-// API, shows the charts with real numbers.
+// API, shows the charts with real numbers. Last, Asha makes a token for an
+// agent and revokes it.
 //
 // Screenshots go to EGRE_SCREENSHOT_DIR (default: <tmp>/egre-screens), at a
 // phone's width and twice its pixel density.
@@ -23,7 +25,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { App, password, Scenario } from "../scenarios/harness.ts"
+import { App, Scenario } from "../scenarios/harness.ts"
 
 // Playwright and Chromium are on the machine, not dependencies of the repo
 // (NODE_PATH, PLAYWRIGHT_BROWSERS_PATH). Its types are not installed either.
@@ -42,13 +44,19 @@ const see = (page: Page, text: string | RegExp) => page.getByText(text).filter({
 const balanceOf = (page: Page, name: string): Promise<string> =>
   page.locator(".balance-row", { hasText: name }).first().innerText()
 
-const signUp = async (page: Page, name: string, email: string, then: string) => {
+// Signs in through test mode's form, which stands in for Clerk's.
+const signIn = async (page: Page, name: string, email: string, then: string) => {
+  await see(page, "Sign in (test mode)")
   await page.getByLabel("Your name").fill(name)
   await page.getByLabel("Email").fill(email)
-  await page.getByLabel("Password").fill(password)
-  await page.getByRole("button", { name: "Sign up" }).click()
+  await page.getByRole("button", { name: "Sign in" }).click()
   await see(page, then)
 }
+
+// The page's session token, which the app keeps in this browser's storage
+// in test mode.
+const sessionOf = (page: Page): Promise<string> =>
+  page.evaluate(() => (globalThis as unknown as { localStorage: { getItem: (key: string) => string } }).localStorage.getItem("egre.testSessionToken"))
 
 const addMember = async (page: Page, displayName: string, handle?: string) => {
   const form = page.getByRole("form", { name: "Add member" })
@@ -80,15 +88,16 @@ const barLabels = (page: Page, chart: string): Promise<Array<string>> =>
 const barText = (page: Page, chart: string, label: string): Promise<string | null> =>
   insights(page).locator(`svg[data-chart=${chart}] g.viz-row[data-label="${label}"]`).textContent()
 
-// A Coorg-like event, made through the API with the page's session: ten
+// A Coorg-like event, made through the API with the page's session token: ten
 // people, tickets, payments into the bank, a sponsor, five kinds of spending
 // over four days, money two people fronted, and a typo reversed. Returns
 // the event's id.
 const seedRetreat = async (page: Page, origin: string): Promise<string> => {
+  const authorization = `Bearer ${await sessionOf(page)}`
   const call = async (path: string, body: unknown) => {
     const response = await page.request.post(`${origin}${path}`, {
       data: body,
-      headers: { "idempotency-key": randomUUID() },
+      headers: { authorization, "idempotency-key": randomUUID() },
     })
     if (!response.ok()) throw new Error(`POST ${path}: ${response.status()} ${await response.text()}`)
     return response.json()
@@ -154,10 +163,9 @@ const walk = async (origin: string) => {
     const browserErrors: Array<string> = []
     asha.on("pageerror", (error: Error) => browserErrors.push(error.message))
 
-    // 1. Sign up with email and password.
+    // 1. Sign in.
     await asha.goto(origin)
-    await see(asha, "Create your account")
-    await signUp(asha, "Asha Rao", "asha@example.com", "My events")
+    await signIn(asha, "Asha Rao", "asha@example.com", "My events")
     await see(asha, "Nothing yet")
 
     // 2. Create an event: one call opens its books.
@@ -317,7 +325,7 @@ const walk = async (origin: string) => {
     assert.match(link, /\/claim\//)
     const ravi = await (await browser.newContext(phone)).newPage()
     await ravi.goto(link)
-    await signUp(ravi, "Ravi Kumar", "ravi@example.com", "You are invited")
+    await signIn(ravi, "Ravi Kumar", "ravi@example.com", "You are invited")
     await ravi.getByRole("button", { name: "Join" }).click()
     await ravi.getByRole("heading", { name: /Coorg retreat/ }).waitFor()
     // As a participant of an event he sees no member detail (D6), so no
@@ -343,12 +351,25 @@ const walk = async (origin: string) => {
     await insights(asha).locator('svg[data-chart=members] g.viz-row[data-label="Kiran"]').focus()
     await see(asha, "owes ₹12,000.00")
     await insights(asha).locator("figure[aria-label='Who owes and who is owed']").screenshot({ path: join(shots, "insights-phone-tooltip.png") })
-    const wide = await (await browser.newContext(desktop)).newPage()
+    // The same session in a wide window: the token is in the browser's storage.
+    const wide = await (await browser.newContext({ ...desktop, storageState: await asha.context().storageState() })).newPage()
     wide.on("pageerror", (error: Error) => browserErrors.push(error.message))
-    await wide.context().addCookies(await asha.context().cookies())
     await wide.goto(`${origin}/spaces/${coorg}`)
     await insights(wide).locator("svg[data-chart=members]").waitFor()
     await insights(wide).screenshot({ path: join(shots, "insights-desktop.png") })
+
+    // 10. Asha makes a token for her agent, sees it once, and revokes it.
+    await asha.getByRole("link", { name: "Agent tokens" }).click()
+    await see(asha, "No tokens.")
+    const tokenForm = asha.getByRole("form", { name: "New token" })
+    await tokenForm.getByLabel("Name").fill("Claude on my laptop")
+    await tokenForm.getByRole("button", { name: "Make a token" }).click()
+    await see(asha, "Copy it now. It is not shown again.")
+    assert.match(await asha.getByRole("textbox", { name: "Your new token" }).inputValue(), /^egre_/)
+    await see(asha, "Claude on my laptop")
+    await asha.screenshot({ path: join(shots, "8-agent-tokens.png"), fullPage: true })
+    await asha.getByRole("button", { name: "Revoke" }).click()
+    await see(asha, "No tokens.")
 
     assert.deepStrictEqual(browserErrors, [])
   } finally {
@@ -357,7 +378,7 @@ const walk = async (origin: string) => {
 }
 
 layer(Scenario.layer, { excludeTestServices: true })("Web app journeys", (it) => {
-  it.effect("sign up, create an event, add members, record, see balances, reverse", () =>
+  it.effect("sign in, create an event, add members, record, see balances, reverse", () =>
     Effect.gen(function* () {
       const app = yield* App
       // The app is served at / by the API, from the same origin.
