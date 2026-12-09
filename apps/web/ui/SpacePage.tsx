@@ -395,7 +395,6 @@ const Books = (props: {
   const [drafts, reloadDrafts] = useLoad(() => importApi.drafts(ledgerId), [ledgerId])
   const canImport = drafts.state === "ready"
   const toReview = canImport ? drafts.value.filter((d) => d.status === "pending").length : 0
-  const [importing, setImporting] = useState(false)
   const [adding, setAdding] = useState(false)
   const download = useAction()
 
@@ -422,7 +421,6 @@ const Books = (props: {
           <button
             type="button"
             onClick={() => {
-              setImporting(true)
               navigate(tabsOf(spaceId, 0)[1]!.to)
             }}
           >
@@ -454,7 +452,9 @@ const Books = (props: {
 
       {tab === "expenses" && (
         <>
-          {canImport && (importing || toReview > 0) && (
+          {/* Always there for organizers: files being read, failed ones and
+              their reasons, and drafts to review. */}
+          {canImport && (
             <ImportPanel
               ledgerId={ledgerId}
               members={memberList}
