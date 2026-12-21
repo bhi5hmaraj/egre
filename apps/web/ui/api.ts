@@ -37,6 +37,15 @@ export interface Member {
   readonly userId: string | null
 }
 
+// An app role in one space (D46).
+export type Role = "owner" | "admin" | "participant"
+
+// GET /v1/spaces/{spaceId}/roles: each user with a role of their own (D82).
+export interface RoleHolder {
+  readonly userId: string
+  readonly roles: ReadonlyArray<Role>
+}
+
 export interface MemberRef {
   readonly id: string
   readonly handle: string
@@ -286,6 +295,10 @@ export const api = {
   // Sets or clears the email of a member who has not joined (D81).
   setMemberEmail: (spaceId: string, memberId: string, email: string | null) =>
     request<Member>("PATCH", `/v1/spaces/${spaceId}/members/${memberId}`, { email }),
+  roles: (spaceId: string) => get<ReadonlyArray<RoleHolder>>(`/v1/spaces/${spaceId}/roles`),
+  // Makes a member who has joined the owner, an admin or only a participant (D82).
+  setRole: (spaceId: string, memberId: string, role: Role) =>
+    request<void>("PUT", `/v1/spaces/${spaceId}/members/${memberId}/role`, { role }),
   history: (spaceId: string) => get<ReadonlyArray<HistoryRow>>(`/v1/spaces/${spaceId}/history?limit=100`),
   invite: (spaceId: string, memberId: string, email: string | null) =>
     post<{ readonly inviteId: string; readonly token: string }>(`/v1/spaces/${spaceId}/invites`, {

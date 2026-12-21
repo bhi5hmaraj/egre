@@ -66,6 +66,7 @@ Each Egre command has a model command: a generator for its input, a precondition
 | `member.link` | A person signed in | `Unauthenticated`, `Forbidden` (not their verified email), `NotFound`, `Conflict` (theirs is another member) |
 | `member.merge` | Both members exist in the same space | `Forbidden`, `NotFound` |
 | `role.grant`, `role.revoke` | The actor is the owner | `Forbidden` |
+| `role.set` | The member is in the space | `Forbidden`, `NotFound`, `Conflict` (the last owner steps down, or the member has not joined) |
 | `invite.create`, `invite.revoke` | The member exists | `Forbidden`, `NotFound` |
 | `invite.claim` | An invite was made earlier | The invite errors: expired, revoked, claimed |
 | `entry.record` | The actor is an admin, and the space has a ledger | `Forbidden`, `Unbalanced`, `PeriodClosed` |

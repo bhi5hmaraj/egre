@@ -15,6 +15,7 @@ import {
   InvalidInput,
   type ModuleId,
   NotFound,
+  Role,
   type SpaceId,
   Unauthenticated,
   UserId,
@@ -218,6 +219,15 @@ export const makeDispatcher = Effect.fnUntraced(function* (
       const viaOrg = yield* Effect.forEach(orgs, (org) =>
         Effect.all([authz.read({ relation: "admin", object: org }), authz.read({ relation: "owner", object: org })]))
       return { direct: usersOf(direct), throughOrg: [...new Set(usersOf(viaOrg.flat(2)))] }
+    }),
+    direct: Effect.fn("RoleReader.direct")(function* (spaceId: SpaceId) {
+      const tuples = yield* authz.read({ object: `space:${spaceId}` })
+      return [...new Set(usersOf(tuples))].sort().flatMap((userId) => {
+        const roles = Role.literals.filter((role) =>
+          tuples.some((t) => t.relation === role && t.user === `user:${userId}`)
+        )
+        return roles.length === 0 ? [] : [{ userId, roles }]
+      })
     }),
   })
 

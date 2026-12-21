@@ -23,6 +23,8 @@ const observers: { readonly [N in CommandName]: (encoded: Json) => unknown } = {
   "member.list": (members) => members,
   "role.grant": () => null,
   "role.revoke": () => null,
+  "role.set": () => null,
+  "role.list": (holders) => holders,
   "entry.record": withoutCommandId,
   "entry.reverse": withoutCommandId,
   "entry.list": (entries) => entries.map(withoutCommandId),

@@ -74,6 +74,8 @@ export interface Step {
   readonly allowed: boolean
   readonly state: State
   readonly changes: ReadonlyArray<RowChange>
+  // Which rule failed, when the command names it (Fail).
+  readonly note?: string
 }
 
 // The modules the app composes, and those a new space turns on when its
@@ -270,7 +272,9 @@ export const insightsOf = (entries: ReadonlyArray<Entry>) => {
 // ---------------------------------------------------------------------------
 // The commands
 
-type Fail = { readonly _tag: "fail"; readonly error: string; readonly reason?: string }
+// `note` names which of a command's rules failed, when two fail with the
+// same error, so the coverage check can ask for each. Callers do not see it.
+type Fail = { readonly _tag: "fail"; readonly error: string; readonly reason?: string; readonly note?: string }
 type Done = {
   readonly _tag: "done"
   readonly value: unknown
@@ -497,6 +501,40 @@ const bodies: { readonly [N in CommandName]: Body<N> } = {
         !(g.spaceId === input.spaceId && g.userId === input.userId && g.role === input.role)
       ),
     })
+  },
+
+  // D82: exactly one of owner, admin and participant, for a member who has
+  // joined. Their member keeps them a participant.
+  "role.set": (s, input) => {
+    const member = membersIn(s, input.spaceId).find((m) => m.id === input.memberId)
+    if (member === undefined) return fail("NotFound")
+    const user = member.userId
+    if (user === null) return input.role === "participant" ? done(null, s) : { ...fail("Conflict"), note: "not joined" }
+    const owners = s.grants.filter((g) => g.spaceId === input.spaceId && g.role === "owner").map((g) => g.userId)
+    // D46: a space always keeps an owner.
+    if (input.role !== "owner" && owners.every((u) => u === user)) {
+      return { ...fail("Conflict"), note: "last owner" }
+    }
+    const kept = s.grants.filter((g) =>
+      !(g.spaceId === input.spaceId && g.userId === user && (g.role === "owner" || g.role === "admin"))
+    )
+    const next = { ...s, grants: kept }
+    return done(null, input.role === "participant" ? next : withGrant(next, { spaceId: input.spaceId, userId: user, role: input.role }))
+  },
+
+  // The users with a role of their own, by id, with their roles in the
+  // order owner, admin, participant.
+  "role.list": (s, input) => {
+    const grants = s.grants.filter((g) => g.spaceId === input.spaceId)
+    const users = [...new Set(grants.map((g) => g.userId))].sort(cmp)
+    const order = ["owner", "admin", "participant"] as const
+    return done(
+      users.map((userId) => ({
+        userId,
+        roles: order.filter((role) => grants.some((g) => g.userId === userId && g.role === role)),
+      })),
+      s,
+    )
   },
 
   "entry.record": (s, input, { user, fresh }) => {
@@ -823,6 +861,7 @@ export const step = (s: State, call: Call, fresh: Fresh): Step => {
     allowed: refused === undefined,
     state: row === undefined ? after : { ...after, log: [...after.log, row, ...nested] },
     changes: result._tag === "done" ? result.changes ?? [] : [],
+    ...(result._tag === "fail" && result.note !== undefined ? { note: result.note } : {}),
   }
 }
 

@@ -22,6 +22,8 @@ const readOrDraft = [
   // D81: an agent may set the email of a member who has not joined.
   "member.update",
   "member.list",
+  // D82: an agent may see who holds which role, never change it.
+  "role.list",
   "entry.list",
   "balances.get",
   "ledger.insights",

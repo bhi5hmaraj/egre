@@ -7,6 +7,8 @@ import {
   type Entry,
   type HistoryRow,
   type Member,
+  type Role,
+  type RoleHolder,
   type SessionUser,
   slugify,
 } from "./api.ts"
@@ -307,44 +309,101 @@ const InviteLink = (props: { readonly spaceId: string; readonly member: Member }
   )
 }
 
+// A person's role in the space (D46, D82): owner over admin; a member with
+// neither is a participant.
+const roleOf = (holders: ReadonlyArray<RoleHolder>, userId: string | null): Role => {
+  const roles = holders.find((h) => h.userId === userId)?.roles ?? []
+  return roles.includes("owner") ? "owner" : roles.includes("admin") ? "admin" : "participant"
+}
+
+const roleLabels: Record<Role, string> = { owner: "Owner", admin: "Admin", participant: "Participant" }
+
+// An owner sets the role of a member who has joined (D82). A refusal, such
+// as the last owner stepping down, shows under it; the select keeps the role
+// the person still has.
+const RoleSelect = (props: {
+  readonly spaceId: string
+  readonly member: Member
+  readonly role: Role
+  readonly onChanged: () => void
+}) => {
+  const { busy, error, run } = useAction()
+  return (
+    <div className="role-pick">
+      <select
+        aria-label={`Role of ${props.member.displayName}`}
+        value={props.role}
+        disabled={busy}
+        onChange={(e) => {
+          const role = e.target.value as Role
+          void run(async () => {
+            await api.setRole(props.spaceId, props.member.id, role)
+            props.onChanged()
+          })
+        }}
+      >
+        {(["owner", "admin", "participant"] as const).map((role) => (
+          <option key={role} value={role}>
+            {roleLabels[role]}
+          </option>
+        ))}
+      </select>
+      <ErrorText error={error} />
+    </div>
+  )
+}
+
 const MembersView = (props: {
   readonly spaceId: string
   readonly members: ReadonlyArray<Member>
+  readonly holders: ReadonlyArray<RoleHolder>
   readonly user: SessionUser
   readonly onAdded: () => void
-}) => (
-  <>
-    <ul className="list">
-      {props.members.map((member) => (
-        <li key={member.id} className="member">
-          <div>
-            <span>{member.displayName}</span> <span className="muted small">@{member.handle}</span>
-            {member.userId === props.user.id ? (
-              <span className="tag">you</span>
-            ) : member.userId !== null ? (
-              <span className="tag">joined</span>
-            ) : member.email !== null ? (
-              <span className="tag">joins on sign-in</span>
-            ) : null}
-            {member.email !== null && <div className="muted small member-email">{member.email}</div>}
-          </div>
-          {member.userId === null && (
-            <div className="row wrap member-actions">
-              <MemberEmail spaceId={props.spaceId} member={member} onSaved={props.onAdded} />
-              <InviteLink spaceId={props.spaceId} member={member} />
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
-    <AddMember spaceId={props.spaceId} onAdded={props.onAdded} />
-  </>
-)
+  readonly onRolesChanged: () => void
+}) => {
+  const isOwner = roleOf(props.holders, props.user.id) === "owner"
+  return (
+    <>
+      <ul className="list">
+        {props.members.map((member) => {
+          const role = member.userId === null ? "participant" : roleOf(props.holders, member.userId)
+          return (
+            <li key={member.id} className="member">
+              <div>
+                <span>{member.displayName}</span> <span className="muted small">@{member.handle}</span>
+                {member.userId === props.user.id ? (
+                  <span className="tag">you</span>
+                ) : member.userId !== null ? (
+                  <span className="tag">joined</span>
+                ) : member.email !== null ? (
+                  <span className="tag">joins on sign-in</span>
+                ) : null}
+                {role !== "participant" && <span className="tag role">{roleLabels[role]}</span>}
+                {member.email !== null && <div className="muted small member-email">{member.email}</div>}
+              </div>
+              {member.userId === null ? (
+                <div className="row wrap member-actions">
+                  <MemberEmail spaceId={props.spaceId} member={member} onSaved={props.onAdded} />
+                  <InviteLink spaceId={props.spaceId} member={member} />
+                </div>
+              ) : isOwner && (
+                <RoleSelect spaceId={props.spaceId} member={member} role={role} onChanged={props.onRolesChanged} />
+              )}
+            </li>
+          )
+        })}
+      </ul>
+      <AddMember spaceId={props.spaceId} onAdded={props.onAdded} />
+    </>
+  )
+}
 
 // ---------------------------------------------------------------------------
 // History: the command log of the space (D40)
 
-const describe = (row: HistoryRow): string => {
+const roleWords: Record<Role, string> = { owner: "the owner", admin: "an admin", participant: "a participant only" }
+
+const describe = (row: HistoryRow, members: ReadonlyArray<Member>): string => {
   const input = (row.input ?? {}) as Record<string, unknown>
   const form = (input.form ?? {}) as Record<string, unknown>
   switch (row.name) {
@@ -364,6 +423,10 @@ const describe = (row: HistoryRow): string => {
       return `gave someone the ${String(input.role ?? "")} role`
     case "role.revoke":
       return `took away someone's ${String(input.role ?? "")} role`
+    case "role.set": {
+      const who = members.find((m) => m.id === input.memberId)?.displayName ?? "someone"
+      return `made ${who} ${roleWords[input.role as Role] ?? "a participant only"}`
+    }
     case "invite.create":
       return "made an invite"
     case "invite.claim":
@@ -404,7 +467,7 @@ const HistoryView = (props: { readonly rows: ReadonlyArray<HistoryRow>; readonly
         <li key={row.id}>
           <span className="muted small">{new Date(row.startedAt).toLocaleString()}</span>
           <div>
-            {who(row)} {describe(row)}
+            {who(row)} {describe(row, props.members)}
             {row.status === "failed" && <span className="tag warn">failed</span>}
           </div>
         </li>
@@ -449,6 +512,9 @@ const Books = (props: {
 }) => {
   const { spaceId, ledgerId, tab } = props
   const [members, reloadMembers] = useLoad(() => api.members(spaceId), [spaceId])
+  // Who holds which role (D82). Those who may not see the members may not
+  // see this either; then no roles show.
+  const [roles, reloadRoles] = useLoad(() => api.roles(spaceId), [spaceId])
   const [balances, reloadBalances] = useLoad(() => api.balances(ledgerId), [ledgerId])
   const [entries, reloadEntries] = useLoad(() => api.entries(ledgerId), [ledgerId])
   const [history, reloadHistory] = useLoad(
@@ -550,10 +616,16 @@ const Books = (props: {
             <MembersView
               spaceId={spaceId}
               members={value}
+              holders={roles.state === "ready" ? roles.value : []}
               user={props.user}
               onAdded={() => {
                 reloadMembers()
+                reloadRoles()
                 reloadBalances()
+                reloadHistory()
+              }}
+              onRolesChanged={() => {
+                reloadRoles()
                 reloadHistory()
               }}
             />

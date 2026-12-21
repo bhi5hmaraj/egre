@@ -171,6 +171,8 @@ export const rules: { readonly [N in CommandName]: Rule } = {
   "member.list": core(["read"], onSpace("can_view_members")),
   "role.grant": core(["admin"], onSpace("can_manage_roles")),
   "role.revoke": core(["admin"], onSpace("can_manage_roles")),
+  "role.set": core(["admin"], onSpace("can_manage_roles")),
+  "role.list": core(["read"], onSpace("can_view_members")),
   "invite.create": core(["admin"], onSpace("can_manage_members")),
   "invite.claim": core(["admin"], signedIn, "result"),
   "invite.revoke": core(["admin"], onSpace("can_manage_members")),

@@ -107,6 +107,20 @@ export class RolesGroup extends HttpApiGroup.make("roles").add(
     success: input["role.revoke"].success,
     error: coreErrors,
   }),
+  // Who holds a role of their own in the space (D82).
+  HttpApiEndpoint.get("list", "/spaces/:spaceId/roles", {
+    params: input["role.list"].input,
+    success: input["role.list"].success,
+    error: coreErrors,
+  }),
+  // Makes a member who has joined its owner, an admin or only a participant (D82).
+  HttpApiEndpoint.put("set", "/spaces/:spaceId/members/:memberId/role", {
+    params: input["role.set"].input.mapFields(Struct.pick(onMember)),
+    headers: idempotencyHeader,
+    payload: input["role.set"].input.mapFields(Struct.omit(onMember)),
+    success: input["role.set"].success,
+    error: coreErrors,
+  }),
 ) {}
 
 export class InvitesGroup extends HttpApiGroup.make("invites").add(

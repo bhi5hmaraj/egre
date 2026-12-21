@@ -94,6 +94,21 @@ export const CoreCatalog = {
     input: Schema.Struct({ ...OnSpace, userId: UserId, role: Role }),
     success: Schema.Void,
   },
+  // Gives a member who has joined exactly one of owner, admin and
+  // participant in their space, in one command (D82).
+  "role.set": {
+    effects: ["admin"],
+    input: Schema.Struct({ ...OnSpace, memberId: MemberId, role: Role }),
+    success: Schema.Void,
+  },
+  // The users who hold a role in a space by a tuple of their own, with those
+  // roles (D82). A member's participant role, which names the member, is not
+  // in it.
+  "role.list": {
+    effects: ["read"],
+    input: Schema.Struct(OnSpace),
+    success: Schema.Array(Schema.Struct({ userId: UserId, roles: Schema.Array(Role) })),
+  },
   // The token is returned once and stored only as a hash (D48). An
   // idempotent replay returns the invite id with the token "[redacted]".
   "invite.create": {

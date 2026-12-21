@@ -70,7 +70,11 @@ const roles = HttpApiBuilder.group(Api, "roles", (handlers) =>
     .handle("grant", ({ params, payload, headers }) =>
       runCommand("role.grant", { ...params, ...payload }, headers["idempotency-key"]),
     )
-    .handle("revoke", ({ params, headers }) => runCommand("role.revoke", params, headers["idempotency-key"])),
+    .handle("revoke", ({ params, headers }) => runCommand("role.revoke", params, headers["idempotency-key"]))
+    .handle("list", ({ params }) => runCommand("role.list", params))
+    .handle("set", ({ params, payload, headers }) =>
+      runCommand("role.set", { ...params, ...payload }, headers["idempotency-key"]),
+    ),
 )
 
 const invites = HttpApiBuilder.group(Api, "invites", (handlers) =>
