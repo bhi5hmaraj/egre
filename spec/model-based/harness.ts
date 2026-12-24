@@ -41,6 +41,8 @@ const mustSee: { readonly [N in CommandName]: ReadonlyArray<string> } = {
   "member.list": [],
   "role.grant": [],
   "role.revoke": ["Conflict"],
+  "role.set": ["Conflict (last owner)", "Conflict (not joined)", "NotFound"],
+  "role.list": [],
   "entry.record": ["InvalidEntry"],
   "entry.reverse": ["Conflict", "NotFound"],
   "entry.list": [],
@@ -77,6 +79,7 @@ export class Coverage {
     if (expected.outcome._tag === "error") {
       const { error, reason } = expected.outcome
       seen.add(reason === undefined ? error : `${error}:${reason}`)
+      if (expected.note !== undefined) seen.add(`${error} (${expected.note})`)
     }
     this.seen.set(name, seen)
   }

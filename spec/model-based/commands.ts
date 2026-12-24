@@ -344,6 +344,47 @@ export const modelCommands = {
       onSpace("role.revoke", s, input.space, actor, () => ({ userId: input.user, role: input.role })),
   }),
 
+  // D82. The member is often the actor's own, so a sole owner steps down
+  // (Conflict), and often one who has not joined (Conflict for owner or
+  // admin).
+  "role.set": make({
+    weight: 4,
+    input: fc.record({
+      space: spacePick,
+      member: fc.oneof(
+        { weight: 4, arbitrary: memberPick },
+        { weight: 2, arbitrary: fc.constant("self" as const) },
+        { weight: 2, arbitrary: fc.nat(99).map((n) => ({ waiting: n })) },
+      ),
+      role: fc.constantFrom("owner" as const, "admin" as const, "participant" as const),
+    }),
+    ready: hasSpace,
+    resolve: (s, input, actor) => {
+      const spaceId = resolveSpace(s, input.space)
+      const who = resolveActor(s, actor, spaceId)
+      const user = who._tag === "user" ? who.userId : who._tag === "agent" ? who.onBehalfOf : null
+      const here = membersIn(s, spaceId)
+      const pick = input.member
+      // The actor's own member, or one who has not joined; else the first
+      // member here.
+      const special = pick === "self"
+        ? here.find((m) => m.userId === user)
+        : "waiting" in pick
+        ? pickKnown(here.filter((m) => m.userId === null), { _tag: "known", n: pick.waiting })
+        : undefined
+      const memberId = special?.id ??
+        resolveMember(s, spaceId, pick !== "self" && "from" in pick ? pick : { from: "here", n: 0, ghost: noId }).id
+      return { name: "role.set", input: { spaceId, memberId, role: input.role } as never, actor: who }
+    },
+  }),
+
+  "role.list": make({
+    weight: 2,
+    input: fc.record({ space: spacePick }),
+    ready: hasSpace,
+    resolve: (s, input, actor) => onSpace("role.list", s, input.space, actor, () => ({})),
+  }),
+
   "entry.record": make({
     weight: 6,
     input: fc.record({ ledger: ledgerPick, form: formPick }),

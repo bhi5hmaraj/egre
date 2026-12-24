@@ -11,7 +11,8 @@
 // and sees the balances move, and imports an Excel statement (D80). On the way: a validation error from the API in plain words, the
 // history, the journal download, Ravi joining through an invite link, and
 // Meera, whom Asha added with her email, finding the event in her list when
-// she signs in (D81).
+// she signs in (D81). Asha makes Meera an admin from the People tab, and
+// cannot step down as the only owner (D82).
 // Then she records three expenses in two categories and reads them in
 // Insights; and a second event, seeded like the Coorg retreat through the
 // API, shows the charts with real numbers. Last, Asha makes a token for an
@@ -401,6 +402,32 @@ const walk = async (origin: string) => {
     await asha.locator("li.member", { hasText: "Meera" }).getByText("joined").waitFor()
     await openTab(asha, "History")
     await see(asha, "Meera joined by signing in with their email")
+
+    // 8c. Asha, the owner, makes Meera an admin from the People tab (D82).
+    // Each person who has joined has a role picker; Dev, who has not, has
+    // none.
+    await openTab(asha, "People")
+    const meerasRole = asha.getByLabel("Role of Meera")
+    assert.strictEqual(await meerasRole.inputValue(), "participant")
+    assert.strictEqual(await asha.locator("li.member", { hasText: "Dev" }).locator("select").count(), 0)
+    assert.strictEqual(await asha.locator("li.member", { hasText: "Meera" }).locator(".tag", { hasText: "Admin" }).count(), 0)
+    await meerasRole.selectOption({ label: "Admin" })
+    await asha.locator("li.member", { hasText: "Meera" }).locator(".tag", { hasText: "Admin" }).waitFor()
+    assert.strictEqual(await meerasRole.inputValue(), "admin")
+    // On a phone, the picker stays inside the screen.
+    const box = await meerasRole.boundingBox()
+    assert.isAtMost(box.x + box.width, phone.viewport.width)
+    await asha.screenshot({ path: join(shots, "8c-roles.png"), fullPage: true })
+    // Asha is the only owner: she cannot step down, and is told why.
+    const ashasRole = asha.getByLabel("Role of Asha Rao")
+    await ashasRole.selectOption({ label: "Participant" })
+    await see(asha, "An event keeps an owner: make someone else owner first")
+    assert.strictEqual(await ashasRole.inputValue(), "owner")
+    // As an admin, Meera now keeps the books: she may import.
+    await meera.reload()
+    await meera.getByRole("button", { name: "Import a file" }).waitFor({ timeout: 15_000 })
+    await openTab(asha, "History")
+    await see(asha, "Asha Rao made Meera an admin")
 
     // 9. A Coorg-like event, seeded through the API, for charts with real
     // numbers: at a phone's width and at a desktop's.

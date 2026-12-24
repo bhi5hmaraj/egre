@@ -16,6 +16,7 @@ import {
   type InvalidInput,
   type ModuleId,
   type NotFound,
+  type Role,
   type SpaceId,
   type Unauthenticated,
   type UserId,
@@ -78,6 +79,13 @@ export class RoleReader extends Context.Service<RoleReader, {
     readonly direct: ReadonlyArray<UserId>
     readonly throughOrg: ReadonlyArray<UserId>
   }>
+  // The users with a tuple of their own for an app role on the space (D46),
+  // with those roles in the order owner, admin, participant. Not a role
+  // through another (an owner is also admin), an org, or a member.
+  readonly direct: (spaceId: SpaceId) => Effect.Effect<ReadonlyArray<{
+    readonly userId: UserId
+    readonly roles: ReadonlyArray<Role>
+  }>>
 }>()("egre/commands/RoleReader") {}
 
 // Turns modules on in a space (D76). The core names no module: the app
@@ -106,7 +114,9 @@ export class ModuleSwitch extends Context.Service<ModuleSwitch, {
 // though the services have write methods.
 type Base = CurrentCommand | Ids | Spaces | Members | HistoryReader
 export interface Capabilities {
-  readonly read: Base
+  // RoleReader: role.list shows who holds which role (D82). It only reads
+  // OpenFGA.
+  readonly read: Base | RoleReader
   // UserDirectory: member.add links a member to the person with its email (D81).
   readonly draft: Base | Outbox | UserDirectory
   readonly post: Base | Outbox

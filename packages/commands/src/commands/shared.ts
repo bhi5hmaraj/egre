@@ -1,5 +1,6 @@
 // Small helpers the command bodies share.
-import { Unauthenticated } from "@egre/domain"
+import { Members } from "@egre/db"
+import { type MemberId, NotFound, type SpaceId, Unauthenticated } from "@egre/domain"
 import { Effect } from "effect"
 import { CoreCatalog, type CoreCommandName } from "../catalog.ts"
 import { CurrentCommand } from "../contract.ts"
@@ -18,4 +19,13 @@ export const currentUser = Effect.gen(function* () {
   const current = yield* CurrentCommand
   if (current.userId === null) return yield* new Unauthenticated()
   return current.userId
+})
+
+// The member, if it is one of this space's. An organizer of one space
+// learns nothing of another's members.
+export const memberIn = Effect.fnUntraced(function* (spaceId: SpaceId, memberId: MemberId) {
+  const members = yield* Members
+  const member = yield* members.get(memberId)
+  if (member.spaceId !== spaceId) return yield* new NotFound({ resource: "member", id: memberId })
+  return member
 })

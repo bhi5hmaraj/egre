@@ -103,10 +103,10 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
         // OpenAPI.
         const openapi = yield* json(yield* call(`${base}/openapi.json`))
         const operations = Object.values(openapi.paths as Record<string, object>).flatMap((m) => Object.keys(m))
-        // The core's 13 routes, module.enable's, member.update's and the two
-        // space reads among them, accounting's 6 for money and its 6 for AI
-        // import.
-        assert.strictEqual(operations.length, 25)
+        // The core's 15 routes, module.enable's, member.update's, role.set's
+        // and role.list's (D82) and the two space reads among them,
+        // accounting's 6 for money and its 6 for AI import.
+        assert.strictEqual(operations.length, 27)
 
         // Sign in, then reconcile through the API with the session token.
         const signIn = yield* call(`${base}/api/test/sign-in`, {
@@ -158,10 +158,10 @@ layer(Layer.mergeAll(TestDatabase.layer, OpenFgaTest.container).pipe(Layer.provi
           ),
         )
         // Read and draft commands only: space.create and module.enable are
-        // admin commands, which agents never run (D39). Eight of the core and
-        // accounting's money (member.update among them, D81), six of the AI
-        // import.
-        assert.strictEqual(tools.length, 14)
+        // admin commands, which agents never run (D39). Nine of the core and
+        // accounting's money (member.update among them, D81, and role.list,
+        // D82), six of the AI import.
+        assert.strictEqual(tools.length, 15)
 
         // SIGTERM: it stops serving, runs its finalizers and exits by itself,
         // with the code NodeRuntime.runMain gives an interrupted main.

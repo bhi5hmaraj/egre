@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52, D81), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52, D81, D82), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -818,6 +818,29 @@ Accepted · 2026-12-09 · Revisits D47 and D48
 - A person's address in Egre is the one they had at their first sign-in (TD46), so a member added with their newer address waits for an invite link.
 
 **Revisit if** people object to being added without being asked, or an organizer links the wrong person.
+
+### D82. Owners set roles from the People tab
+
+Accepted · 2026-12-21
+
+**Context.** Only the API and MCP could change a role (`role.grant`, `role.revoke`). The People tab showed no roles, so an owner could not make someone an admin from the app.
+
+| Option | For | Against |
+|---|---|---|
+| The app calls `role.grant`, then `role.revoke` | No new command | Two commands. If the second fails, the person has two roles, or none. Two rows in the history for one change |
+| **One command that sets the role** | One change is one command and one row in the history. The last-owner check sees the whole change | A new command |
+
+**Chosen.** The second.
+- `role.set` gives a member exactly one of owner, admin and participant. Owner removes admin, admin removes owner, and participant removes both. All of it goes to OpenFGA in one change. The member's own participant role is never touched.
+- Only an owner may run it (`can_manage_roles`). Owner and admin need a member who has joined: `Conflict` for one who has not. Participant for such a member changes nothing.
+- The last owner cannot step down: `Conflict`, with the same rule as `role.revoke` (D46).
+- Setting the role a person has already changes nothing.
+- `role.list` reads the role tuples a user holds on the space directly: each user, with their roles. It is a read, so whoever may see the members may see it. It does not show roles held through an org.
+- The People tab shows "Owner" or "Admin" next to each member who has joined. An owner sees a picker on each joined member's row. A refusal shows in plain words under the picker.
+
+**Cost.** `role.grant` and `role.revoke` stay for the API and MCP, so there are three ways to change a role.
+
+**Revisit if** orgs give roles in spaces (an owner through an org is not listed), or a role needs a person who has not joined.
 
 ---
 

@@ -271,6 +271,10 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         const meera = UserId.make("meera")
         yield* client.roles.grant({ params: space, headers: {}, payload: { userId: meera, role: "admin" } })
         yield* client.roles.revoke({ params: { spaceId, userId: meera, role: "admin" }, headers: {} })
+        // D82: the People tab sets a member's role and lists who holds one.
+        yield* client.roles.set({ params: { spaceId, memberId: ravi.id }, headers: {}, payload: { role: "admin" } })
+        const holders = yield* client.roles.list({ params: space })
+        assert.deepStrictEqual(holders, [{ userId: asha.userId!, roles: ["owner"] }])
 
         const form = Schema.decodeUnknownSync(EntryForm)({
           _tag: "spend",
@@ -320,6 +324,8 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
           "member.list",
           "role.grant",
           "role.revoke",
+          "role.set",
+          "role.list",
           "entry.record",
           "entry.reverse",
           "entry.list",
@@ -335,8 +341,9 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
         assert.deepStrictEqual(inputs[0], { ...retreat })
         assert.deepStrictEqual(inputs[1], { spaceId, module: "accounting" })
         assert.deepStrictEqual(inputs[3], { spaceId, memberId: ravi.id, email: "ravi@example.com" })
-        assert.deepStrictEqual(inputs[8], { ledgerId, entryId: entry.id, reason: "Booked twice" })
-        assert.deepStrictEqual(inputs[9], { ledgerId, afterSeq: 1 })
+        assert.deepStrictEqual(inputs[7], { spaceId, memberId: ravi.id, role: "admin" })
+        assert.deepStrictEqual(inputs[10], { ledgerId, entryId: entry.id, reason: "Booked twice" })
+        assert.deepStrictEqual(inputs[11], { ledgerId, afterSeq: 1 })
       }))
   })
 
@@ -380,6 +387,9 @@ layer(EdgeTest.layer)("HTTP edge", (it) => {
       "get /v1/spaces/{spaceId}/members",
       "post /v1/spaces/{spaceId}/roles",
       "delete /v1/spaces/{spaceId}/roles/{userId}/{role}",
+      // D82: the People tab's roles.
+      "get /v1/spaces/{spaceId}/roles",
+      "put /v1/spaces/{spaceId}/members/{memberId}/role",
       "get /v1/spaces/{spaceId}/history",
       "post /v1/spaces/{spaceId}/invites",
       "post /v1/invites/claims",

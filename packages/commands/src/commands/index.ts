@@ -8,7 +8,7 @@ import { commandHistory } from "./history.ts"
 import { inviteClaim, inviteCreate, inviteRevoke } from "./invites.ts"
 import { memberAdd, memberLink, memberList, memberUpdate } from "./members.ts"
 import { moduleEnable } from "./modules.ts"
-import { roleGrant, roleRevoke } from "./roles.ts"
+import { roleGrant, roleList, roleRevoke, roleSet } from "./roles.ts"
 
 export const coreRegistry = {
   "space.create": spaceCreate,
@@ -19,6 +19,8 @@ export const coreRegistry = {
   "member.list": memberList,
   "role.grant": roleGrant,
   "role.revoke": roleRevoke,
+  "role.set": roleSet,
+  "role.list": roleList,
   "invite.create": inviteCreate,
   "invite.claim": inviteClaim,
   "invite.revoke": inviteRevoke,
@@ -36,6 +38,8 @@ export {
   memberUpdate,
   moduleEnable,
   roleGrant,
+  roleList,
   roleRevoke,
+  roleSet,
   spaceCreate,
 }

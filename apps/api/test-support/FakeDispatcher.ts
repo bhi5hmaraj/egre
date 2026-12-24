@@ -78,6 +78,8 @@ export const fakeDocs: Record<CommandName, string> = {
   "member.list": "List the members of an event.",
   "role.grant": "Give a signed-up user a role in an event.",
   "role.revoke": "Take a role in an event away from a user.",
+  "role.set": "Make a member who has joined an owner, an admin or only a participant.",
+  "role.list": "List who holds a role of their own in an event.",
   "entry.record": "Record money from a form.",
   "entry.reverse": "Reverse an entry, with a reason.",
   "entry.list": "List a ledger's entries, oldest first.",
@@ -108,6 +110,8 @@ const makeFake = () => {
   interface SpaceState {
     readonly space: Success<"space.create">["space"]
     readonly members: Array<Success<"member.add">>
+    // Owner or admin, by user: role.set's, and the creator's owner.
+    readonly roles: Map<string, "owner" | "admin">
   }
   interface LedgerState {
     readonly ledger: Success<"ledger.open">
@@ -207,7 +211,8 @@ const makeFake = () => {
           email: null,
           userId: userIdOf(actor),
         })
-        const state = { space, members: [member] }
+        const state: SpaceState = { space, members: [member], roles: new Map() }
+        if (member.userId !== null) state.roles.set(member.userId, "owner")
         spaces.set(space.id, state)
         const modules = yield* turnOn(state, input.modules ?? ["accounting"])
         return { space, member, modules }
@@ -265,6 +270,21 @@ const makeFake = () => {
     fake("member.list", (input) => Effect.map(spaceOf(input.spaceId), (state) => [...state.members])),
     fake("role.grant", (input) => Effect.asVoid(spaceOf(input.spaceId))),
     fake("role.revoke", (input) => Effect.asVoid(spaceOf(input.spaceId))),
+    fake("role.set", (input) =>
+      Effect.gen(function* () {
+        const state = yield* spaceOf(input.spaceId)
+        const member = state.members.find((m) => m.id === input.memberId)
+        if (member === undefined) return yield* new NotFound({ resource: "member", id: input.memberId })
+        if (member.userId === null) return
+        if (input.role === "participant") state.roles.delete(member.userId)
+        else state.roles.set(member.userId, input.role)
+      })),
+    fake("role.list", (input) =>
+      Effect.map(spaceOf(input.spaceId), (state) =>
+        decode(
+          Catalog["role.list"].success,
+          [...state.roles].map(([userId, role]) => ({ userId, roles: [role] })),
+        ))),
     fake("entry.record", (input) =>
       Effect.gen(function* () {
         const state = yield* ledgerOf(input.ledgerId)

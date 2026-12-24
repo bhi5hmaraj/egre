@@ -1,9 +1,9 @@
 import { Grantee, Obj, Tuples } from "@egre/authz"
 import { Members } from "@egre/db"
-import { Conflict, Forbidden, type Member, NotFound, type SpaceId, Unauthenticated, type UserId } from "@egre/domain"
+import { Conflict, Forbidden, type Member, NotFound, Unauthenticated, type UserId } from "@egre/domain"
 import { Effect, Option } from "effect"
 import { check, defineCommand, Outbox, signedIn, UserDirectory } from "../contract.ts"
-import { currentUser, type In, shapeOf } from "./shared.ts"
+import { currentUser, type In, memberIn, shapeOf } from "./shared.ts"
 
 // Links an unclaimed member to the user, and gives the user what claiming the
 // member's invite link gives (invite.claim, D47): everything that names
@@ -30,15 +30,6 @@ const linkByEmail = Effect.fnUntraced(function* (member: Member) {
   const already = yield* Effect.option(members.findByUser(member.spaceId, owner.value))
   if (Option.isSome(already)) return member
   return yield* linkTo(member, owner.value)
-})
-
-// The member, if it is one of this space's. An organizer of one space
-// learns nothing of another's members.
-const memberIn = Effect.fnUntraced(function* (spaceId: SpaceId, memberId: Member["id"]) {
-  const members = yield* Members
-  const member = yield* members.get(memberId)
-  if (member.spaceId !== spaceId) return yield* new NotFound({ resource: "member", id: memberId })
-  return member
 })
 
 export const memberAdd = defineCommand({
