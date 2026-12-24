@@ -1,10 +1,9 @@
 // One event or group, in tabs: balances first, then expenses (and imports),
 // insights, people and history (docs/spec.md, Experience). Every amount is paise until it is shown.
-import { type FormEvent, useState } from "react"
+import { type FormEvent, useEffect, useRef, useState } from "react"
 import {
   api,
   type Balances,
-  type Entry,
   type HistoryRow,
   type Member,
   type Role,
@@ -13,16 +12,36 @@ import {
   slugify,
 } from "./api.ts"
 import { ExpenseForm } from "./ExpenseForm.tsx"
+import { ExpensesTab, type ExpensesView } from "./Expenses.tsx"
 import { Insights } from "./Insights.tsx"
-import { ImportPanel } from "./ImportPanel.tsx"
 import { importApi } from "./importApi.ts"
 import { formatRupees } from "./money.ts"
-import { ErrorText, Link, navigate, Section, Skeleton, type Tab, Tabs, useAction, useLoad } from "./shared.tsx"
+import {
+  ErrorText,
+  Link,
+  namesOf,
+  navigate,
+  Section,
+  Skeleton,
+  Spinner,
+  type Tab,
+  Tabs,
+  useAction,
+  useLoad,
+} from "./shared.tsx"
 
-type Names = (memberId: string | null) => string
-
-const namesOf = (members: ReadonlyArray<Member>): Names => (memberId) =>
-  members.find((m) => m.id === memberId)?.displayName ?? "Someone"
+// The files AI import reads (D80): by extension, and by media type for
+// pickers that filter by type.
+const acceptedFiles = [
+  ".pdf",
+  ".xls",
+  ".xlsx",
+  ".csv",
+  "application/pdf",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/csv",
+].join(",")
 
 // ---------------------------------------------------------------------------
 // Balances: who owes whom
@@ -71,100 +90,6 @@ const BalancesView = (props: { readonly balances: Balances; readonly members: Re
         </>
       )}
     </>
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Entries
-
-// What an entry is worth to a reader: the spending in it, or else the sum
-// of what moved one way.
-const amountOf = (entry: Entry): number => {
-  const spending = entry.postings.filter((p) => p.account.startsWith("Expenses:"))
-  if (spending.length > 0) return spending.reduce((sum, p) => sum + p.amount, 0)
-  return entry.postings.filter((p) => p.amount > 0).reduce((sum, p) => sum + p.amount, 0)
-}
-
-// "Asha paid; Asha ₹1,000.00, Ravi ₹1,000.00": member postings by sign.
-const whoOf = (entry: Entry, name: Names): string => {
-  const members = entry.postings.filter((p) => p.memberId !== null && p.account.startsWith("Assets:Members:"))
-  const paid = members.filter((p) => p.amount < 0).map((p) => name(p.memberId))
-  const shares = members.filter((p) => p.amount > 0).map((p) => `${name(p.memberId)} ${formatRupees(p.amount)}`)
-  return [paid.length > 0 ? `${paid.join(", ")} paid` : "", shares.length > 0 ? `split: ${shares.join(", ")}` : ""]
-    .filter((s) => s !== "")
-    .join(" · ")
-}
-
-const ReverseForm = (props: { readonly onReverse: (reason: string) => Promise<void>; readonly onCancel: () => void }) => {
-  const [reason, setReason] = useState("")
-  const { busy, error, run } = useAction()
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    void run(() => props.onReverse(reason.trim()))
-  }
-  return (
-    <form className="stack inline-form" onSubmit={submit} aria-label="Reverse entry">
-      <label>
-        Why reverse it?
-        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Entered twice" required autoFocus />
-      </label>
-      <ErrorText error={error} />
-      <div className="row">
-        <button type="submit" className="danger" disabled={busy}>
-          Reverse
-        </button>
-        <button type="button" onClick={props.onCancel}>
-          Cancel
-        </button>
-      </div>
-    </form>
-  )
-}
-
-const EntriesView = (props: {
-  readonly entries: ReadonlyArray<Entry>
-  readonly name: Names
-  readonly onReverse: (entry: Entry, reason: string) => Promise<void>
-}) => {
-  const [reversing, setReversing] = useState<string | undefined>(undefined)
-  if (props.entries.length === 0) return <p className="muted">No expenses yet.</p>
-  const reversed = new Set(props.entries.flatMap((e) => (e.reversesId === null ? [] : [e.reversesId])))
-  const seqOf = (id: string | null) => props.entries.find((e) => e.id === id)?.seq
-  return (
-    <ul className="list entries">
-      {[...props.entries].reverse().map((entry) => (
-        <li key={entry.id} className={reversed.has(entry.id) ? "entry is-reversed" : "entry"}>
-          <div className="entry-line">
-            <span className="entry-title">
-              <span className="muted">#{entry.seq}</span> {entry.payee}
-            </span>
-            <span className="amount">{formatRupees(amountOf(entry))}</span>
-          </div>
-          <div className="muted small">
-            {entry.date}
-            {entry.kind === "reversal"
-              ? ` · reverses #${seqOf(entry.reversesId) ?? "?"}: ${entry.reason ?? ""}`
-              : ` · ${whoOf(entry, props.name)}`}
-            {reversed.has(entry.id) && " · reversed"}
-          </div>
-          {entry.kind !== "reversal" && !reversed.has(entry.id) && (
-            reversing === entry.id ? (
-              <ReverseForm
-                onReverse={async (reason) => {
-                  await props.onReverse(entry, reason)
-                  setReversing(undefined)
-                }}
-                onCancel={() => setReversing(undefined)}
-              />
-            ) : (
-              <button type="button" className="link small" onClick={() => setReversing(entry.id)}>
-                Reverse
-              </button>
-            )
-          )}
-        </li>
-      ))}
-    </ul>
   )
 }
 
@@ -446,7 +371,7 @@ const describe = (row: HistoryRow, members: ReadonlyArray<Member>): string => {
     case "draft.accept":
       return "accepted a draft"
     case "draft.discard":
-      return "discarded a draft"
+      return "set a row aside as not event money"
     default:
       return row.name
   }
@@ -521,21 +446,45 @@ const Books = (props: {
     () => (tab === "history" ? api.history(spaceId) : Promise.resolve([])),
     [spaceId, tab],
   )
-  // Drafts from imports: the count shows on the Expenses tab. Only
-  // organizers and treasurers may import (403 for everyone else).
+  // Imports and their drafts (D9): the count to review shows on the
+  // Expenses tab. Only those who keep the books may import (403 for
+  // everyone else).
   const [drafts, reloadDrafts] = useLoad(() => importApi.drafts(ledgerId), [ledgerId])
+  const [imports, reloadImports] = useLoad(() => importApi.imports(ledgerId), [ledgerId])
   const canImport = drafts.state === "ready"
   const toReview = canImport ? drafts.value.filter((d) => d.status === "pending").length : 0
+  const [view, setView] = useState<ExpensesView | undefined>(undefined)
   const [adding, setAdding] = useState(false)
   const download = useAction()
+  const uploading = useAction()
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  // While a file is being read, look again every 2 seconds.
+  const reading = imports.state === "ready" && imports.value.some((i) => i.status === "pending")
+  useEffect(() => {
+    if (!reading) return
+    const timer = setInterval(() => {
+      reloadImports()
+      reloadDrafts()
+    }, 2000)
+    return () => clearInterval(timer)
+  }, [reading, reloadImports, reloadDrafts])
 
   const memberList = members.state === "ready" ? members.value : []
-  const name = namesOf(memberList)
   const reloadMoney = () => {
     reloadBalances()
     reloadEntries()
     reloadHistory()
   }
+
+  // "Import a file" opens the file picker; the chosen file uploads at once
+  // and its rows show under To review as they are read.
+  const upload = (file: File) =>
+    void uploading.run(async () => {
+      await importApi.upload(ledgerId, file)
+      reloadImports()
+      setView("review")
+    })
 
   return (
     <>
@@ -549,16 +498,40 @@ const Books = (props: {
           Add an expense
         </button>
         {canImport && (
-          <button
-            type="button"
-            onClick={() => {
-              navigate(tabsOf(spaceId, 0)[1]!.to)
-            }}
-          >
-            Import a file
-          </button>
+          <>
+            <button
+              type="button"
+              disabled={uploading.busy}
+              onClick={() => {
+                navigate(tabsOf(spaceId, 0)[1]!.to)
+                fileInput.current?.click()
+              }}
+            >
+              {uploading.busy ? (
+                <>
+                  <Spinner /> Uploading…
+                </>
+              ) : (
+                "Import a file"
+              )}
+            </button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={acceptedFiles}
+              aria-label="File to import"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                if (file !== undefined) upload(file)
+                e.target.value = ""
+              }}
+            />
+            <span className="muted small actions-hint">A bank statement, receipt or invoice: PDF, Excel or CSV.</span>
+          </>
         )}
       </div>
+      <ErrorText error={uploading.error} />
 
       {adding && (
         <ExpenseForm
@@ -582,30 +555,24 @@ const Books = (props: {
       )}
 
       {tab === "expenses" && (
-        <>
-          {/* Always there for organizers: files being read, failed ones and
-              their reasons, and drafts to review. */}
-          {canImport && (
-            <ImportPanel
-              ledgerId={ledgerId}
-              members={memberList}
-              onAccepted={reloadMoney}
-              onDraftsChanged={reloadDrafts}
-            />
-          )}
-          <Section title="Expenses" loaded={entries}>
-            {(value) => (
-              <EntriesView
-                entries={value}
-                name={name}
-                onReverse={async (entry, reason) => {
-                  await api.reverse(ledgerId, entry.id, reason)
-                  reloadMoney()
-                }}
-              />
-            )}
-          </Section>
-        </>
+        <ExpensesTab
+          ledgerId={ledgerId}
+          members={memberList}
+          entries={entries}
+          drafts={drafts}
+          imports={imports.state === "ready" ? imports.value : []}
+          view={view}
+          onView={setView}
+          onReverse={async (entry, reason) => {
+            await api.reverse(ledgerId, entry.id, reason)
+            reloadMoney()
+          }}
+          onDraftsChanged={(posted) => {
+            reloadDrafts()
+            reloadImports()
+            if (posted) reloadMoney()
+          }}
+        />
       )}
 
       {tab === "insights" && <Insights ledgerId={ledgerId} members={memberList} version={entries} />}

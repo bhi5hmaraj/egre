@@ -11,13 +11,13 @@
 import { type ReactNode, useEffect, useLayoutEffect, useState } from "react"
 import { api, type Insights as InsightsData, type Member } from "./api.ts"
 import { compactRupees, formatRupees, formatRupeesShort } from "./money.ts"
-import { messageOf, Skeleton } from "./shared.tsx"
+import { messageOf, shortDate, Skeleton } from "./shared.tsx"
 
 // ---------------------------------------------------------------------------
 // Sizes and text
 
 const font = 12
-const labelFont = `${font}px system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif`
+const labelFont = `${font}px Inter, "Inter var", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
 let measurer: CanvasRenderingContext2D | null | undefined
 // The width of a label as the chart draws it; an estimate where there is no
 // canvas.
@@ -57,8 +57,6 @@ const sourceName = (source: string) => sourceNames[source] ?? source
 
 const percent = (part: number, whole: number) => (whole === 0 ? "0%" : `${Math.round((part / whole) * 100)}%`)
 
-const shortDate = (date: string) =>
-  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })
 
 // ---------------------------------------------------------------------------
 // Marks: bars square at the baseline with a 4px rounded data end.

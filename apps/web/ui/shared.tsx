@@ -1,7 +1,7 @@
 // Small pieces every page uses: a tiny router over the History API, a hook
 // that loads data, and the way errors are shown.
 import { type ReactNode, useCallback, useEffect, useState } from "react"
-import { ApiError } from "./api.ts"
+import { ApiError, type Member } from "./api.ts"
 
 // ---------------------------------------------------------------------------
 // Routing: /, /spaces/:id[/:tab] and /claim/:token. The API serves index.html for
@@ -176,3 +176,23 @@ export const today = (): string => {
   const pad = (n: number) => String(n).padStart(2, "0")
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
+
+// A member's name by id, for lists that hold member ids.
+export type Names = (memberId: string | null) => string
+
+export const namesOf = (members: ReadonlyArray<Member>): Names => (memberId) =>
+  members.find((m) => m.id === memberId)?.displayName ?? "Someone"
+
+// "2026-01-10" -> "10 Jan".
+export const shortDate = (date: string): string =>
+  new Date(`${date}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" })
+
+// The categories people pick from. Each has its own chip colour in style.css.
+export const categories = ["Food", "Accommodation", "Travel", "Activities", "Supplies", "Other"] as const
+
+const chipClass = (category: string): string =>
+  (categories as ReadonlyArray<string>).includes(category) ? `chip cat-${category.toLowerCase()}` : "chip cat-other"
+
+export const CategoryChip = (props: { readonly category: string }) => (
+  <span className={chipClass(props.category)}>{props.category}</span>
+)

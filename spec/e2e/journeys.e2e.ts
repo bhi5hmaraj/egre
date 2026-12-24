@@ -13,13 +13,20 @@
 // Meera, whom Asha added with her email, finding the event in her list when
 // she signs in (D81). Asha makes Meera an admin from the People tab, and
 // cannot step down as the only owner (D82).
+// The import review (D83) is a table: the drawer walks it with Next and
+// Previous, a checked row is accepted from the bulk bar, and a row marked
+// "Not event money" moves to that list.
 // Then she records three expenses in two categories and reads them in
 // Insights; and a second event, seeded like the Coorg retreat through the
-// API, shows the charts with real numbers. Last, Asha makes a token for an
-// agent and revokes it.
+// API, shows the charts with real numbers. There, at a desktop's width, Asha
+// imports a statement and reviews it by keyboard (x checks, a accepts) and
+// in bulk (a category for the rows checked, then "Accept 2"), and the theme
+// she picks stays after a reload. Last, Asha makes a token for an agent and
+// revokes it.
 //
 // Screenshots go to EGRE_SCREENSHOT_DIR (default: <tmp>/egre-screens), at a
-// phone's width and twice its pixel density.
+// phone's width and twice its pixel density; the dark theme's screens, at a
+// phone's and a desktop's width, go to its ui/ folder.
 import { statementPdf, statementWorkbook } from "@egre/accounting/testing"
 import { assert, layer } from "@effect/vitest"
 import { Effect } from "effect"
@@ -38,7 +45,8 @@ const { chromium } = createRequire(import.meta.url)("playwright") as { chromium:
 type Page = any
 
 const shots = process.env.EGRE_SCREENSHOT_DIR ?? join(tmpdir(), "egre-screens")
-const phone = { viewport: { width: 420, height: 900 }, deviceScaleFactor: 2 }
+const ui = join(shots, "ui")
+const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 }
 const desktop = { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 }
 
 // Waits until the text is on the page.
@@ -47,6 +55,25 @@ const see = (page: Page, text: string | RegExp) => page.getByText(text).filter({
 // Opens one of the event page's tabs.
 const openTab = (page: Page, name: string) =>
   page.getByRole("navigation", { name: "Event sections" }).getByRole("link", { name: new RegExp(`^${name}`) }).click()
+
+// Imports a file: "Import a file" opens the file picker.
+const importFile = async (page: Page, path: string) => {
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    page.getByRole("button", { name: "Import a file" }).click(),
+  ])
+  await chooser.setFiles(path)
+}
+
+const expenses = (page: Page) => page.locator("section[aria-label=Expenses]")
+const draftRow = (page: Page, description: string) => expenses(page).locator("tr.draft", { hasText: description })
+const drawerOf = (page: Page) => page.getByRole("dialog", { name: "Edit draft" })
+
+// Nothing on the page is wider than the screen.
+const noSideScroll = async (page: Page) => {
+  const width = await page.evaluate(() => (globalThis as unknown as { document: { documentElement: { scrollWidth: number } } }).document.documentElement.scrollWidth)
+  assert.isAtMost(width, page.viewportSize().width)
+}
 
 const balanceOf = (page: Page, name: string): Promise<string> =>
   page.locator(".balance-row", { hasText: name }).first().innerText()
@@ -86,7 +113,7 @@ const addExpense = async (page: Page, what: string, rupees: string, paidBy: stri
   await form.getByRole("button", { name: "Save expense" }).click()
   await form.waitFor({ state: "detached" })
   await openTab(page, "Expenses")
-  await page.locator("li.entry", { hasText: what }).first().waitFor()
+  await page.locator("tr.entry", { hasText: what }).first().waitFor()
 }
 
 const insights = (page: Page) => page.locator("section[aria-label=Insights]")
@@ -174,8 +201,17 @@ const walk = async (origin: string) => {
     const browserErrors: Array<string> = []
     asha.on("pageerror", (error: Error) => browserErrors.push(error.message))
 
-    // 1. Sign in.
+    // 1. Sign in. The app is dark unless the person picks light.
+    mkdirSync(ui, { recursive: true })
     await asha.goto(origin)
+    await see(asha, "Sign in (test mode)")
+    assert.strictEqual(await asha.locator("html").getAttribute("data-theme"), "dark")
+    await asha.screenshot({ path: join(ui, "sign-in-phone.png"), fullPage: true })
+    const outsider = await (await browser.newContext(desktop)).newPage()
+    await outsider.goto(origin)
+    await see(outsider, "Sign in (test mode)")
+    await outsider.screenshot({ path: join(ui, "sign-in-desktop.png") })
+    await outsider.context().close()
     await signIn(asha, "Asha Rao", "asha@example.com", "My events")
     await see(asha, "Nothing yet")
 
@@ -246,8 +282,9 @@ const walk = async (origin: string) => {
     await openTab(asha, "Expenses")
     await see(asha, "Dinner at Rasoi")
 
-    // Reverse it, with a reason: everyone is back at zero.
-    await asha.locator("li.entry", { hasText: "Dinner at Rasoi" }).getByRole("button", { name: "Reverse" }).click()
+    // Reverse it, with a reason, from the row's menu: everyone is back at zero.
+    await asha.locator("tr.entry", { hasText: "Dinner at Rasoi" }).getByRole("button", { name: /^More for #1/ }).click()
+    await asha.getByRole("menuitem", { name: "Reverse…" }).click()
     const reverse = asha.getByRole("form", { name: "Reverse entry" })
     await reverse.getByLabel("Why reverse it?").fill("Entered by mistake")
     await reverse.getByRole("button", { name: "Reverse" }).click()
@@ -303,39 +340,64 @@ const walk = async (origin: string) => {
 
     // 7b. Import a bank statement (D9, D39). The e2e server reads it with the
     // test extractor (EGRE_TEST_EXTRACTOR=1): three rows, the third unsure,
-    // and one it skips. Asha makes Ravi the payer of the dinner and accepts
-    // it, accepts the homestay as checked, and discards the bus.
+    // and one it skips. Asha makes Ravi the payer of the dinner in the
+    // drawer and accepts it, accepts the homestay as checked, and marks the
+    // bus as not event money.
     const statement = join(shots, "hdfc-january.pdf")
     writeFileSync(statement, statementPdf())
-    await asha.getByRole("button", { name: "Import a file" }).click()
-    const panel = asha.locator("section[aria-label=Import]")
-    await panel.getByLabel("File to import").setInputFiles(statement)
-    await panel.getByRole("button", { name: "Upload" }).click()
-    await see(asha, "3 rows, 1 skipped; 3 to review")
-    const draft = (description: string) => panel.locator(`li.draft[aria-label="Draft ${description}"]`)
-    assert.strictEqual(await panel.locator("li.draft").count(), 3)
-    assert.strictEqual(await panel.locator("li.draft.unsure").count(), 1)
-    assert.strictEqual(await draft("Bus tickets").locator(".tag.warn").innerText(), "Check this")
+    await importFile(asha, statement)
+    const panel = expenses(asha)
+    await see(asha, "0 of 3 reviewed")
+    assert.include(await panel.locator("ul.imports").innerText(), "3 rows, 1 skipped")
+    const draft = (description: string) => draftRow(asha, description)
+    assert.strictEqual(await panel.locator("tr.draft").count(), 3)
+    assert.strictEqual(await panel.locator("tr.draft.unsure").count(), 1)
+    assert.strictEqual(await draft("Bus tickets").locator(".chip.warn").innerText(), "Check this")
     // The Expenses tab counts the drafts to review.
     assert.strictEqual(await asha.locator("nav.tabs .badge").innerText(), "3")
+    await noSideScroll(asha)
     await asha.screenshot({ path: join(shots, "6-import-drafts.png"), fullPage: true })
     // Nothing is recorded yet: Asha is still owed ₹525 from step 7.
     await openTab(asha, "Balances")
     assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹525\.00/)
     await openTab(asha, "Expenses")
 
-    await draft("Dinner at Rasoi").getByLabel("Payer").selectOption({ label: "Ravi Kumar" })
-    await draft("Dinner at Rasoi").getByRole("button", { name: "Accept" }).click()
-    await see(asha, "2 to review")
-    await draft("Homestay advance").getByRole("checkbox", { name: "Check Homestay advance" }).check()
-    await panel.getByRole("button", { name: "Accept all checked" }).click()
-    await see(asha, "1 to review")
-    await draft("Bus tickets").getByRole("button", { name: "Discard" }).click()
-    await see(asha, "all reviewed")
-    assert.strictEqual(await panel.locator("li.draft").count(), 0)
+    // The drawer: Ravi paid for the dinner. Next and Previous walk the
+    // list, and the change is saved on the way.
+    await draft("Dinner at Rasoi").click()
+    const drawer = drawerOf(asha)
+    await drawer.getByRole("heading", { name: "Dinner at Rasoi" }).waitFor()
+    await drawer.getByLabel("Paid by").selectOption({ label: "Ravi Kumar" })
+    await drawer.getByRole("button", { name: "Next" }).click()
+    await drawer.getByRole("heading", { name: "Homestay advance" }).waitFor()
+    await drawer.getByText("Saved").waitFor()
+    await drawer.getByRole("button", { name: "Previous" }).click()
+    await drawer.getByRole("heading", { name: "Dinner at Rasoi" }).waitFor()
+    assert.strictEqual(
+      await drawer.getByLabel("Paid by").inputValue(),
+      await drawer.getByLabel("Paid by").locator("option", { hasText: "Ravi Kumar" }).getAttribute("value"),
+    )
+    await drawer.getByRole("button", { name: "Accept", exact: true }).click()
+    await see(asha, "1 of 3 reviewed")
+    // The drawer goes on to the next row; Esc closes it.
+    await drawer.getByRole("heading", { name: "Homestay advance" }).waitFor()
+    await asha.keyboard.press("Escape")
+    await drawer.waitFor({ state: "detached" })
+    await draft("Homestay advance").getByRole("checkbox", { name: "Select Homestay advance" }).check()
+    await panel.getByRole("button", { name: "Accept 1" }).click()
+    await see(asha, "2 of 3 reviewed")
+    // Not event money: the bus is not recorded, and moves to that list.
+    await draft("Bus tickets").click()
+    await drawer.getByRole("button", { name: "Not event money" }).click()
+    await see(asha, "All 3 reviewed")
+    assert.strictEqual(await panel.locator("tr.draft").count(), 0)
+    await see(asha, "Nothing to review.")
+    await panel.getByRole("button", { name: "Not event money (1)" }).click()
+    await panel.locator("tr.set-aside", { hasText: "Bus tickets" }).waitFor()
     // The tab's count reloads on its own, after the panel's list: wait for it.
     await asha.locator("nav.tabs .badge").waitFor({ state: "detached", timeout: 15_000 })
     assert.strictEqual(await asha.locator("nav.tabs .badge").count(), 0)
+    await panel.getByRole("button", { name: "Recorded" }).click()
     await see(asha, "Homestay advance")
 
     // On top of step 7's three expenses, ₹2,400 paid by Ravi and ₹9,000 by
@@ -350,22 +412,23 @@ const walk = async (origin: string) => {
 
     // 7c. An Excel statement (D80), written here by SheetJS. The app turns
     // it into text and the test extractor drafts its rows, as for the PDF.
-    // Asha discards them, so the balances stay as they are.
+    // Asha marks each row as not event money, so the balances stay as they are.
     const workbook = join(shots, "hdfc-february.xlsx")
     writeFileSync(workbook, statementWorkbook("february"))
-    await asha.getByRole("button", { name: "Import a file" }).click()
-    await panel.getByLabel("File to import").setInputFiles(workbook)
-    await panel.getByRole("button", { name: "Upload" }).click()
-    await see(asha, "3 rows, 1 skipped; 3 to review")
-    assert.include(await panel.locator("ul.imports").innerText(), "hdfc-february.xlsx")
-    assert.strictEqual(await panel.locator("li.draft").count(), 3)
+    await importFile(asha, workbook)
+    await see(asha, "0 of 3 reviewed")
+    const strips = await panel.locator("ul.imports").innerText()
+    assert.include(strips, "hdfc-february.xlsx")
+    assert.match(strips, /hdfc-february\.xlsx\s+3 rows, 1 skipped/)
+    assert.strictEqual(await panel.locator("tr.draft").count(), 3)
     assert.strictEqual(await asha.locator("nav.tabs .badge").innerText(), "3")
     await asha.screenshot({ path: join(shots, "7c-import-xlsx.png"), fullPage: true })
     for (const description of ["Dinner at Rasoi", "Homestay advance", "Bus tickets"]) {
-      await draft(description).getByRole("button", { name: "Discard" }).click()
+      await draft(description).getByRole("checkbox", { name: `Select ${description}` }).check()
+      await panel.getByRole("button", { name: "Not event money", exact: true }).click()
       await draft(description).waitFor({ state: "detached", timeout: 15_000 })
     }
-    assert.strictEqual(await panel.locator("li.draft").count(), 0)
+    assert.strictEqual(await panel.locator("tr.draft").count(), 0)
     await openTab(asha, "Balances")
     assert.match(await balanceOf(asha, "Asha Rao"), /is owed ₹6,675\.00/)
 
@@ -453,6 +516,121 @@ const walk = async (origin: string) => {
     await wide.goto(`${origin}/spaces/${coorg}/insights`)
     await insights(wide).locator("svg[data-chart=members]").waitFor()
     await insights(wide).screenshot({ path: join(shots, "insights-desktop.png") })
+    await wide.screenshot({ path: join(ui, "insights-desktop.png"), fullPage: true })
+    await wide.goto(`${origin}/spaces/${coorg}`)
+    await see(wide, "To settle up")
+    await wide.screenshot({ path: join(ui, "balances-desktop.png"), fullPage: true })
+    await openTab(wide, "People")
+    await wide.getByLabel("Role of Asha Rao").waitFor()
+    await wide.screenshot({ path: join(ui, "people-desktop.png"), fullPage: true })
+
+    // 9b. Review at a desktop's width (D83). With nothing to review, the
+    // Expenses tab opens on what is recorded; an import opens To review.
+    await openTab(wide, "Expenses")
+    await wide.locator("tr.entry").first().waitFor()
+    assert.strictEqual(await expenses(wide).getByRole("button", { name: "Recorded" }).getAttribute("aria-pressed"), "true")
+    const march = join(shots, "hdfc-march.xlsx")
+    writeFileSync(march, statementWorkbook("march"))
+    await importFile(wide, march)
+    await see(wide, "0 of 3 reviewed")
+    const row = (description: string) => draftRow(wide, description)
+    const selectAll = (page: Page) => expenses(page).getByRole("checkbox", { name: "Select all rows" })
+    const bulkBar = (page: Page) => expenses(page).getByRole("region", { name: "Selected rows" })
+    await selectAll(wide).check()
+    await see(wide, "3 selected")
+    await wide.screenshot({ path: join(ui, "review-selected-desktop.png") })
+    await selectAll(wide).uncheck()
+    await bulkBar(wide).waitFor({ state: "detached" })
+    // The drawer opens beside the table.
+    await row("Homestay advance").click()
+    await drawerOf(wide).getByRole("heading", { name: "Homestay advance" }).waitFor()
+    await wide.screenshot({ path: join(ui, "drawer-desktop.png") })
+    await wide.keyboard.press("Escape")
+    await drawerOf(wide).waitFor({ state: "detached" })
+
+    // The same review at a phone's width: a list, a full-screen drawer, and
+    // nothing wider than the screen.
+    await asha.goto(`${origin}/spaces/${coorg}/expenses`)
+    await draftRow(asha, "Bus tickets").waitFor()
+    await noSideScroll(asha)
+    await selectAll(asha).check()
+    await see(asha, "3 selected")
+    await noSideScroll(asha)
+    await asha.screenshot({ path: join(ui, "review-selected-phone.png") })
+    await selectAll(asha).uncheck()
+    await draftRow(asha, "Homestay advance").click()
+    await drawerOf(asha).getByRole("heading", { name: "Homestay advance" }).waitFor()
+    const sheet = await drawerOf(asha).boundingBox()
+    assert.strictEqual(Math.round(sheet.width), phone.viewport.width)
+    await asha.screenshot({ path: join(ui, "drawer-phone.png") })
+    await asha.keyboard.press("Escape")
+    await drawerOf(asha).waitFor({ state: "detached" })
+
+    // Keyboard, on the table: ↓ moves, x checks and unchecks, k moves back,
+    // and a accepts the row, after which the next row has the focus.
+    const focusedText = (page: Page): Promise<string> =>
+      page.evaluate(() => (globalThis as unknown as { document: { activeElement: { textContent: string } | null } }).document.activeElement?.textContent ?? "")
+    await row("Dinner at Rasoi").focus()
+    await wide.keyboard.press("ArrowDown")
+    assert.include(await focusedText(wide), "Homestay advance")
+    await wide.keyboard.press("x")
+    await see(wide, "1 selected")
+    assert.isTrue(await row("Homestay advance").getByRole("checkbox").isChecked())
+    await wide.keyboard.press("x")
+    await bulkBar(wide).waitFor({ state: "detached" })
+    assert.isFalse(await row("Homestay advance").getByRole("checkbox").isChecked())
+    await wide.keyboard.press("k")
+    assert.include(await focusedText(wide), "Dinner at Rasoi")
+    await wide.keyboard.press("a")
+    await see(wide, "1 of 3 reviewed")
+    await row("Dinner at Rasoi").waitFor({ state: "detached" })
+    assert.include(await focusedText(wide), "Homestay advance")
+
+    // Bulk: check the other two, give both a category, and accept both.
+    await selectAll(wide).check()
+    await see(wide, "2 selected")
+    await bulkBar(wide).getByLabel("Category for selected").selectOption("Supplies")
+    await row("Homestay advance").locator(".chip", { hasText: "Supplies" }).waitFor()
+    await row("Bus tickets").locator(".chip", { hasText: "Supplies" }).waitFor()
+    await see(wide, "2 selected")
+    await bulkBar(wide).getByRole("button", { name: "Accept 2" }).click()
+    await see(wide, "All 3 reviewed")
+    assert.strictEqual(await expenses(wide).locator("tr.draft").count(), 0)
+    // Recorded: the two in Supplies, the dinner as it was read.
+    await expenses(wide).getByRole("button", { name: "Recorded" }).click()
+    await wide.locator("tr.entry", { hasText: "Bus tickets" }).locator(".chip", { hasText: "Supplies" }).waitFor()
+    await wide.locator("tr.entry", { hasText: "Homestay advance" }).locator(".chip", { hasText: "Supplies" }).waitFor()
+    await wide.locator("tr.entry", { hasText: "Dinner at Rasoi" }).locator(".chip", { hasText: "Food" }).waitFor()
+    await wide.screenshot({ path: join(ui, "recorded-desktop.png"), fullPage: true })
+    await asha.goto(`${origin}/spaces/${coorg}/expenses`)
+    await asha.locator("tr.entry", { hasText: "Bus tickets" }).waitFor()
+    await noSideScroll(asha)
+    await asha.screenshot({ path: join(ui, "recorded-phone.png"), fullPage: true })
+    await openTab(asha, "Balances")
+    await see(asha, "To settle up")
+    await noSideScroll(asha)
+    await asha.screenshot({ path: join(ui, "balances-phone.png"), fullPage: true })
+    await openTab(asha, "Insights")
+    await insights(asha).locator("svg[data-chart=members]").waitFor()
+    await noSideScroll(asha)
+    await asha.screenshot({ path: join(ui, "insights-phone.png"), fullPage: true })
+    await openTab(asha, "People")
+    await asha.getByLabel("Role of Asha Rao").waitFor()
+    await noSideScroll(asha)
+    await asha.screenshot({ path: join(ui, "people-phone.png"), fullPage: true })
+
+    // 9c. The theme: light on request, still light after a reload, then
+    // dark again.
+    await wide.getByRole("button", { name: "Switch to light theme" }).click()
+    assert.strictEqual(await wide.locator("html").getAttribute("data-theme"), "light")
+    await wide.reload()
+    await wide.locator("tr.entry").first().waitFor()
+    assert.strictEqual(await wide.locator("html").getAttribute("data-theme"), "light")
+    await wide.screenshot({ path: join(ui, "recorded-desktop-light.png"), fullPage: true })
+    await wide.getByRole("button", { name: "Switch to dark theme" }).click()
+    await wide.reload()
+    await wide.locator("tr.entry").first().waitFor()
+    assert.strictEqual(await wide.locator("html").getAttribute("data-theme"), "dark")
 
     // 10. Asha makes a token for her agent, sees it once, and revokes it.
     await asha.getByRole("link", { name: "Agent tokens" }).click()
@@ -463,6 +641,7 @@ const walk = async (origin: string) => {
     await see(asha, "Copy it now. It is not shown again.")
     assert.match(await asha.getByRole("textbox", { name: "Your new token" }).inputValue(), /^egre_/)
     await see(asha, "Claude on my laptop")
+    await noSideScroll(asha)
     await asha.screenshot({ path: join(shots, "8-agent-tokens.png"), fullPage: true })
     await asha.getByRole("button", { name: "Revoke" }).click()
     await see(asha, "No tokens.")

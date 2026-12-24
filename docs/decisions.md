@@ -12,7 +12,7 @@ A decision never changes in place. A new decision replaces it, and the old one s
 
 Each important decision gives its context, the options considered, what was chosen and why, and what the choice costs. Each option is judged on its merits for Egre, not on what another project happens to use. Smaller decisions take a few lines.
 
-**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52, D81, D82), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80), How agents build Egre (D68 to D71), Open questions.
+**Contents:** Product (D1 to D18), Backend and platform (D19 to D35), Commands, audit and agents (D36 to D45), Roles and invites (D46 to D52, D81, D82), First release (D49), Effect (D53 to D60), Ledger core (D61), Testing (D62 to D67, D72), Scope (D73 to D80, D83), How agents build Egre (D68 to D71), Open questions.
 
 ---
 
@@ -1435,6 +1435,22 @@ Accepted · 2026-12-09 · Revisits D78 (what is sent to Gemini)
 - Gemini writes at most about 32,000 tokens per answer, a few hundred rows: a statement near the row bound fails with "split it into smaller files", as a long PDF does.
 
 **Revisit if** bank parsers (bank-import.md) read most statements without Gemini, or Gemini takes spreadsheets as they are.
+
+### D83. A dark theme by default, and a review table for imports
+
+Accepted · 2026-12-24
+
+**Context.** The import review showed each draft as a large form card. A 55-row bank statement became an endless page, and a discarded row vanished. People asked for a friendlier Expenses tab and a dark app.
+
+**Chosen.**
+- The web app is dark by default, with a light theme a toggle in the header switches to. The choice stays in the browser. Every colour is a token in `apps/web/ui/style.css`; text colours pass 4.5:1. Clerk's screens take the same tokens. No new dependency.
+- The Expenses tab shows one of three lists: Recorded, To review and Not event money, with a search over them.
+- Drafts to review are a compact table, one row each. Checked rows get bulk edits (category, who paid, split), then "Accept N". A drawer edits one row and walks the list with Previous and Next. The keyboard works on the table: ↑/↓ or j/k, x, Enter, a.
+- "Not event money" is `draft.discard`. Those rows stay visible in their own list, so nothing is discarded silently.
+
+**Why.** A 55-row statement must be reviewable in minutes. Most rows need the same change, so bulk edits do the work once.
+
+**Cost.** Bulk actions run one command per row, one after another: a long list takes a moment, and shows its progress.
 
 ## How agents build Egre
 

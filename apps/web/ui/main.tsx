@@ -10,6 +10,7 @@ import { Claim } from "./Claim.tsx"
 import { ErrorText, Link, navigate, useAction, useRoute, Spinner } from "./shared.tsx"
 import { SpacePage } from "./SpacePage.tsx"
 import { SpacesPage } from "./SpacesPage.tsx"
+import { clerkVariables, ThemeToggle, useTheme } from "./theme.tsx"
 import { Tokens } from "./Tokens.tsx"
 
 // The first screen while sign-in loads: the name, and a spinner.
@@ -21,11 +22,16 @@ const Loading = () => (
 )
 
 const Welcome = (props: { readonly children: ReactNode }) => (
-  <main className="narrow">
-    <h1 className="brand-big">Egre</h1>
-    <p className="muted">Shared money for groups and events, kept straight.</p>
-    {props.children}
-  </main>
+  <>
+    <div className="welcome-bar">
+      <ThemeToggle />
+    </div>
+    <main className="narrow welcome">
+      <h1 className="brand-big">Egre</h1>
+      <p className="muted">Shared money for groups and events, kept straight.</p>
+      {props.children}
+    </main>
+  </>
 )
 
 // The app for a signed-in person: their account from the API, then the
@@ -52,8 +58,9 @@ const SignedIn = (props: { readonly account: ReactNode; readonly onSignedOut: ()
           Egre
         </Link>
         <span className="who">
-          {user.name}
+          <span className="who-name">{user.name}</span>
           <Link to="/tokens">Agent tokens</Link>
+          <ThemeToggle />
           {props.account}
         </span>
       </header>
@@ -155,6 +162,8 @@ const WithTestSignIn = () => {
 }
 
 const App = () => {
+  // Read while rendering, so Clerk's colours follow a switch of theme.
+  useTheme()
   const [config, setConfig] = useState<SignInConfig | undefined>(undefined)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -164,7 +173,7 @@ const App = () => {
   if (config === undefined) return <Loading />
   if (config.kind === "test") return <WithTestSignIn />
   return (
-    <ClerkProvider publishableKey={config.publishableKey}>
+    <ClerkProvider publishableKey={config.publishableKey} appearance={{ variables: clerkVariables() }}>
       <WithClerk />
     </ClerkProvider>
   )

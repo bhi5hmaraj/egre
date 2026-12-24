@@ -6,9 +6,7 @@
 import { type FormEvent, useState } from "react"
 import { api, type ExpenseForm as Form, type Member, type MemberRef, type SessionUser } from "./api.ts"
 import { formatRupees, parseRupees } from "./money.ts"
-import { ErrorText, today, useAction } from "./shared.tsx"
-
-const categories = ["Food", "Accommodation", "Travel", "Activities", "Supplies", "Other"] as const
+import { categories, ErrorText, today, useAction } from "./shared.tsx"
 
 const refOf = (member: Member): MemberRef => ({ id: member.id, handle: member.handle })
 

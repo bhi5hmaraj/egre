@@ -32,8 +32,8 @@ export const Tokens = () => {
         An agent, such as Claude, uses a token with Egre's MCP server at <code>/mcp</code>. It acts for you: it can
         read and add drafts, never post money.
       </p>
-      <form className="row" onSubmit={create} aria-label="New token">
-        <label>
+      <form className="row wrap token-form" onSubmit={create} aria-label="New token">
+        <label className="grow">
           Name
           <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} />
         </label>
