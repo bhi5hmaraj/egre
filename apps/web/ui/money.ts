@@ -48,3 +48,8 @@ export const compactRupees = (paise: number): string => {
   if (rupees >= 1_000) return short(rupees / 1_000, "K")
   return `${sign}₹${Math.round(rupees)}`
 }
+
+// Money out or in, with its sign, so colour is never the only cue:
+// "−₹2,400.00", "+₹12,000.00".
+export const signedRupees = (paise: number, direction: "in" | "out"): string =>
+  `${direction === "out" ? "\u2212" : "+"}${formatRupees(Math.abs(paise))}`
